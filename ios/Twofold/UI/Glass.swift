@@ -488,10 +488,12 @@ struct GlowStyle: ButtonStyle {
     var pulse = false
     var height: CGFloat? = nil
     var fontSize: CGFloat? = nil
+    /// Side padding; nil = the board's default (26, compact 16, outline 20).
+    var hPad: CGFloat? = nil
 
     func makeBody(configuration: Configuration) -> some View {
         GlowBody(configuration: configuration, kind: kind, compact: compact, full: full, pulse: pulse,
-                 height: height, fontSize: fontSize)
+                 height: height, fontSize: fontSize, hPad: hPad)
     }
 
     private struct GlowBody: View {
@@ -502,6 +504,7 @@ struct GlowStyle: ButtonStyle {
         let pulse: Bool
         let height: CGFloat?
         let fontSize: CGFloat?
+        let hPad: CGFloat?
         @Environment(\.isEnabled) private var enabled
         @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -511,7 +514,8 @@ struct GlowStyle: ButtonStyle {
                 .font(.geist(fontSize ?? (small ? 15 : 16), .semibold))
                 .lineLimit(1).minimumScaleFactor(0.8)
                 .foregroundStyle(GlowKind.text(kind))
-                .padding(.horizontal, kind == .outline ? 20 : (compact ? 18 : 26))
+                // The boards' smaller glass pills (44pt and under) use 16pt sides.
+                .padding(.horizontal, hPad ?? (kind == .outline ? 20 : (compact ? 16 : 26)))
                 .frame(minHeight: height ?? (small ? 44 : 52))
                 .frame(maxWidth: full ? .infinity : nil)
                 .background { GlowFill(kind: kind, pulse: pulse && enabled) }
@@ -667,12 +671,14 @@ struct GlowButton: View {
     var pulse = false
     var height: CGFloat? = nil
     var fontSize: CGFloat? = nil
+    var hPad: CGFloat? = nil
     var action: () -> Void
 
     init(_ title: String, icon: String? = nil, kind: GlowKind = .glass, compact: Bool = false, full: Bool = false,
-         pulse: Bool = false, height: CGFloat? = nil, fontSize: CGFloat? = nil, action: @escaping () -> Void) {
+         pulse: Bool = false, height: CGFloat? = nil, fontSize: CGFloat? = nil, hPad: CGFloat? = nil,
+         action: @escaping () -> Void) {
         self.title = title; self.icon = icon; self.kind = kind; self.compact = compact; self.full = full
-        self.pulse = pulse; self.height = height; self.fontSize = fontSize; self.action = action
+        self.pulse = pulse; self.height = height; self.fontSize = fontSize; self.hPad = hPad; self.action = action
     }
 
     var body: some View {
@@ -683,7 +689,7 @@ struct GlowButton: View {
                 Text(title)
             }
         }
-        .buttonStyle(GlowStyle(kind: kind, compact: compact, full: full, pulse: pulse, height: height, fontSize: fontSize))
+        .buttonStyle(GlowStyle(kind: kind, compact: compact, full: full, pulse: pulse, height: height, fontSize: fontSize, hPad: hPad))
     }
 }
 
@@ -726,6 +732,9 @@ struct HoldButton: View {
     var pulse = false
     var height: CGFloat? = nil
     var fontSize: CGFloat? = nil
+    /// Label weight (the boards use medium for most holds, semibold for some) and side padding.
+    var weight: GeistWeight = .medium
+    var hPad: CGFloat? = nil
     var onConfirm: () -> Void
     /// Tapping the done state undoes it. Nil: the done state can't be undone here.
     var onUndo: (() -> Void)?
@@ -734,11 +743,11 @@ struct HoldButton: View {
 
     init(_ title: String, doneTitle: String, done: Bool, holdingTitle: String = "Keep holding…", kind: GlowKind = .glass,
          compact: Bool = false, full: Bool = false, pulse: Bool = false, voiceLabel: String? = nil,
-         height: CGFloat? = nil, fontSize: CGFloat? = nil,
+         height: CGFloat? = nil, fontSize: CGFloat? = nil, weight: GeistWeight = .medium, hPad: CGFloat? = nil,
          onConfirm: @escaping () -> Void, onUndo: (() -> Void)? = nil) {
         self.title = title; self.doneTitle = doneTitle; self.done = done; self.holdingTitle = holdingTitle
         self.kind = kind; self.compact = compact; self.full = full; self.pulse = pulse; self.voiceLabel = voiceLabel
-        self.height = height; self.fontSize = fontSize
+        self.height = height; self.fontSize = fontSize; self.weight = weight; self.hPad = hPad
         self.onConfirm = onConfirm; self.onUndo = onUndo
     }
 
@@ -814,8 +823,8 @@ struct HoldButton: View {
 
     private var labelText: some View {
         Text(label)
-            .font(.geist(fontSize ?? (compact ? 14 : 16), .medium)).lineLimit(1)
-            .padding(.horizontal, compact ? 14 : 26)
+            .font(.geist(fontSize ?? (compact ? 14 : 16), weight)).lineLimit(1)
+            .padding(.horizontal, hPad ?? (compact ? 14 : 26))
             .contentTransition(.opacity)
     }
 
@@ -1422,10 +1431,12 @@ extension GlassMenuRow where Trailing == EmptyView {
 }
 
 /// Trailing amount text for rows: 15pt, money in shown in the caption colour.
+/// The boards' list rows show amounts at 15pt regular (`.lrow .r`).
 struct AmountText: View {
     var text: String
     var color: Color = Tok.text
-    var body: some View { Text(text).font(.geist(15, .medium)).foregroundStyle(color).lineLimit(1).fixedSize() }
+    var weight: GeistWeight = .regular
+    var body: some View { Text(text).font(.geist(15, weight)).foregroundStyle(color).lineLimit(1).fixedSize() }
 }
 
 /// A switch row (".sw-row"): title and note on the left, the accent switch on the right.
@@ -1576,18 +1587,33 @@ struct EmptyState: View {
     var title: String
     var text: String
     var action: (label: String, run: () -> Void)? = nil
+    // Duo5StatesEmpty: left-aligned; a 26pt emoji, the 17pt/600 title 8pt under it, the 14pt
+    // text 6pt under that (line height 20.3), and a 44pt glass pill 11pt below (14pt/600, 16pt sides).
     var body: some View {
-        VStack(spacing: 10) {
-            IconTile(icon: icon, size: 52)
-            Text(title).font(.geist(17, .semibold)).foregroundStyle(Tok.text).multilineTextAlignment(.center)
-            Text(text).font(.geist(14)).foregroundStyle(Tok.sub).multilineTextAlignment(.center)
+        VStack(alignment: .leading, spacing: 0) {
+            Group {
+                // An emoji, or an SF Symbol name (plain ASCII) drawn at the same size.
+                if icon.unicodeScalars.allSatisfy({ $0.isASCII }) {
+                    Image(systemName: icon).font(.system(size: 24, weight: .medium)).foregroundStyle(Tok.text)
+                } else {
+                    Text(icon).font(.system(size: 26))
+                }
+            }
+            .frame(height: 34, alignment: .leading)
+            .accessibilityHidden(true)
+            Text(title).font(.geist(17, .semibold)).foregroundStyle(Tok.text)
+                .padding(.top, 8)
+                .accessibilityAddTraits(.isHeader)
+            Text(text).font(.geist(14)).foregroundStyle(Color.dyn(0xBAC3BE, 0x46504A))
+                .lineSpacing(3.3)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
             if let action {
-                GlowButton(action.label, kind: .primary, compact: true, action: action.run).padding(.top, 6)
+                GlowButton(action.label, compact: true, fontSize: 14, hPad: 16, action: action.run)
+                    .padding(.top, 11)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

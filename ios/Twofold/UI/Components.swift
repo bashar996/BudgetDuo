@@ -42,6 +42,9 @@ struct Page<Trailing: View, Content: View>: View {
     /// The page this is (nil for a tab's first page): shows its group's chips, and Back when folded.
     var route: Route? = nil
     var spacing: CGFloat = 14
+    /// The focused full-width pages (Duo5WideReports, Duo5WideSettle): on the open Duo the title
+    /// is one 18pt line with no caption and no sibling chips.
+    var focused = false
     @ViewBuilder var trailing: Trailing
     @ViewBuilder var content: Content
     @Environment(Router.self) private var router
@@ -49,22 +52,23 @@ struct Page<Trailing: View, Content: View>: View {
     @Environment(\.halfPane) private var halfPane
 
     private var wide: Bool { router.isWide && !halfPane }
+    private var focusedWide: Bool { focused && wide }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                    .padding(.horizontal, wide ? 4 : 0)
-                    .padding(.bottom, 12)
-                if let g = route?.group {
+                    .padding(.horizontal, wide && !focusedWide ? 4 : 0)
+                    .padding(.bottom, focusedWide ? 14 : 12)
+                if let g = route?.group, !focusedWide {
                     chips(g)
                         .padding(.bottom, wide ? 16 : 14)
                 }
                 VStack(alignment: .leading, spacing: spacing) { content }
             }
-            .padding(.top, wide ? 16 : 18)
-            .padding(.leading, wide ? 20 : 18)
-            .padding(.trailing, wide ? 12 : 18)
+            .padding(.top, focusedWide ? 18 : (wide ? 16 : 18))
+            .padding(.leading, focusedWide ? 16 : (wide ? 20 : 18))
+            .padding(.trailing, focusedWide ? 8 : (wide ? 12 : 18))
             .padding(.bottom, (wide ? 24 : 20) + barInset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -89,8 +93,14 @@ struct Page<Trailing: View, Content: View>: View {
                 .accessibilityLabel("Back")
                 .accessibilityHint("Back to \(router.backTitle)")
             }
-            PageTitle(cap: cap, title: title)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if focusedWide {
+                Text(title).font(.geist(18, .semibold)).foregroundStyle(Tok.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                PageTitle(cap: cap, title: title)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             trailing
         }
     }
@@ -122,8 +132,9 @@ struct Page<Trailing: View, Content: View>: View {
 }
 
 extension Page where Trailing == EmptyView {
-    init(title: String, cap: String? = nil, route: Route? = nil, spacing: CGFloat = 14, @ViewBuilder content: () -> Content) {
-        self.init(title: title, cap: cap, route: route, spacing: spacing, trailing: { EmptyView() }, content: content)
+    init(title: String, cap: String? = nil, route: Route? = nil, spacing: CGFloat = 14, focused: Bool = false,
+         @ViewBuilder content: () -> Content) {
+        self.init(title: title, cap: cap, route: route, spacing: spacing, focused: focused, trailing: { EmptyView() }, content: content)
     }
 }
 

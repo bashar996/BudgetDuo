@@ -1,21 +1,28 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// More › Activity › Import a statement (Duo5MoreImport): pick the file (CSV, Excel or PDF),
-/// the account it's for, and whether to auto-sort and skip duplicates; then the column check
-/// and the review open full screen (`ImportFlowView`).
+/// More › Activity › Import a statement (Duo5MoreImport). The boards' two flowing columns:
+/// the dashed drop card (drop a file on it, or Choose a statement), the last import (what it
+/// added, the duplicates it skipped, the lines still waiting for a category with a pick for
+/// each, then Add, Undo import or See in Activity), and the Auto-sort / Skip duplicates
+/// switches. Picking a file opens the import full screen (`ImportFlowView`): which account
+/// (unless Activity was showing one), the PDF password, the column check and the review.
 @MainActor
 struct ImportPage: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
-    /// The account the statement is for ("" not picked yet).
+    /// The account the statement is for, when Import was opened from one account's Activity.
     @State private var acct = ""
     @State private var seeded = false
     @State private var picking = false
+    @State private var dropping = false
     @State private var job: ImportJob?
+    @State private var addedTick = 0
     /// Kept on this phone between imports.
     @AppStorage("twofold.import.autoSort") private var autoSort = true
     @AppStorage("twofold.import.skipDuplicates") private var skipDuplicates = true
+
+    private var recap: ImportRecap { ImportRecap.shared }
 
     /// CSV, Excel and PDF (types the system doesn't know are left out).
     static let statementTypes: [UTType] = {
@@ -25,161 +32,180 @@ struct ImportPage: View {
     }()
 
     var body: some View {
-        Page(title: "Import a statement", cap: "Activity", route: .importStatement) {
+        Page(title: "Import a statement", cap: "More", route: .importStatement) {
             if let L = store.ledger() {
-                TwoUp {
-                    pickCard.rise(0)
-                    accountCard(L).rise(1)
-                } right: {
+                ColumnFlow {
+                    dropCard.rise(0)
+                    lastImportCard(L).rise(1)
                     optionsCard.rise(2)
-                    lastImportCard(L)
-                    helpCard.rise(3)
                 }
             }
         }
         .onAppear(perform: seed)
         .fileImporter(isPresented: $picking, allowedContentTypes: ImportPage.statementTypes) { picked($0) }
-        .fullScreenCover(item: $job) { j in
+        .fullScreenCover(item: $job, onDismiss: reopenPicker) { j in
             ImportFlowView(job: j) { acctId, _ in
-                // Show what was just imported: Activity for that account.
-                router.swap(.activity(account: acctId))
+                // Show what was just imported (Activity for that account), unless some lines
+                // still wait for a category: they're picked in Last import, here.
+                if ImportRecap.shared.last?.left.isEmpty ?? true {
+                    router.swap(.activity(account: acctId))
+                }
             }
         }
+        .sensoryFeedback(.success, trigger: addedTick)
     }
 
     // MARK: Cards
 
-    private var pickCard: some View {
-        VStack(spacing: 10) {
-            IconTile(icon: "📥", size: 52)
-            Text("Add a bank statement").font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+    /// The drop card (".card" 22 × 18, dashed edge, centred): 📥 at 26pt, the 16pt title 6pt
+    /// below, the CSV / PDF / Excel tags 10pt below (6pt apart) and Choose a statement (".gb"
+    /// 46pt, 15pt, 22pt sides) 14pt below. A file dropped on it is imported like a picked one.
+    private var dropCard: some View {
+        VStack(spacing: 0) {
+            Text("📥").font(.system(size: 26)).frame(height: 34).accessibilityHidden(true)
+            Text("Drop a bank statement here").font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                .multilineTextAlignment(.center)
+                .padding(.top, 6)
                 .accessibilityAddTraits(.isHeader)
-            Text("You check the columns and every line before anything is saved.")
-                .font(.geist(13)).foregroundStyle(Tok.sub).multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 Tag("CSV")
                 Tag("PDF")
                 Tag("Excel")
             }
+            .padding(.top, 10)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("CSV, PDF or Excel")
-            GlowButton("Choose a statement", icon: "doc.badge.plus", kind: .primary) { picking = true }
+            Button("Choose a statement") { picking = true }
+                .buttonStyle(FlowPillStyle(height: 46, fontSize: 15, hPad: 22, kind: .primary))
                 .accessibilityHint("Adds entries from a bank statement: CSV, Excel or PDF")
-                .padding(.top, 4)
+                .padding(.top, 14)
         }
         .frame(maxWidth: .infinity)
-        .glassCard(padding: 22)
-        .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(Tok.stroke, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
-                .padding(7)
-                .allowsHitTesting(false)
-        }
+        .padding(.vertical, 22).padding(.horizontal, 18)
+        .background { ImpDashedCard(lit: dropping) }
+        .onDrop(of: ImportPage.statementTypes, isTargeted: $dropping) { dropped($0) }
     }
 
-    private func accountCard(_ L: Ledger) -> some View {
-        let accounts = L.accounts.filter { $0.type != .invest }
-        let isCard = L.accounts.first { $0.id == acct }?.type == .card
-        return VStack(alignment: .leading, spacing: 6) {
-            CardHeader(title: "Which account")
-            if accounts.isEmpty {
-                EmptyState(icon: "building.columns", title: "No accounts yet",
-                           text: "Add the account the statement is for, then import it.",
-                           action: (label: "Add an account", run: { router.form = .account(nil) }))
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(accounts.enumerated()), id: \.element.id) { i, a in
-                        accountRow(a, first: i == 0)
+    /// "Last import · Joint ··4821 · November · 86 rows" (".card" 12 × 18): the tags, the lines
+    /// still waiting for a category (".chip" 36pt, 13pt, 12pt sides), then the 48pt buttons.
+    @ViewBuilder
+    private func lastImportCard(_ L: Ledger) -> some View {
+        if let last = recap.last {
+            let undoable = router.importUndo != nil && router.importUndo == last.undo
+            let missing = last.left.filter { $0.cat == nil }.count
+            let rowsWord = last.rows == 1 ? "row" : "rows"
+            VStack(alignment: .leading, spacing: 0) {
+                Cap("Last import · \(importAccountLabel(last.acctId, L.accounts)) · \(DateKit.monthName(last.month)) · \(last.rows) \(rowsWord)")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 4)
+                FlowRow(spacing: 6) {
+                    Tag("\(last.added) sorted", .ok)
+                    if last.dupes > 0 {
+                        Tag("\(last.dupes) \(last.dupes == 1 ? "duplicate" : "duplicates") skipped")
+                    }
+                    if missing > 0 {
+                        Tag("\(missing) \(missing == 1 ? "needs" : "need") a category", .warn)
                     }
                 }
-                Text(isCard
-                     ? "A card statement: charges become expenses on the card; a payment to the card can be recorded as a transfer from your current account."
-                     : "Money out becomes expenses and money in becomes income on this account.")
-                    .font(.geist(12.5)).foregroundStyle(Tok.sub).padding(.top, 6)
-                    .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6).padding(.bottom, 10)
+                ForEach(Array(last.left.enumerated()), id: \.offset) { k, r in
+                    ListRow(title: r.name, sub: L.money.f(abs(r.row.amount)), first: k == 0, trailing: {
+                        leftMenu(L, k, r)
+                    })
+                }
+                buttons(last, undoable: undoable, missing: missing)
+                    .padding(.top, 10).padding(.bottom, 6)
             }
+            .glassCard(vertical: 12, horizontal: 18)
+            .transition(.opacity)
         }
-        .glassCard(padding: 18)
     }
 
-    private func accountRow(_ a: Account, first: Bool) -> some View {
-        let on = acct == a.id
-        let parts: [String?] = [a.type.label, a.bank, a.last4.map { "•• \($0)" }]
-        let meta: [String] = parts.compactMap { $0 }.filter { !$0.isEmpty }
-        return Button { acct = on ? "" : a.id } label: {
-            ListRow(title: a.name, sub: meta.joined(separator: " · "), first: first, selected: on) {
-                IconTile(icon: importAccountIcon(a.type))
-            } trailing: {
-                Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(on ? Tok.cap : Tok.dim)
-            }
+    private func leftMenu(_ L: Ledger, _ k: Int, _ r: ImportRow) -> some View {
+        let label = r.cat.map { L.categoryName($0) } ?? "Pick a category"
+        return Menu {
+            ForEach(L.rows) { c in Button(c.name) { setLeft(k, c.id) } }
+            Button("Other") { setLeft(k, "other") }
+        } label: {
+            ImportChipFace(text: label, on: r.cat != nil, chip: true)
         }
-        .buttonStyle(.press)
-        .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint(on ? "Picked. Double-tap to pick it on the next step instead" : "Picks this account")
+        .accessibilityLabel("Category for \(r.name)")
+        .accessibilityValue(r.cat == nil ? "None" : label)
     }
 
+    /// With lines waiting: "Add 2 entries" once each has a category ("Pick 2 categories
+    /// first", dimmed to .55, until then). Otherwise See in Activity. Undo import sits
+    /// beside either while the import can still be undone.
+    private func buttons(_ last: ImportRecap.Last, undoable: Bool, missing: Int) -> some View {
+        HStack(spacing: 8) {
+            if undoable {
+                Button("Undo import") { undo(last.undo) }
+                    .buttonStyle(FlowPillStyle(height: 48, fontSize: 15, hPad: 20))
+                    .accessibilityHint("Takes out every entry this import added")
+            }
+            if last.left.isEmpty {
+                Button("See in Activity") { router.swap(.activity(account: last.acctId)) }
+                    .buttonStyle(FlowPillStyle(height: 48, fontSize: 15, hPad: 26, kind: .primary, full: true))
+            } else {
+                let n = last.left.count
+                let title = missing > 0
+                    ? "Pick \(missing) \(missing == 1 ? "category" : "categories") first"
+                    : "Add \(n) \(n == 1 ? "entry" : "entries")"
+                Button(title) { if missing == 0 { addLeft() } }
+                    .buttonStyle(FlowPillStyle(height: 48, fontSize: 15, hPad: 26, kind: .primary, full: true))
+                    .opacity(missing > 0 ? 0.55 : 1)
+                    .accessibilityAddTraits(missing > 0 ? .isStaticText : [])
+            }
+        }
+    }
+
+    /// The switches (".card" 8 × 18).
     private var optionsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             SwitchRow(title: "Auto-sort into categories", sub: "Learns from what you fix", isOn: $autoSort, first: true)
             SwitchRow(title: "Skip duplicates", sub: "Same amount, date and place", isOn: $skipDuplicates)
         }
-        .glassCard(padding: 18)
+        .glassCard(vertical: 8, horizontal: 18)
     }
 
-    /// The import that can still be undone.
-    @ViewBuilder
-    private func lastImportCard(_ L: Ledger) -> some View {
-        if let u = router.importUndo {
-            VStack(alignment: .leading, spacing: 8) {
-                CardHeader(title: "Last import")
-                Text("\(u.count) \(u.count == 1 ? "entry" : "entries") added")
-                    .font(.geist(17, .semibold)).foregroundStyle(Tok.text)
-                if !u.bills.isEmpty {
-                    Text("\(u.bills.count) \(u.bills.count == 1 ? "bill" : "bills") marked paid")
-                        .font(.geist(13)).foregroundStyle(Tok.sub)
-                }
-                HStack(spacing: 8) {
-                    GlowButton("Undo import", icon: "arrow.uturn.backward", compact: true) {
-                        store.undoImport(u)
-                        router.importUndo = nil
-                    }
-                    GlowButton("See in Activity", kind: .outline, compact: true) {
-                        router.swap(.activity(account: acct.isEmpty ? nil : acct))
-                    }
-                }
-                .padding(.top, 4)
-            }
-            .glassCard(padding: 18)
-            .transition(.opacity)
+    // MARK: Last import actions
+
+    private func setLeft(_ k: Int, _ cat: String) {
+        guard var last = recap.last, k < last.left.count else { return }
+        last.left[k].cat = cat
+        last.left[k].catHow = "user"
+        last.left[k].on = true
+        if last.left[k].status == .needsCat {
+            last.left[k].status = .new
+            last.left[k].note = ""
         }
+        recap.last = last
     }
 
-    private var helpCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            CardHeader(title: "Good to know")
-            helpLine("tablecells", "Statements import from CSV, Excel (.xlsx) and PDF files with text. Most banks offer a CSV or Excel download next to the PDF.")
-            helpLine("lock", "A password-protected PDF asks for its password. It’s only used to open the file on this phone.")
-            helpLine("checklist", "Rows that can’t be read, like a bad date or a blank amount, are listed after the import with a fix for each.")
-        }
-        .glassCard(padding: 18)
+    /// Adds the waiting lines; Undo import then takes back the whole import with them.
+    private func addLeft() {
+        guard var last = recap.last, !last.left.isEmpty, last.left.allSatisfy({ $0.cat != nil }) else { return }
+        let entries = last.left.map { ImportPlanner.entry($0, acctId: last.acctId) }
+        let u = store.importEntries(entries)
+        let merged = ImportUndo(txIds: last.undo.txIds + u.txIds, bills: last.undo.bills + u.bills)
+        router.imported(merged)
+        last.undo = merged
+        last.added += entries.count
+        last.left = []
+        withAnimation(Motion.spring) { recap.last = last }
+        addedTick += 1
     }
 
-    private func helpLine(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(Tok.cap)
-                .frame(width: 20).padding(.top, 2)
-                .accessibilityHidden(true)
-            Text(text).font(.geist(13.5)).foregroundStyle(Tok.sub2).fixedSize(horizontal: false, vertical: true)
-        }
+    private func undo(_ u: ImportUndo) {
+        store.undoImport(u)
+        router.importUndo = nil
+        withAnimation(Motion.spring) { recap.last = nil }
     }
 
     // MARK: Picking the file
 
-    /// Starts on the account Activity was showing (when opened from one account's Activity),
-    /// else the everyday account.
+    /// Starts on the account Activity was showing when it was opened from one account;
+    /// otherwise the import asks which account first.
     private func seed() {
         guard !seeded, let L = store.ledger() else { return }
         seeded = true
@@ -187,8 +213,16 @@ struct ImportPage: View {
         let path = router.path
         if path.count >= 2, case .activity(let a?) = path[path.count - 2], usable.contains(a) {
             acct = a
-        } else if let main = L.mainAccountId, usable.contains(main) {
-            acct = main
+        }
+    }
+
+    /// "Choose another file" on a file that couldn't be read: open the picker again.
+    private func reopenPicker() {
+        guard recap.pickAgain else { return }
+        recap.pickAgain = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            picking = true
         }
     }
 
@@ -202,20 +236,81 @@ struct ImportPage: View {
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 let data = try Data(contentsOf: url)
-                guard data.count <= StmtFile.maxBytes else {
-                    store.error = "That file is too big for a statement (over 40 MB)."
-                    return
-                }
-                let next = ImportJob(name: url.lastPathComponent, data: data, account: acct.isEmpty ? nil : acct,
-                                     autoSort: autoSort, skipDuplicates: skipDuplicates)
                 // Let the file picker finish closing before the import screen opens.
-                Task {
-                    try? await Task.sleep(for: .milliseconds(350))
-                    job = next
-                }
+                start(data, name: url.lastPathComponent, delay: 350)
             } catch {
                 store.error = "That file couldn’t be opened (\(error.localizedDescription))."
             }
         }
+    }
+
+    /// A statement dropped on the drop card.
+    private func dropped(_ providers: [NSItemProvider]) -> Bool {
+        let types = ImportPage.statementTypes
+        guard let p = providers.first,
+              let type = p.registeredContentTypes.first(where: { t in types.contains { t.conforms(to: $0) } })
+        else { return false }
+        var name = p.suggestedName ?? "statement"
+        if (name as NSString).pathExtension.isEmpty, let ext = type.preferredFilenameExtension {
+            name += "." + ext
+        }
+        let fileName = name
+        _ = p.loadDataRepresentation(for: type) { data, error in
+            Task { @MainActor in
+                if let data {
+                    start(data, name: fileName, delay: 0)
+                } else {
+                    store.error = "That file couldn’t be opened (\(error?.localizedDescription ?? "no data"))."
+                }
+            }
+        }
+        return true
+    }
+
+    private func start(_ data: Data, name: String, delay: Int) {
+        guard data.count <= StmtFile.maxBytes else {
+            store.error = "That file is too big for a statement (over 40 MB)."
+            return
+        }
+        let next = ImportJob(name: name, data: data, account: acct.isEmpty ? nil : acct,
+                             autoSort: autoSort, skipDuplicates: skipDuplicates)
+        Task {
+            if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+            job = next
+        }
+    }
+}
+
+/// The drop card's glass (".card" with border-style: dashed): the card's gradient, frost and
+/// shadows, with a 1pt dashed edge instead of the solid one; the caption colour while a file
+/// is held over it.
+private struct ImpDashedCard: View {
+    var lit: Bool
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceTransparency) private var solid
+
+    var body: some View {
+        let paper = scheme == .light
+        // Night: inset 0 1px 0 rgba(255,255,255,.1), 0 16px 34px -22px rgba(0,0,0,.8)
+        // Paper: inset 0 1px 0 #fff, 0 10px 28px -18px rgba(22,32,27,.35)
+        let shadows: [BoxShadow] = paper
+            ? [.inner(.white, y: 1), BoxShadow(Color(hex: 0x16201B, opacity: 0.35), y: 10, blur: 28, spread: -18)]
+            : [.inner(Color.white.opacity(0.1), y: 1), BoxShadow(Color.black.opacity(0.8), y: 16, blur: 34, spread: -22)]
+        BoxSurface(shape: .rounded(34), shadows: shadows) {
+            if solid {
+                Tok.cardSolid
+            } else {
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial).opacity(paper ? 0.5 : 0.28)
+                    Tok.cardGradient
+                }
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 34, style: .circular)
+                .inset(by: lit ? 0.75 : 0.5)
+                .stroke(lit ? Tok.cap : Tok.cardBorder, style: StrokeStyle(lineWidth: lit ? 1.5 : 1, dash: [3, 3]))
+        }
+        .animation(.easeOut(duration: 0.2), value: lit)
     }
 }

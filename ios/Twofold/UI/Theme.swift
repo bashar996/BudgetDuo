@@ -62,7 +62,11 @@ enum LookMode: String, CaseIterable, Identifiable {
         switch self {
         case .night: return "Dark green glass, lit from below"
         case .paper: return "Light cream with ink black buttons"
-        case .match: return "Follows the Light and Dark setting, so it switches at sunset if you use Automatic"
+        #if os(macOS)
+        case .match: return "Follows the Mac's Light and Dark setting, so it switches at sunset if you use Automatic"
+        #else
+        case .match: return "Follows the iPhone's Light and Dark setting, so it switches at sunset if you use Automatic"
+        #endif
         }
     }
 }

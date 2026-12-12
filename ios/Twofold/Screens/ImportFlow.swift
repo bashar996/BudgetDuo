@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 
 /// A statement file picked (Import a statement, or Activity), waiting to be imported.
 struct ImportJob: Identifiable {
@@ -11,6 +12,111 @@ struct ImportJob: Identifiable {
     var autoSort = true
     /// Lines that look like entries already in Twofold start unticked (on by default).
     var skipDuplicates = true
+}
+
+/// What the last statement import did, for the Import page's "Last import" card
+/// (Duo5MoreImport): the account, the month, how many lines were added, how many
+/// duplicates were skipped, and the lines still waiting for a category. Kept while the
+/// app runs. `pickAgain` asks the Import page to open the file picker again
+/// ("Choose another file" on a file that couldn't be read).
+@MainActor @Observable
+final class ImportRecap {
+    static let shared = ImportRecap()
+
+    struct Last {
+        var acctId: String
+        /// "yyyy-MM" of the statement's latest line.
+        var month: String
+        /// Lines in the file (read and unread).
+        var rows: Int
+        /// Entries added (the undo's entries).
+        var added: Int
+        var dupes: Int
+        /// Everything this import added, for Undo.
+        var undo: ImportUndo
+        /// Skipped expenses that still need a category; picked on the Import page.
+        var left: [ImportRow]
+    }
+
+    var last: Last?
+    var pickAgain = false
+}
+
+/// The boards' colours that have no token: the soft body text of state cards (--k15).
+enum FlowTok {
+    static let body = Color.dyn(0xBAC3BE, 0x46504A)
+}
+
+/// A glow pill at the boards' inline sizes (".gg"/".gb" with style="min-height: …;
+/// font-size: …; padding: 0 …"), e.g. Import 40/14/16, folded Import 34/13/12, the state
+/// cards' 44/14/16, the row fixes 36/13/12. GlowStyle only has its two fixed side paddings.
+struct FlowPillStyle: ButtonStyle {
+    var height: CGFloat
+    var fontSize: CGFloat
+    var hPad: CGFloat
+    var kind: GlowKind = .glass
+    var full = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        FlowPillBody(configuration: configuration, height: height, fontSize: fontSize, hPad: hPad, kind: kind, full: full)
+    }
+
+    private struct FlowPillBody: View {
+        let configuration: ButtonStyleConfiguration
+        let height: CGFloat
+        let fontSize: CGFloat
+        let hPad: CGFloat
+        let kind: GlowKind
+        let full: Bool
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceMotion) private var reduce
+
+        var body: some View {
+            configuration.label
+                .font(.geist(fontSize, .semibold))
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(GlowKind.text(kind))
+                .padding(.horizontal, hPad)
+                .frame(minHeight: height)
+                .frame(maxWidth: full ? .infinity : nil)
+                .background { GlowFill(kind: kind) }
+                .contentShape(Capsule())
+                .scaleEffect(configuration.isPressed && !reduce ? 0.96 : 1)
+                .opacity(enabled ? 1 : 0.42)
+                .animation(reduce ? Motion.fade : Motion.press, value: configuration.isPressed)
+        }
+    }
+}
+
+/// A state card from Duo5StatesEmpty / Duo5StatesImportFail (".card" 18): a 26pt emoji,
+/// the 17pt title 8pt below, the soft 14pt text (line-height 1.45) 6pt below, and its
+/// buttons (44pt, 14pt, 16pt sides) 12pt below.
+struct FlowNoteCard: View {
+    var icon: String
+    var title: String
+    var text: String
+    var button: String? = nil
+    var primary = false
+    var action: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(icon).font(.system(size: 26)).frame(height: 34).accessibilityHidden(true)
+            Text(title).font(.geist(17, .semibold)).foregroundStyle(Tok.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+                .accessibilityAddTraits(.isHeader)
+            Text(text).font(.geist(14)).foregroundStyle(FlowTok.body).lineSpacing(3.5)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+            if let button {
+                Button(button, action: action)
+                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 16, kind: primary ? .primary : .glass))
+                    .padding(.top, 12)
+            }
+        }
+        .glassCard(padding: 18)
+    }
 }
 
 enum ImportFormat {
@@ -54,6 +160,13 @@ func importAccountIcon(_ t: AccountType) -> String {
     case .save: return "leaf"
     case .invest: return "chart.line.uptrend.xyaxis"
     }
+}
+
+/// "Joint ··4821": the account's name and, when known, the last four digits.
+func importAccountLabel(_ id: String, _ accounts: [Account]) -> String {
+    guard let a = accounts.first(where: { $0.id == id }) else { return "the account" }
+    guard let l4 = a.last4, !l4.isEmpty else { return a.name }
+    return a.name + " ··" + l4
 }
 
 /// A file row that couldn't be read as an entry (a date that isn't one, a blank amount).
@@ -147,7 +260,7 @@ struct ImportFlowView: View {
             started = true
             if let a = job.account, store.accounts.contains(where: { $0.id == a && $0.type != .invest }) {
                 acctId = a
-                // The account was picked on the Import page: straight to reading the file.
+                // Import was opened from that account's Activity: straight to reading the file.
                 load()
             }
         }
@@ -188,29 +301,29 @@ struct ImportFlowView: View {
 
     // MARK: Frame
 
-    private func stepFrame<C: View>(kicker: String, title: String, sub: String = "", button: String? = nil, hint: String? = nil,
-                                    enabled: Bool = true, action: @escaping () -> Void, @ViewBuilder content: () -> C) -> some View {
+    /// Every step: the header (Back when there is one, the caption and title, Close) as on
+    /// the boards' pages, the step's cards 14pt apart, and the step's main button pinned at
+    /// the bottom. The state boards (Duo5StatesImportFail) title the failed file 26pt and
+    /// "Part of a file worked" 20pt; the other steps use the pages' 24pt.
+    private func stepFrame<C: View>(kicker: String?, title: String, titleSize: CGFloat = 24, sub: String = "",
+                                    button: String? = nil, hint: String? = nil, enabled: Bool = true,
+                                    action: @escaping () -> Void, @ViewBuilder content: () -> C) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Cap(kicker).lineLimit(1)
-                    Text(title).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26).foregroundStyle(Tok.text)
+                header(kicker: kicker, title: title, titleSize: titleSize)
+                if !sub.isEmpty {
+                    Text(sub).font(.geist(14)).foregroundStyle(FlowTok.body).lineSpacing(3.5)
                         .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                    if !sub.isEmpty {
-                        Text(sub).font(.geist(14)).foregroundStyle(Tok.sub).fixedSize(horizontal: false, vertical: true)
-                    }
+                        .padding(.horizontal, 4)
                 }
-                .padding(.horizontal, 4)
                 content()
             }
-            .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 24)
+            .padding(.leading, 20).padding(.trailing, 16).padding(.top, 16).padding(.bottom, 24)
             .frame(maxWidth: 860, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .top, spacing: 0) { topBar }
         .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(button, hint: hint, enabled: enabled, action: action) }
     }
 
@@ -238,15 +351,38 @@ struct ImportFlowView: View {
 
     private var canGoBack: Bool { step == .columns || step == .review }
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            RoundButton(icon: "chevron.left", label: "Back", size: 44) { back() }
-                .opacity(canGoBack ? 1 : 0).disabled(!canGoBack).accessibilityHidden(!canGoBack)
-            Text("Import a statement").font(.geist(16, .semibold)).foregroundStyle(Tok.text).lineLimit(1)
-                .frame(maxWidth: .infinity)
-            RoundButton(icon: "xmark", label: "Close", size: 44) { close() }
+    /// Back (the 50pt nav-glass circle, as on folded pages), the caption and the title
+    /// (600, -0.02em on the 24/26pt titles), and Close on the right.
+    private func header(kicker: String?, title: String, titleSize: CGFloat) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            if canGoBack {
+                navCircle("chevron.left", label: "Back") { withAnimation(Motion.spring) { back() } }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                if let kicker, !kicker.isEmpty { Cap(kicker).lineLimit(1) }
+                Text(title).font(.geist(titleSize, .semibold))
+                    .tracking(em: titleSize >= 24 ? -0.02 : 0, size: titleSize)
+                    .foregroundStyle(Tok.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .padding(.horizontal, titleSize < 24 ? 4 : 0)
+            .padding(.top, titleSize < 24 ? 4 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            navCircle("xmark", label: "Close") { close() }
         }
-        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 6)
+    }
+
+    private func navCircle(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            LineGlyph(name: icon, size: 22, weight: 2.4)
+                .foregroundStyle(Tok.text)
+                .frame(width: 50, height: 50)
+                .navGlass(radius: 25)
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle(scale: 0.94))
+        .accessibilityLabel(label)
     }
 
     private func back() {
@@ -319,13 +455,54 @@ struct ImportFlowView: View {
         }
     }
 
+    /// Duo5StatesImportFail, left: "This file couldn't be read" with what went wrong,
+    /// Choose another file (".gb") and, when the file is a table whose columns weren't
+    /// recognised, Match the columns (".gg"); under it the 12pt note with the last good import.
     private var failedStep: some View {
-        stepFrame(kicker: job.name, title: "This file couldn’t be imported", sub: failure,
-                  button: "Choose another file", action: { dismiss() }) {
-            Text("Statements import from CSV, Excel (.xlsx) and PDF files with text. Most banks offer a CSV or Excel download next to the PDF.")
-                .font(.geist(14)).foregroundStyle(Tok.sub).fixedSize(horizontal: false, vertical: true)
-                .glassCard()
+        let canMatch: Bool = {
+            if case .table? = loaded { return true }
+            return false
+        }()
+        return stepFrame(kicker: nil, title: "Import a statement", titleSize: 26, action: {}) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("📄").font(.system(size: 26)).frame(height: 34).accessibilityHidden(true)
+                Text("This file couldn’t be read").font(.geist(17, .semibold)).foregroundStyle(Tok.text)
+                    .padding(.top, 8)
+                    .accessibilityAddTraits(.isHeader)
+                Text(failure + " Nothing was added, so your month is as it was.")
+                    .font(.geist(14)).foregroundStyle(FlowTok.body).lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                FlowRow(spacing: 8) {
+                    Button("Choose another file") { chooseAnother() }
+                        .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 16, kind: .primary))
+                    if canMatch {
+                        Button("Match the columns") { withAnimation(Motion.spring) { step = .columns } }
+                            .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 16))
+                    }
+                }
+                .padding(.top, 12)
+            }
+            .glassCard(padding: 18)
+            .rise(0)
+            Text("CSV and PDF statements work best." + lastGoodImport)
+                .font(.geist(12)).foregroundStyle(Tok.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
         }
+    }
+
+    /// " The last good import was Joint ··4821 in November." (empty before any import).
+    private var lastGoodImport: String {
+        guard let last = ImportRecap.shared.last else { return "" }
+        let name = importAccountLabel(last.acctId, store.accounts)
+        return " The last good import was \(name) in \(DateKit.monthName(last.month))."
+    }
+
+    /// Back to the Import page, which opens the file picker again.
+    private func chooseAnother() {
+        ImportRecap.shared.pickAgain = true
+        dismiss()
     }
 
     private func load() {
@@ -371,6 +548,12 @@ struct ImportFlowView: View {
             }
             mapping = m
             posOut = m.posOut
+            if m.date < 0 && m.vdate < 0 {
+                // No date column recognised: say so, with Match the columns to pick it by hand.
+                failure = "\(job.name) has no date column we recognise."
+                step = .failed
+                return
+            }
         case .pdf(let lines)?:
             let r = StmtPDF.rows(lines, isCard: isCard)
             pdfRows = r.rows
@@ -827,8 +1010,23 @@ struct ImportFlowView: View {
     private func finish() {
         let start: Int = store.ledger()?.cycleStart ?? 1
         let last = latest.isEmpty ? DateKit.iso(Date()) : latest
+        record(month: String(last.prefix(7)))
         onDone(acctId, Period.key(last, start: start))
         dismiss()
+    }
+
+    /// Keeps what this import did for the Import page's "Last import" card, with the
+    /// skipped expenses that still need a category (picked there later).
+    private func record(month: String) {
+        guard let undo = firstUndo else { return }
+        var left: [ImportRow] = []
+        if step == .partial {
+            left = lookIdx.map { plan[$0] }.filter { $0.kind == .expense && $0.cat == nil && !$0.isDuplicate }
+            left += bad.compactMap { $0.fixed }.filter { $0.kind == .expense && $0.cat == nil }
+        }
+        let dupes = plan.filter { $0.isDuplicate && !$0.on }.count
+        ImportRecap.shared.last = ImportRecap.Last(acctId: acctId, month: month, rows: plan.count + bad.count,
+                                                   added: undo.count, dupes: dupes, undo: undo, left: left)
     }
 
     // MARK: Part of a file worked
@@ -839,19 +1037,22 @@ struct ImportFlowView: View {
         return fromPlan + fromBad
     }
 
+    /// Duo5StatesImportFail, right: the 20pt title, "82 of 86 rows added" with what's left,
+    /// the rows that need a look (".card" 8 × 18, each with its fix: 36pt, 13pt, 12pt sides),
+    /// then Add (once something is fixed) and Skip these rows (44pt, 14pt, 16pt sides).
     private func partialStep(_ L: Ledger) -> some View {
         let total = plan.count + bad.count
         let n = lookIdx.count + bad.count
         let k = readyToAdd
         let rowsWord = n == 1 ? "row needs" : "rows need"
         let pronoun = n == 1 ? "it’s" : "they’re"
-        return stepFrame(kicker: L.accountName(acctId), title: "Part of a file worked",
-                         button: k > 0 ? "Add \(k) \(k == 1 ? "row" : "rows")" : "Done",
-                         action: { if k > 0 { addFixed() } else { finish() } }) {
-            VStack(alignment: .leading, spacing: 6) {
+        return stepFrame(kicker: nil, title: "Part of a file worked", titleSize: 20, action: {}) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text("\(added) of \(total) rows added").font(.geist(17, .semibold)).foregroundStyle(Tok.text)
                 Text("\(n) \(rowsWord) a look before \(pronoun) added. The rest are already in Activity.")
-                    .font(.geist(14)).foregroundStyle(Tok.sub).fixedSize(horizontal: false, vertical: true)
+                    .font(.geist(14)).foregroundStyle(FlowTok.body).lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
             }
             .glassCard(padding: 18)
             .rise(0)
@@ -863,12 +1064,18 @@ struct ImportFlowView: View {
                     badRow(L, b, first: lookIdx.isEmpty && pos == 0)
                 }
             }
-            .glassCard(padding: 14)
+            .glassCard(vertical: 8, horizontal: 18)
             .rise(1)
-            if k > 0 {
-                GlowButton("Skip these \(n) \(n == 1 ? "row" : "rows")", compact: true) { finish() }
-                    .padding(.horizontal, 4)
+            FlowRow(spacing: 8) {
+                if k > 0 {
+                    Button("Add \(k) \(k == 1 ? "row" : "rows")") { addFixed() }
+                        .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 16, kind: .primary))
+                }
+                Button("Skip these \(n) \(n == 1 ? "row" : "rows")") { finish() }
+                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 16))
+                    .accessibilityHint("The rest stay imported. Rows that need a category wait on the Import page.")
             }
+            .rise(2)
         }
     }
 
@@ -879,8 +1086,7 @@ struct ImportFlowView: View {
     private func lookRow(_ L: Ledger, _ i: Int, first: Bool) -> some View {
         let p = plan[i]
         let reason = p.note.isEmpty ? "Needs a category" : p.note
-        let sub = ImportFormat.amount(p.row.amount, L.money.currency) + " · " + reason
-        return ListRow(title: rowTitle(p.row, p.name), sub: sub, first: first, trailing: {
+        return ListRow(title: rowTitle(p.row, p.name), sub: reason, first: first, trailing: {
             lookAction(L, i)
         })
     }
@@ -891,16 +1097,23 @@ struct ImportFlowView: View {
         if p.on && !p.ready {
             categoryMenu(L, label: "Pick a category", on: false) { id in pickCategory(i, id) }
         } else if p.status == .dupe {
-            Chip("Keep both", on: p.on, compact: true) { keepBoth(i) }
+            fixButton("Keep both", on: p.on) { keepBoth(i) }
         } else if p.kind == .transfer {
-            Chip("Mark as move", on: p.on, compact: true) { plan[i].on.toggle() }
+            fixButton("Mark as move", on: p.on) { plan[i].on.toggle() }
         } else if p.status == .transfer {
             moveInMenu(L, i)
         } else if p.kind == .expense {
             categoryMenu(L, label: p.cat.map { L.categoryName($0) } ?? "Pick a category", on: p.on) { id in pickCategory(i, id) }
         } else {
-            Chip("Add it", on: p.on, compact: true) { plan[i].on.toggle() }
+            fixButton("Add it", on: p.on) { plan[i].on.toggle() }
         }
+    }
+
+    /// A row's fix (".gg" 36pt, 13pt, 12pt sides); lit once it's done.
+    private func fixButton(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) { ImportChipFace(text: label, on: on) }
+            .buttonStyle(PressStyle(scale: 0.94))
+            .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func categoryMenu(_ L: Ledger, label: String, on: Bool, pick: @escaping (String) -> Void) -> some View {
@@ -965,7 +1178,7 @@ struct ImportFlowView: View {
         if let f = b.fixed, f.on, !f.ready {
             categoryMenu(L, label: "Pick a category", on: false) { id in pickFixedCategory(b.id, id) }
         } else {
-            Chip(b.action, on: b.fixed != nil, compact: true) { fixing = b }
+            fixButton(b.action, on: b.fixed != nil) { fixing = b }
                 .accessibilityHint(b.fixed != nil ? "Fixed. Double-tap to change it" : "")
         }
     }
@@ -990,31 +1203,37 @@ struct ImportFlowView: View {
         let u = store.importEntries(entries)
         let merged = ImportUndo(txIds: (firstUndo?.txIds ?? []) + u.txIds, bills: (firstUndo?.bills ?? []) + u.bills)
         router.imported(merged)
+        firstUndo = merged
+        added += chosen.count
         let newest = entries.map { $0.tx.date }.max() ?? ""
         if newest > latest { latest = newest }
         finish()
     }
 }
 
-/// A chip-looking label for menus (a `Chip` is a button, and a menu needs its own label).
-private struct ImportChipFace: View {
+/// A chip-looking label for menus and row fixes (a `Chip` is a button, and a menu needs its
+/// own label). `.gg` at 36pt / 13pt semibold / 12pt sides (Duo5StatesImportFail's fixes);
+/// `chip` is the ".chip" look at the same size (Duo5MoreImport's "Pick a category"). Lit
+/// (white-mint, Paper ink) when `on`.
+struct ImportChipFace: View {
     var text: String
     var on: Bool
+    var chip = false
     var body: some View {
-        HStack(spacing: 4) {
-            Text(text).font(.geist(13, .medium)).lineLimit(1)
-            Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
-        }
-        .padding(.horizontal, 14).frame(minHeight: 38)
-        .foregroundStyle(on ? Tok.onLit : Tok.sub2)
-        .background {
-            if on {
-                Capsule().fill(Tok.litGradient).shadow(color: Tok.glow.opacity(0.3), radius: 10)
-            } else {
-                Capsule().fill(Tok.glassGradient).overlay(Capsule().strokeBorder(Tok.stroke, lineWidth: 1))
+        Text(text).font(.geist(13, chip || on ? .medium : .semibold)).lineLimit(1)
+            .padding(.horizontal, 12).frame(minHeight: 36)
+            .foregroundStyle(on ? Tok.onLit : chip ? Tok.chipText : Tok.ggText)
+            .background {
+                if on {
+                    Capsule().fill(Tok.litGradient).shadow(color: Tok.glow.opacity(0.3), radius: 10)
+                } else if chip {
+                    Capsule().fill(Tok.glassGradient).overlay(Capsule().strokeBorder(Tok.stroke, lineWidth: 1))
+                } else {
+                    GlowFill(kind: .glass)
+                }
             }
-        }
-        .contentShape(Capsule())
+            .contentShape(Capsule())
+            .animation(.easeOut(duration: 0.25), value: on)
     }
 }
 
