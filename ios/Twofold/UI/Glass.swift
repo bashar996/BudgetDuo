@@ -9,12 +9,31 @@ import SwiftUI
 /// Every page's background: the ink (or cream) with a soft light at the top.
 struct PageBackground: View {
     var body: some View {
-        ZStack {
-            Tok.bg
-            RadialGradient(colors: [Tok.bgGlow, Tok.bgGlow.opacity(0)], center: UnitPoint(x: 0.4, y: 0),
-                           startRadius: 0, endRadius: 520)
+        // As on the boards: an ellipse of green light 90% of the width by 50% of the height,
+        // centred at 40% across the top edge, gone at 70% of its radius.
+        GeometryReader { g in
+            ZStack(alignment: .topLeading) {
+                Tok.bg
+                EllipticalGradient(stops: [.init(color: Tok.bgGlow, location: 0), .init(color: Tok.bgGlow.opacity(0), location: 0.7)],
+                                   center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
+                    .frame(width: g.size.width * 1.8, height: g.size.height * 1.0)
+                    .position(x: g.size.width * 0.4, y: 0)
+            }
+            .frame(width: g.size.width, height: g.size.height)
+            .clipped()
         }
         .ignoresSafeArea()
+    }
+}
+
+/// The frost under glass. Apple's material is neutral grey, which would wash out the green
+/// tint the boards' glass has, so in Night only a little of it is used (enough to blur what's
+/// behind); the card's own green-grey gradient carries the colour.
+private struct Frost<S: Shape>: View {
+    var shape: S
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        shape.fill(.ultraThinMaterial).opacity(scheme == .dark ? 0.28 : 0.85)
     }
 }
 
@@ -40,7 +59,7 @@ private struct GlassCardModifier: ViewModifier {
                 if solid {
                     shape.fill(Tok.cardSolid)
                 } else {
-                    shape.fill(.ultraThinMaterial).overlay(shape.fill(Tok.cardGradient))
+                    Frost(shape: shape).overlay(shape.fill(Tok.cardGradient))
                 }
             }
             .overlay(shape.strokeBorder(Tok.cardBorder, lineWidth: 1))
@@ -81,7 +100,7 @@ private struct NavGlass: ViewModifier {
                 if solid {
                     shape.fill(Tok.cardSolid)
                 } else {
-                    shape.fill(.ultraThinMaterial)
+                    Frost(shape: shape)
                         .overlay(shape.fill(LinearGradient(colors: [Tok.navTop, Tok.navBottom], startPoint: .top, endPoint: .bottom)))
                         .overlay(alignment: .bottom) {
                             // Lit from below.
@@ -225,18 +244,27 @@ struct GlowFill: View {
                 .fill(LinearGradient(stops: [.init(color: Tok.primaryTop, location: 0), .init(color: Tok.primaryMid, location: 0.62),
                                              .init(color: Tok.primaryMid, location: 1)], startPoint: .top, endPoint: .bottom))
                 .overlay {
-                    // The two lights under the button (accent stops), as on the boards.
+                    // The two lights under the button (accent stops), as on the boards:
+                    // ovals centred just below the bottom edge that fade out completely inside
+                    // their own frame, so they only light the lower part of the pill.
                     GeometryReader { g in
-                        ZStack {
-                            RadialGradient(colors: [Tok.accentA.opacity(0.62), Tok.accentA.opacity(0)], center: .center, startRadius: 0, endRadius: g.size.width * 0.34)
-                                .frame(width: g.size.width * 0.7, height: g.size.height * 1.4)
-                                .position(x: g.size.width * 0.27, y: g.size.height * 1.22)
-                            RadialGradient(colors: [Tok.accentB.opacity(0.62), Tok.accentB.opacity(0)], center: .center, startRadius: 0, endRadius: g.size.width * 0.34)
-                                .frame(width: g.size.width * 0.7, height: g.size.height * 1.4)
-                                .position(x: g.size.width * 0.73, y: g.size.height * 1.22)
+                        let w = g.size.width, h = g.size.height
+                        ZStack(alignment: .topLeading) {
+                            GlowLight(color: Tok.accentA)
+                                .frame(width: w * 0.66, height: h * 1.04)
+                                .position(x: w * 0.27, y: h * 1.22)
+                            GlowLight(color: Tok.accentB)
+                                .frame(width: w * 0.66, height: h * 1.04)
+                                .position(x: w * 0.73, y: h * 1.22)
+                            // The soft mint lift along the bottom edge.
+                            LinearGradient(colors: [Tok.glow.opacity(0), Tok.glow.opacity(0.28)], startPoint: .top, endPoint: .bottom)
+                                .frame(width: w, height: h * 0.45)
+                                .position(x: w / 2, y: h - h * 0.225)
                         }
+                        .frame(width: w, height: h)
                     }
                     .clipShape(Capsule())
+                    .allowsHitTesting(false)
                 }
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 1))
                 .overlay(alignment: .top) {
@@ -279,6 +307,16 @@ struct GlowButton: View {
         }
         .buttonStyle(GlowStyle(kind: kind, compact: compact, full: full))
         .glowPulse(pulse)
+    }
+}
+
+/// One light under a primary pill: an oval that is brightest in the middle and fully clear
+/// at its frame's edge (so nothing cuts it off with a hard line).
+private struct GlowLight: View {
+    var color: Color
+    var body: some View {
+        EllipticalGradient(colors: [color.opacity(0.62), color.opacity(0.3), color.opacity(0)],
+                           center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
     }
 }
 

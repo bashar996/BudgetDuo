@@ -170,6 +170,9 @@ final class Router {
     /// Open Duo, iPad and other wide windows: the glass rail on the right, pages span the width
     /// and lay out their own halves. Set by MainView from the window width.
     var isWide = false
+    /// Wide: how much of the window's right edge the rail takes (the phone's side strip plus
+    /// anything the rail needs beyond it). Today uses it to end its left half on the hinge.
+    var railReserve: CGFloat = 0
     static let isPad = UIDevice.current.userInterfaceIdiom == .pad
     var entry: EntryDraft?
     var form: FormSheet?
