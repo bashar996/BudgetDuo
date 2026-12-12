@@ -62,9 +62,6 @@ struct MainView: View {
         }
     }
 
-    /// Log spending floats above the bar on every page but Today's first (it has its own pill).
-    private var showsLogPill: Bool { !(router.tab == .today && router.path.isEmpty) }
-
     @ViewBuilder
     private func shell(posture: ShellPosture, height: CGFloat, homeIndicator: Bool, strip: CGFloat, half: CGFloat) -> some View {
         switch posture {
@@ -124,15 +121,14 @@ struct MainView: View {
     /// right (64pt rail, 8pt to the edge) as safe area, so their backgrounds still run on behind
     /// the rail. The rail runs from 14pt under the top of the safe area to 14pt above its bottom
     /// (2pt over a home indicator). Pages have no Back of their own (`railShown`); Log spending
-    /// and the toasts float over the bottom of the page, left of the rail.
+    /// is the round plus at the foot of the rail; the toasts float over the bottom of the page,
+    /// left of the rail.
     @ViewBuilder
     private func foldedShell(homeIndicator: Bool) -> some View {
-        let pill = showsLogPill
         ShellTabContent()
-            .environment(\.barInset, ShellFoldedBottom.inset(pill: pill, homeIndicator: homeIndicator))
             .environment(\.railShown, true)
             .overlay(alignment: .bottom) {
-                ShellFoldedBottom(showPill: pill, homeIndicator: homeIndicator)
+                ShellFoldedBottom(homeIndicator: homeIndicator)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
             }
             .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
@@ -150,15 +146,15 @@ struct MainView: View {
             }
     }
 
-    /// Upright (Up5*) and ordinary iPhones: the page over the glass bottom bar with names.
+    /// Upright (Up5*) and ordinary iPhones: the page over the glass bottom bar with names, and
+    /// Log spending's round plus just above the bar on the right, on every tab.
     @ViewBuilder
     private func uprightShell(homeIndicator: Bool) -> some View {
-        let pill = showsLogPill
         ShellTabContent()
             .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
-            .environment(\.barInset, ShellBottom.inset(pill: pill, homeIndicator: homeIndicator))
+            .environment(\.barInset, ShellBottom.inset(homeIndicator: homeIndicator))
             .overlay(alignment: .bottom) {
-                ShellBottom(showPill: pill, homeIndicator: homeIndicator)
+                ShellBottom(homeIndicator: homeIndicator)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
             }
     }

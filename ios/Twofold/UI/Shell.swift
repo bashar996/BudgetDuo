@@ -380,8 +380,8 @@ private struct ShellPickHighlight: View {
 /// The slim rail (Duo5Home's and Cover5's `<nav>`, 64pt wide). Top, 14pt apart: Back (inner
 /// pages), the two of you with the synced mark (opens Us two), the days-left ring and, on the
 /// open Duo beside a tab's first page, the streak (folded, the streak is in Today's header
-/// instead, as on Cover5). Bottom: the tab pill. No Log spending here: on the open Duo it sits
-/// in the still scene on the left half, folded it floats over the page (ShellFoldedBottom).
+/// instead, as on Cover5). Bottom, at the thumb end: Log spending (the round glowing plus,
+/// Round 21), 12pt above the tab pill and apart from it, on every tab.
 @MainActor
 struct ShellRail: View {
     /// Offline for more than a moment (the synced mark says so).
@@ -416,7 +416,10 @@ struct ShellRail: View {
         VStack(spacing: 0) {
             top(ring: ring, streak: streak)
             Spacer(minLength: 14)
-            tabs
+            VStack(spacing: 12) {
+                ShellLogPlus(size: 56)
+                tabs
+            }
         }
     }
 
@@ -597,90 +600,83 @@ private struct ShellDaysRing: View {
 
 // MARK: Folded: what floats over the bottom of the page
 
-/// Folded, left of the rail: toasts, then Log spending (every tab but Today's first page, which
-/// has its own button under the numbers). The Fold5 boards draw no Log spending on the other
-/// tabs; the handoff wants it on every tab, so it floats at the bottom right of the page, as
-/// it does over the upright bar.
+/// Folded, left of the rail: the toasts. Log spending is the round plus at the foot of the
+/// rail (Round 21), on every tab.
 @MainActor
 struct ShellFoldedBottom: View {
-    var showPill: Bool
     var homeIndicator: Bool
-    @Environment(HouseholdStore.self) private var store
-    @Environment(Router.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduce
 
-    /// The gap under the pill (none over a home indicator: the safe area is room enough).
+    /// The gap under the toasts (none over a home indicator: the safe area is room enough).
     static func bottomGap(homeIndicator: Bool) -> CGFloat { homeIndicator ? 0 : 12 }
 
-    /// What a page pads at its bottom so its last card scrolls clear of the pill.
-    static func inset(pill: Bool, homeIndicator: Bool) -> CGFloat {
-        pill ? 44 + 10 + bottomGap(homeIndicator: homeIndicator) : 0
+    var body: some View {
+        // Log spending is on the rail now (ShellLogPlus); only the toasts float here.
+        ShellToasts(wide: false)
+            .padding(.bottom, ShellFoldedBottom.bottomGap(homeIndicator: homeIndicator))
     }
+}
+
+// MARK: Log spending
+
+/// Log spending (Round 21: Duo5Home, Cover5, Bud6*, Debt7*, Up5Today `.gb.addfab`): one round
+/// glowing plus that is always in the same place, at the thumb end of the rail (56pt) or just
+/// above the bottom bar on the right (62pt). It glows but doesn't breathe, so Today's big Log
+/// spending button and Save still lead; Reduce Motion keeps it still when pressed too. It opens
+/// Add entry.
+@MainActor
+struct ShellLogPlus: View {
+    var size: CGFloat = 56
+    @Environment(HouseholdStore.self) private var store
+    @Environment(Router.self) private var router
 
     var body: some View {
-        VStack(spacing: 0) {
-            ShellToasts(wide: false)
-            if showPill {
-                GlowButton("Log spending", icon: "plus", kind: .primary, compact: true,
-                           pulse: ShellActions.nothingLoggedToday(store)) {
-                    ShellActions.logSpending(store, router)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                // Level with the pages' cards: 16 in on the left, 8 before the rail.
-                .padding(.leading, 16).padding(.trailing, 8)
-                .transition(reduce ? AnyTransition.opacity : AnyTransition.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
-            }
+        Button { ShellActions.logSpending(store, router) } label: {
+            LineGlyph(name: "plus", size: 24, weight: 2.6)
+                .foregroundStyle(GlowKind.text(.primary))
+                .frame(width: size, height: size)
+                .background { GlowFill(kind: .primary) }
+                .contentShape(Circle())
         }
-        .padding(.bottom, ShellFoldedBottom.bottomGap(homeIndicator: homeIndicator))
-        .animation(Motion.pick(reduce, Motion.quick), value: showPill)
+        .buttonStyle(.press)
+        .accessibilityLabel("Log spending")
+        .accessibilityHint("Opens the keypad to add an entry")
     }
 }
 
 // MARK: Bottom bar (upright)
 
-/// Toasts, then Log spending (every tab but Today's first page, which has its own button
-/// under the numbers), then the glass bar (Up5*: 74pt, 14 from the sides, 12 from the
-/// bottom, five 70×60 tabs with icon and label; 598 wide on the 626pt upright screen).
+/// Toasts, then Log spending (the round glowing plus, 62pt, 24 from the right and 14 above the
+/// bar, on every tab: Up5Today, Bud6Up), then the glass bar (Up5*: 74pt, 14 from the sides, 12
+/// from the bottom, five 70×60 tabs with icon and label; 598 wide on the 626pt upright screen).
 @MainActor
 struct ShellBottom: View {
-    var showPill: Bool
     /// The phone has a home indicator: the bar sits a little into its safe area.
     var homeIndicator: Bool
-    @Environment(HouseholdStore.self) private var store
-    @Environment(Router.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduce
 
     /// Bar height, and the gap under it.
     static let barHeight: CGFloat = 74
     static func bottomGap(homeIndicator: Bool) -> CGFloat { homeIndicator ? -12 : 12 }
-    /// Log spending's height plus its gap.
-    static let pillSpace: CGFloat = 54
+    /// Log spending's height plus its gap above the bar.
+    static let plusSpace: CGFloat = 62 + 14
 
-    /// What a page pads at its bottom so its last card scrolls clear of the bar (and the pill).
-    static func inset(pill: Bool, homeIndicator: Bool) -> CGFloat {
-        barHeight + bottomGap(homeIndicator: homeIndicator) + (pill ? pillSpace : 0)
+    /// What a page pads at its bottom so its last card scrolls clear of the bar and the plus.
+    static func inset(homeIndicator: Bool) -> CGFloat {
+        barHeight + bottomGap(homeIndicator: homeIndicator) + plusSpace
     }
 
     var body: some View {
         VStack(spacing: 0) {
             ShellToasts(wide: false)
-            if showPill {
-                GlowButton("Log spending", icon: "plus", kind: .primary, compact: true,
-                           pulse: ShellActions.nothingLoggedToday(store)) {
-                    ShellActions.logSpending(store, router)
-                }
+            ShellLogPlus(size: 62)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-                .transition(reduce ? AnyTransition.opacity : AnyTransition.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
-            }
+                .padding(.trailing, 24)
+                .padding(.bottom, 14)
             ShellTabBar()
         }
         // The bar is 598 wide on the 626pt upright boards (14 from each side): wider windows
         // keep it at that.
         .frame(maxWidth: 626)
         .padding(.bottom, ShellBottom.bottomGap(homeIndicator: homeIndicator))
-        .animation(Motion.pick(reduce, Motion.quick), value: showPill)
     }
 }
 
