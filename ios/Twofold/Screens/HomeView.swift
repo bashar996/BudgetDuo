@@ -450,8 +450,7 @@ private struct TodayPlus: Shape {
     }
 }
 
-/// Log spending as on the boards: the lit pill with the board's plus (and, on the Duo, a
-/// trailing chevron). Duo: 56 tall, at least 250 wide, 17pt. Cover: 52 tall, at least 230, 16pt.
+/// Log spending as on the boards: the lit pill with the board's plus, and no other icon. Duo: 56 tall, at least 250 wide, 17pt. Cover: 52 tall, at least 230, 16pt.
 /// Pulses until something is logged today.
 @MainActor
 private struct TodayLogButton: View {
@@ -467,9 +466,6 @@ private struct TodayLogButton: View {
             HStack(spacing: 10) {
                 TodayPlus().stroke(style: stroke).frame(width: large ? 18 : 16, height: large ? 18 : 16)
                 Text("Log spending").font(.geist(large ? 17 : 16, .semibold))
-                if large {
-                    TodayChevron().stroke(style: stroke).frame(width: 14, height: 14)
-                }
             }
             // Width and height less the pill's own 26pt sides.
             .frame(minWidth: (large ? 250 : 230) - 52, minHeight: large ? 56 : 52)
