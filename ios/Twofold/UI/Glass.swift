@@ -331,12 +331,14 @@ struct HoldButton: View {
     var onConfirm: () -> Void
     /// Tapping the done state undoes it. Nil: the done state can't be undone here.
     var onUndo: (() -> Void)?
+    /// What VoiceOver says the button is about ("Pay Mobile plans"), when the title alone is vague.
+    var voiceLabel: String?
 
     init(_ title: String, doneTitle: String, done: Bool, holdingTitle: String = "Keep holding…", kind: GlowKind = .glass,
-         compact: Bool = false, full: Bool = false, pulse: Bool = false,
+         compact: Bool = false, full: Bool = false, pulse: Bool = false, voiceLabel: String? = nil,
          onConfirm: @escaping () -> Void, onUndo: (() -> Void)? = nil) {
         self.title = title; self.doneTitle = doneTitle; self.done = done; self.holdingTitle = holdingTitle
-        self.kind = kind; self.compact = compact; self.full = full; self.pulse = pulse
+        self.kind = kind; self.compact = compact; self.full = full; self.pulse = pulse; self.voiceLabel = voiceLabel
         self.onConfirm = onConfirm; self.onUndo = onUndo
     }
 
@@ -385,7 +387,7 @@ struct HoldButton: View {
         .sensoryFeedback(.success, trigger: burst)
         .onChange(of: done) { _, d in if !d { progress = 0 } }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
+        .accessibilityLabel(voiceLabel.map { "\($0), \(label)" } ?? label)
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(done ? (onUndo == nil ? "" : "Double-tap to undo") : "Double-tap to confirm, or touch and hold")
         .accessibilityAction {

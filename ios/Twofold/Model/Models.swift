@@ -112,6 +112,20 @@ struct SettleRecord: Codable, Equatable, Identifiable {
     var at: Date
     /// Who paid the other: B when B owed A.
     var payer: Who { amount > 0 ? .b : .a }
+
+    init(id: String, ym: String, amount: Double, by: Who, at: Date) {
+        self.id = id; self.ym = ym; self.amount = amount; self.by = by; self.at = at
+    }
+
+    /// Lenient: a damaged record must never stop the household from loading.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(String.self, forKey: .id)) ?? UUID().uuidString
+        ym = (try? c.decode(String.self, forKey: .ym)) ?? ""
+        amount = (try? c.decode(Double.self, forKey: .amount)) ?? 0
+        by = (try? c.decode(Who.self, forKey: .by)) ?? .a
+        at = (try? c.decode(Date.self, forKey: .at)) ?? .distantPast
+    }
 }
 
 /// A budget limit change: the new value, the value it was changed from, who and when.
@@ -120,6 +134,19 @@ struct LimitEdit: Codable, Equatable {
     var from: Double
     var by: Who
     var at: Date
+
+    init(v: Double, from: Double, by: Who, at: Date) {
+        self.v = v; self.from = from; self.by = by; self.at = at
+    }
+
+    /// Lenient: a damaged edit must never stop the household from loading.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        v = (try? c.decode(Double.self, forKey: .v)) ?? 0
+        from = (try? c.decode(Double.self, forKey: .from)) ?? -1
+        by = (try? c.decode(Who.self, forKey: .by)) ?? .a
+        at = (try? c.decode(Date.self, forKey: .at)) ?? .distantPast
+    }
 }
 
 /// Two changes to one limit at the same time: pick one (Budget shows both).

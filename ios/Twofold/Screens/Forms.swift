@@ -1,42 +1,39 @@
 import SwiftUI
 
-// MARK: Shared form pieces (cream sheets)
+// MARK: Shared form pieces (glass sheets)
 
+/// Small soft label above a field.
 struct FormLabel: View {
     var text: String
     init(_ text: String) { self.text = text }
-    var body: some View { Text(text).font(.geist(13)).foregroundStyle(Palette.gray).padding(.bottom, 6) }
+    var body: some View {
+        Text(text).font(.geist(13, .medium)).foregroundStyle(Tok.sub).padding(.bottom, 6)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 }
 
+/// The glass text field used in every form (48pt, 16 corner).
 struct CreamField: View {
     var placeholder: String
     @Binding var text: String
     var keyboard: UIKeyboardType = .default
 
     var body: some View {
-        TextField("", text: $text, prompt: Text(placeholder).foregroundColor(Palette.gray))
-            .font(.geist(16, .medium))
+        TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(Tok.sub))
+            .font(.geist(15, .medium))
+            .foregroundStyle(Tok.text)
             .keyboardType(keyboard)
-            .padding(.horizontal, 16).frame(minHeight: 52)
-            .background(Palette.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.black.opacity(0.1), lineWidth: 1))
-            .foregroundStyle(Palette.black)
+            .glassField()
     }
 }
 
+/// A picker chip in forms (the glass `Chip`; lit when picked).
 struct CreamChip: View {
     var label: String
     var on: Bool
     var action: () -> Void
     var body: some View {
-        Button(action: action) {
-            Text(label).font(.geist(13.5, .medium)).lineLimit(1).padding(.horizontal, 14).frame(minHeight: 44)
-                .foregroundStyle(on ? Palette.white : Palette.black)
-                .background(on ? Palette.black : .clear, in: Capsule())
-                .overlay(Capsule().strokeBorder(Palette.black.opacity(on ? 1 : 0.3), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        Chip(label, on: on, action: action)
     }
 }
 
@@ -45,16 +42,17 @@ struct DayStepper: View {
     var label: String
     @Binding var day: Int
     var body: some View {
-        HStack {
-            Text(label).font(.geist(15))
-            Spacer()
-            Button("−") { day = max(1, day - 1) }.frame(width: 44, height: 44)
-            Text("\(day)").font(.geist(20, .medium)).frame(minWidth: 36)
-            Button("+") { day = min(31, day + 1) }.frame(width: 44, height: 44)
+        HStack(spacing: 10) {
+            Text(label).font(.geist(15)).foregroundStyle(Tok.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            RoundButton(icon: "minus", label: "Earlier day", size: 44) { day = max(1, day - 1) }
+            Text("\(day)").font(.geist(20, .medium)).foregroundStyle(Tok.text).frame(minWidth: 36)
+                .contentTransition(.numericText())
+            RoundButton(icon: "plus", label: "Later day", size: 44) { day = min(31, day + 1) }
         }
-        .font(.geist(22))
-        .foregroundStyle(Palette.black)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
         .accessibilityValue("Day \(day)")
         .accessibilityAdjustableAction { dir in
             if dir == .increment { day = min(31, day + 1) } else if dir == .decrement { day = max(1, day - 1) }
@@ -78,43 +76,58 @@ struct FormSheetFrame<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(kicker).font(.geist(13)).foregroundStyle(Palette.gray)
-                    Text(title).font(.geist(24, .medium)).tracking(em: -0.01, size: 24)
-                }
-                Spacer()
-                Button { dismiss() } label: { Text("×").font(.geist(26)).frame(width: 44, height: 44) }.accessibilityLabel("Close")
-            }
-            .padding(.horizontal, 20).padding(.top, 18)
+            header
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) { content }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 20).padding(.vertical, 16)
             }
+            .scrollIndicators(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            HStack(spacing: 8) {
-                if let onDelete {
-                    BlockButton(title: "Delete", fill: Palette.overText, outline: true, height: 54) { confirm = true }
-                        .confirmationDialog("Delete \(title.lowercased())?", isPresented: $confirm, titleVisibility: .visible) {
-                            Button("Delete", role: .destructive) { onDelete(); dismiss() }
-                        } message: { Text(deleteMessage) }
-                }
-                BlockButton(title: saveTitle, height: 54) { onSave(); dismiss() }
-                    .disabled(!canSave).opacity(canSave ? 1 : 0.4)
-            }
-            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 12)
+            buttons
         }
-        .foregroundStyle(Palette.black)
+        .foregroundStyle(Tok.text)
         .keyboardDoneBar()
-        .presentationBackground(Palette.cream)
+        .glassSheetBackground()
         .presentationCornerRadius(30)
         .presentationDragIndicator(.visible)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Cap(kicker)
+                Text(title).font(.geist(24, .semibold)).tracking(em: -0.02, size: 24).foregroundStyle(Tok.text)
+                    .lineLimit(2)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            RoundButton(icon: "xmark", label: "Close", size: 44) { dismiss() }
+        }
+        .padding(.horizontal, 20).padding(.top, 22)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 10) {
+            if let onDelete {
+                GlowButton("Delete", icon: "trash", kind: .danger) { confirm = true }
+                    .confirmationDialog("Delete \(title.lowercased())?", isPresented: $confirm, titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) { onDelete(); dismiss() }
+                    } message: { Text(deleteMessage) }
+            }
+            GlowButton(saveTitle, kind: .primary, full: true) { onSave(); dismiss() }
+                .disabled(!canSave)
+        }
+        .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 12)
     }
 }
 
 func parseAmount(_ s: String) -> Double? {
     Double(s.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces))
 }
+
+/// "1250" or "1250.50" for a form field (forms' own copy, so they don't lean on another file).
+private func formNum(_ x: Double) -> String { x == x.rounded() ? String(Int(x)) : String(format: "%.2f", x) }
 
 struct FormHost: View {
     var form: FormSheet
@@ -125,7 +138,7 @@ struct FormHost: View {
         case .pot(let g): PotSheet(editing: g)
         case .pay(let w): PayForm(who: w)
         case .budget(let c): BudgetSheet(cat: c)
-        case .settings: NavigationStack { SettingsView(showBack: false) }
+        case .settings: NavigationStack { SettingsView(showBack: false) }.glassSheetBackground()
         case .newCategory: BudgetSheet(cat: nil)
         case .debt(let d): LoanForm(editing: d)
         case .planned(let p): PlannedForm(editing: p)
@@ -146,7 +159,7 @@ private struct SheetHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// Cream bottom sheet with 30pt top corners, as tall as what's in it. The system
+/// Glass bottom sheet with 30pt top corners, as tall as what's in it. The system
 /// caps the height at the large detent; anything taller (a small phone, large text,
 /// the keyboard up) scrolls as a whole, so the buttons at the end stay reachable.
 /// It can also be dragged up to the full height.
@@ -172,17 +185,17 @@ struct FitSheet<Content: View>: View {
             height = h
             if fitted { detent = .height(h) }
         }
-        .foregroundStyle(Palette.black)
+        .foregroundStyle(Tok.text)
         .keyboardDoneBar()
         .presentationDetents([.height(height), .large], selection: $detent)
         .presentationContentInteraction(.scrolls)
-        .presentationBackground(Palette.cream)
+        .glassSheetBackground()
         .presentationCornerRadius(30)
         .presentationDragIndicator(.visible)
     }
 }
 
-/// White 52pt input with a 2pt black ring while typing.
+/// Glass 52pt input with the caption-colour ring while typing.
 struct SheetField: View {
     var placeholder: String
     @Binding var text: String
@@ -191,30 +204,50 @@ struct SheetField: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        TextField("", text: $text, prompt: Text(placeholder).foregroundColor(Palette.gray))
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(Tok.sub))
             .font(.geist(size, .medium))
+            .foregroundStyle(Tok.text)
             .keyboardType(keyboard)
             .focused($focused)
             .padding(.horizontal, 16).frame(minHeight: 52)
-            .background(Palette.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.black.opacity(focused ? 1 : 0), lineWidth: 2))
-            .foregroundStyle(Palette.black)
+            .background(shape.fill(Tok.field))
+            .overlay(shape.strokeBorder(focused ? Tok.cap : Tok.fieldBorder, lineWidth: focused ? 2 : 1))
+            .animation(Motion.quick, value: focused)
     }
 }
 
 @MainActor
 private func sheetLabel(_ text: String) -> some View {
-    Text(text).font(.geist(13)).foregroundStyle(Palette.gray).padding(.top, 12).padding(.bottom, 6)
+    Text(text).font(.geist(13, .medium)).foregroundStyle(Tok.sub).padding(.top, 12).padding(.bottom, 6)
 }
 
 @MainActor
 private func sheetError(_ text: String, center: Bool = false) -> some View {
-    Text(text).font(.geist(13, .semibold)).foregroundStyle(Palette.overText)
+    Text(text).font(.geist(13, .semibold)).foregroundStyle(Tok.hot)
         .multilineTextAlignment(center ? .center : .leading)
         .frame(maxWidth: .infinity, minHeight: 18, alignment: center ? .center : .leading)
 }
 
-// MARK: Category (bottom sheet from the design)
+/// A soft explanatory line under a field.
+@MainActor
+private func formNote(_ text: String) -> some View {
+    Text(text).font(.geist(13)).foregroundStyle(Tok.sub).padding(.top, 6)
+        .fixedSize(horizontal: false, vertical: true)
+}
+
+/// A sheet's small kicker and big title.
+@MainActor
+private func sheetTitle(_ kicker: String?, _ title: String) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+        if let kicker { Cap(kicker) }
+        Text(title).font(.geist(24, .semibold)).tracking(em: -0.02, size: 24).foregroundStyle(Tok.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// MARK: Category (bottom sheet)
 
 /// Tap a category on Budget (or "+ New category"): name, Needs / Wants, monthly
 /// limit. Pocket money only has the limit. Delete swaps the sheet's content for
@@ -258,55 +291,64 @@ struct BudgetSheet: View {
         let id = cat ?? ""
         let isNew = cat == nil
         let lock = isPocketMoney
-        let avg = isNew ? 0 : L.average(of: id)
         return VStack(alignment: .leading, spacing: 0) {
-            Text(isNew ? "New category" : lock ? "Monthly limit" : "Edit category").font(.geist(13)).foregroundStyle(Palette.gray)
             if lock {
-                Text(L.categoryName(id)).font(.geist(24, .medium)).tracking(em: -0.01, size: 24)
+                sheetTitle("Monthly limit", L.categoryName(id))
             } else {
+                Cap(isNew ? "New category" : "Edit category")
                 VStack(alignment: .leading, spacing: 10) {
                     SheetField(placeholder: "Category name", text: $name, size: 18)
-                    HStack(spacing: 6) {
+                    HStack(spacing: 8) {
                         groupChip("Needs", "needs")
                         groupChip("Wants", "wants")
                     }
-                    Text("Monthly limit").font(.geist(13)).foregroundStyle(Palette.gray).padding(.top, 6)
+                    Text("Monthly limit").font(.geist(13, .medium)).foregroundStyle(Tok.sub).padding(.top, 6)
                 }
-                .padding(.top, 8)
+                .padding(.top, 10)
             }
-            HStack {
-                stepButton("−", "Less") { set(limit - 50) }
-                Spacer()
-                VStack(spacing: 0) {
-                    Text(L.money.currency).font(.geist(13)).foregroundStyle(Palette.gray)
-                    TextField("0", text: $text)
-                        .font(.geist(52, .medium)).tracking(em: -0.04, size: 52)
-                        .multilineTextAlignment(.center).keyboardType(.numberPad).focused($typing)
-                        .onChange(of: text) { _, v in if typing { limit = max(0, parseAmount(v) ?? 0) } }
-                        .accessibilityLabel("Monthly limit")
-                }
-                Spacer()
-                stepButton("+", "More") { set(limit + 50) }
-            }
-            .padding(.top, 14).padding(.bottom, 12)
+            limitStepper(L)
             Text(isNew ? "What you plan to spend on it each month" : "Spent \(L.money.f(L.spentByCat[id] ?? 0)) so far this month")
-                .font(.geist(13.5)).foregroundStyle(Palette.gray).multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                .font(.geist(13.5)).foregroundStyle(Tok.sub).multilineTextAlignment(.center).frame(maxWidth: .infinity)
             if !isNew { extras(L, id) }
             sheetError(error, center: true).padding(.top, 6)
-            HStack(spacing: 8) {
-                BlockButton(title: "3-month avg · \(L.money.num(avg))", fill: Palette.black, outline: true, height: 54) { set(avg) }
-                BlockButton(title: "Save", height: 54) { save(L) }
-            }
-            .padding(.top, 6)
+            formButtons(L, id: id, isNew: isNew)
             if !isNew && !lock {
                 Button { deleting = true; moveTo = ""; error = "" } label: {
-                    Text("Delete category").font(.geist(14, .medium)).foregroundStyle(Palette.overText)
+                    Text("Delete category").font(.geist(14, .medium)).foregroundStyle(Tok.hot)
                         .frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.press)
                 .padding(.top, 8)
             }
         }
+    }
+
+    private func limitStepper(_ L: Ledger) -> some View {
+        HStack {
+            RoundButton(icon: "minus", label: "Less", size: 58) { set(limit - 50) }
+            Spacer()
+            VStack(spacing: 0) {
+                Text(L.money.currency).font(.geist(13, .medium)).foregroundStyle(Tok.sub)
+                TextField("0", text: $text)
+                    .font(.geist(52)).tracking(em: -0.03, size: 52)
+                    .foregroundStyle(Tok.text)
+                    .multilineTextAlignment(.center).keyboardType(.numberPad).focused($typing)
+                    .onChange(of: text) { _, v in if typing { limit = max(0, parseAmount(v) ?? 0) } }
+                    .accessibilityLabel("Monthly limit")
+            }
+            Spacer()
+            RoundButton(icon: "plus", label: "More", size: 58) { set(limit + 50) }
+        }
+        .padding(.top, 14).padding(.bottom, 12)
+    }
+
+    private func formButtons(_ L: Ledger, id: String, isNew: Bool) -> some View {
+        let avg = isNew ? 0 : L.average(of: id)
+        return HStack(spacing: 8) {
+            GlowButton("3-month avg · \(L.money.num(avg))", kind: .outline, full: true) { set(avg) }
+            GlowButton("Save", kind: .primary, full: true) { save(L) }
+        }
+        .padding(.top, 6)
     }
 
     /// Existing categories: move money in from one with room, and the latest entries
@@ -326,21 +368,20 @@ struct BudgetSheet: View {
                 }
                 if !moveFrom.isEmpty {
                     SheetField(placeholder: "Amount to move", text: $moveText, size: 16, keyboard: .decimalPad).padding(.top, 8)
-                    Text("Comes off \(L.categoryName(moveFrom))’s limit and goes on top of this one when you save.")
-                        .font(.geist(12.5)).foregroundStyle(Palette.gray).padding(.top, 6)
-                        .fixedSize(horizontal: false, vertical: true)
+                    formNote("Comes off \(L.categoryName(moveFrom))’s limit and goes on top of this one when you save.")
                 }
             }
             if !latest.isEmpty {
                 sheetLabel("Latest in this category")
-                ForEach(latest) { t in
+                ForEach(Array(latest.enumerated()), id: \.element.id) { i, t in
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(String(DateKit.dayLabel(t.date).dropFirst(4))).font(.geist(13)).foregroundStyle(Palette.gray).frame(width: 50, alignment: .leading)
-                        Text(t.name).font(.geist(15)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        Text(L.money.f(t.amt)).font(.geist(15, .medium)).lineLimit(1).fixedSize()
+                        Text(String(DateKit.dayLabel(t.date).dropFirst(4))).font(.geist(13)).foregroundStyle(Tok.sub)
+                            .frame(width: 50, alignment: .leading)
+                        Text(t.name).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        AmountText(text: L.money.f(t.amt))
                     }
                     .padding(.vertical, 9)
-                    .overlay(alignment: .bottom) { Hairline(opacity: 0.1) }
+                    .overlay(alignment: .top) { if i > 0 { Hairline() } }
                     .accessibilityElement(children: .combine)
                 }
             }
@@ -352,9 +393,8 @@ struct BudgetSheet: View {
         let use = L.usage(of: id)
         let used = use.entries + use.bills > 0
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Delete category").font(.geist(13)).foregroundStyle(Palette.gray)
-            Text("Delete \(name.isEmpty ? L.categoryName(id) : name)?").font(.geist(24, .medium)).tracking(em: -0.01, size: 24)
-            Text(usageText(entries: use.entries, bills: use.bills)).font(.geist(14.5)).padding(.top, 10)
+            sheetTitle("Delete category", "Delete \(name.isEmpty ? L.categoryName(id) : name)?")
+            Text(usageText(entries: use.entries, bills: use.bills)).font(.geist(14.5)).foregroundStyle(Tok.text).padding(.top, 10)
                 .fixedSize(horizontal: false, vertical: true)
             if used {
                 // "Leave uncategorised" first so it's always in view; every chip shows at once.
@@ -365,14 +405,12 @@ struct BudgetSheet: View {
                     }
                 }
                 .padding(.top, 14)
-                Text("Uncategorised entries stay in Activity but stop counting toward any budget.")
-                    .font(.geist(12.5)).foregroundStyle(Palette.gray).padding(.top, 10)
-                    .fixedSize(horizontal: false, vertical: true)
+                formNote("Uncategorised entries stay in Activity but stop counting toward any budget.").padding(.top, 4)
             }
             sheetError(error).padding(.top, 10)
             HStack(spacing: 8) {
-                BlockButton(title: "Keep it", fill: Palette.black, outline: true, height: 54) { deleting = false; moveTo = ""; error = "" }
-                BlockButton(title: "Delete", fill: Palette.bad, height: 54) {
+                GlowButton("Keep it", full: true) { deleting = false; moveTo = ""; error = "" }
+                GlowButton("Delete", kind: .danger, full: true) {
                     if used && moveTo.isEmpty { error = "Choose where its entries should go."; return }
                     store.deleteCategory(id, moveTo: moveTo.isEmpty || moveTo == "none" ? nil : moveTo)
                     dismiss()
@@ -394,16 +432,7 @@ struct BudgetSheet: View {
     }
 
     private func groupChip(_ label: String, _ value: String) -> some View {
-        let on = group == value
-        return Button { group = value; error = "" } label: {
-            Text(label).font(.geist(13.5, .medium)).frame(maxWidth: .infinity).frame(height: 44)
-                .foregroundStyle(on ? Palette.white : Palette.black)
-                .background(on ? Palette.black : .clear, in: Capsule())
-                .overlay(Capsule().strokeBorder(Palette.black.opacity(on ? 1 : 0.3), lineWidth: 1))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(on ? .isSelected : [])
+        Chip(label, on: group == value) { group = value; error = "" }
     }
 
     private func load(_ L: Ledger) {
@@ -447,16 +476,6 @@ struct BudgetSheet: View {
         limit = max(0, v)
         text = Money(currency: "").num(limit).replacingOccurrences(of: ",", with: "")
     }
-
-    private func stepButton(_ s: String, _ label: String, _ a: @escaping () -> Void) -> some View {
-        Button(action: a) {
-            Text(s).font(.geist(28)).frame(width: 58, height: 58)
-                .background(Palette.black, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
-                .foregroundStyle(Palette.white)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
 }
 
 // MARK: Pay
@@ -475,13 +494,12 @@ struct PayForm: View {
             FormLabel("Monthly take-home pay (\(L?.money.currency ?? ""))")
             CreamField(placeholder: "0", text: $amt, keyboard: .decimalPad)
             DayStepper(label: "Payday (day of the month)", day: $day).padding(.top, 16)
-            Text("Pay feeds “Left to assign” on the Budget tab. Log the actual salary as income when it lands.")
-                .font(.geist(13)).foregroundStyle(Palette.gray).padding(.top, 12)
+            formNote("Pay feeds “Left to assign” on the Budget tab. Log the actual salary as income when it lands.").padding(.top, 6)
         }
         .presentationDetents([.medium, .large])
         .onAppear {
             if let inc = store.household?.incomes.first(where: { $0.who == who }) {
-                amt = inc.amt > 0 ? fmt(inc.amt) : ""; day = inc.day
+                amt = inc.amt > 0 ? formNum(inc.amt) : ""; day = inc.day
             }
         }
     }
@@ -512,9 +530,10 @@ struct AccountForm: View {
 
     var body: some View {
         let L = store.ledger()
+        let cur = L?.money.currency ?? ""
         FormSheetFrame(kicker: editing == nil ? "New account" : "Edit account", title: name.isEmpty ? "Account" : name,
                        canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && parseAmount(balance.isEmpty ? "0" : balance) != nil,
-                       onSave: save, onDelete: editing == nil ? nil : { store.deleteAccount(editing!.id) },
+                       onSave: save, onDelete: editing.map { a in { store.deleteAccount(a.id) } },
                        deleteMessage: "Entries that used this account stay, but won’t count towards any balance.") {
             FormLabel("Name")
             CreamField(placeholder: "e.g. Joint current account", text: $name)
@@ -526,44 +545,13 @@ struct AccountForm: View {
             HStack(spacing: 6) {
                 ForEach([Who.joint, .a, .b]) { w in CreamChip(label: L?.name(w) ?? w.rawValue, on: who == w) { who = w } }
             }
-            FormLabel(type == .card ? "Amount owed now (\(L?.money.currency ?? ""))" : "Current balance (\(L?.money.currency ?? ""))").padding(.top, 16)
+            FormLabel(type == .card ? "Amount owed now (\(cur))" : "Current balance (\(cur))").padding(.top, 16)
             CreamField(placeholder: "0", text: $balance, keyboard: .decimalPad)
-            if type == .card {
-                FormLabel("Credit limit").padding(.top, 16)
-                CreamField(placeholder: "Optional", text: $limit, keyboard: .decimalPad)
-                FormLabel("Interest rate (APR %)").padding(.top, 16)
-                CreamField(placeholder: "36 if left empty", text: $cardApr, keyboard: .decimalPad)
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        FormLabel("Statement day")
-                        CreamField(placeholder: "Day 1–31", text: $statementDay, keyboard: .numberPad)
-                    }
-                    VStack(alignment: .leading, spacing: 0) {
-                        FormLabel("Due day")
-                        CreamField(placeholder: "Day 1–31", text: $dueDay, keyboard: .numberPad)
-                    }
-                }
-                .padding(.top, 16)
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        FormLabel("Minimum %")
-                        CreamField(placeholder: "5", text: $minPct, keyboard: .decimalPad)
-                    }
-                    VStack(alignment: .leading, spacing: 0) {
-                        FormLabel("Minimum at least")
-                        CreamField(placeholder: "100", text: $minFloor, keyboard: .decimalPad)
-                    }
-                }
-                .padding(.top, 16)
-                Text("The minimum payment is that % of what’s owed, but never less than the amount on the right.")
-                    .font(.geist(13)).foregroundStyle(Palette.gray).padding(.top, 6)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            if type == .card { cardFields }
             if type == .invest {
                 FormLabel("Amount you put in (optional)").padding(.top, 16)
                 CreamField(placeholder: "Optional", text: $cost, keyboard: .decimalPad)
-                Text("Net worth shows the gain: what it’s worth now minus what you put in.")
-                    .font(.geist(13)).foregroundStyle(Palette.gray).padding(.top, 6)
+                formNote("Net worth shows the gain: what it’s worth now minus what you put in.")
             }
             if type == .save || type == .invest {
                 FormLabel("Interest a year (%)").padding(.top, 16)
@@ -578,15 +566,46 @@ struct AccountForm: View {
         .onAppear(perform: load)
     }
 
+    @ViewBuilder
+    private var cardFields: some View {
+        FormLabel("Credit limit").padding(.top, 16)
+        CreamField(placeholder: "Optional", text: $limit, keyboard: .decimalPad)
+        FormLabel("Interest rate (APR %)").padding(.top, 16)
+        CreamField(placeholder: "36 if left empty", text: $cardApr, keyboard: .decimalPad)
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                FormLabel("Statement day")
+                CreamField(placeholder: "Day 1–31", text: $statementDay, keyboard: .numberPad)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                FormLabel("Due day")
+                CreamField(placeholder: "Day 1–31", text: $dueDay, keyboard: .numberPad)
+            }
+        }
+        .padding(.top, 16)
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                FormLabel("Minimum %")
+                CreamField(placeholder: "5", text: $minPct, keyboard: .decimalPad)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                FormLabel("Minimum at least")
+                CreamField(placeholder: "100", text: $minFloor, keyboard: .decimalPad)
+            }
+        }
+        .padding(.top, 16)
+        formNote("The minimum payment is that % of what’s owed, but never less than the amount on the right.")
+    }
+
     private func load() {
         if editing == nil, let preset { type = preset }
         guard let a = editing, let L = store.ledger() else { return }
         name = a.name; type = a.type; who = a.who; bank = a.bank ?? ""; last4 = a.last4 ?? ""
         let b = L.balance(a)
-        balance = fmt(a.type == .card ? -b : b)
-        limit = a.limit.map(fmt) ?? ""; apy = a.apy.map(fmt) ?? ""; cardApr = a.apr.map(fmt) ?? ""; cost = a.cost.map(fmt) ?? ""
+        balance = formNum(a.type == .card ? -b : b)
+        limit = a.limit.map(formNum) ?? ""; apy = a.apy.map(formNum) ?? ""; cardApr = a.apr.map(formNum) ?? ""; cost = a.cost.map(formNum) ?? ""
         statementDay = a.statementDay.map { String($0) } ?? ""; dueDay = a.dueDay.map { String($0) } ?? ""
-        minPct = a.minPct.map(fmt) ?? ""; minFloor = a.minFloor.map(fmt) ?? ""
+        minPct = a.minPct.map(formNum) ?? ""; minFloor = a.minFloor.map(formNum) ?? ""
     }
 
     /// A day of the month typed in, or nil.
@@ -632,7 +651,7 @@ struct BillForm: View {
         let L = store.ledger()
         FormSheetFrame(kicker: editing == nil ? "New bill" : "Edit bill", title: name.isEmpty ? "Bill" : name,
                        canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && (parseAmount(amt) ?? 0) > 0,
-                       onSave: save, onDelete: editing == nil ? nil : { store.deleteBill(editing!.id) },
+                       onSave: save, onDelete: editing.map { b in { store.deleteBill(b.id) } },
                        deleteMessage: "Payments already logged stay in Activity.") {
             FormLabel("Name")
             CreamField(placeholder: "e.g. Rent", text: $name)
@@ -643,22 +662,25 @@ struct BillForm: View {
             FlowLayout(spacing: 6) {
                 ForEach(L?.rows ?? []) { r in CreamChip(label: r.name, on: cat == r.id) { cat = r.id } }
             }
-            Toggle(isOn: $sub) { Text("Subscription").font(.geist(15)) }
-                .tint(Palette.black).padding(.top, 16)
+            SwitchRow(title: "Subscription", sub: "Shows in the subscriptions list with its renewal date", isOn: $sub, first: true)
+                .padding(.top, 12)
             if let id = editing?.debtId, let loan = store.debts.first(where: { $0.id == id }) {
-                Text("Shows the installment of \(loan.name). Paying it here pays the loan; change the amount or day from the loan, on Debt.")
-                    .font(.geist(13.5)).foregroundStyle(Palette.gray).padding(.top, 16)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button { router.form = nil; router.drill(.loan(id)) } label: {
-                    Text("Open the loan →").font(.geist(14, .medium)).frame(minHeight: 44).contentShape(Rectangle())
+                formNote("Shows the installment of \(loan.name). Paying it here pays the loan; change the amount or day from the loan, on Debt.")
+                    .padding(.top, 10)
+                Button {
+                    router.form = nil
+                    router.open(.loan(id))
+                } label: {
+                    Text("Open the loan").font(.geist(14, .medium)).foregroundStyle(Tok.cap)
+                        .frame(minHeight: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.press)
             }
         }
         .presentationDetents([.large])
         .onAppear {
             if let b = editing {
-                name = b.name; amt = fmt(b.amt); day = b.day; cat = b.cat; sub = b.sub
+                name = b.name; amt = formNum(b.amt); day = b.day; cat = b.cat; sub = b.sub
             } else if cat.isEmpty {
                 // Utilities, or the first category left if it was deleted.
                 cat = L?.catOr("utilities") ?? "utilities"
@@ -672,7 +694,7 @@ struct BillForm: View {
     }
 }
 
-// MARK: Pot (bottom sheet from the design)
+// MARK: Pot (bottom sheet)
 
 @MainActor
 struct PotSheet: View {
@@ -704,7 +726,7 @@ struct PotSheet: View {
     private func form(_ L: Ledger) -> some View {
         let savings = L.accounts.filter { $0.type == .save }
         return VStack(alignment: .leading, spacing: 0) {
-            Text(editing == nil ? "New savings pot" : "Edit pot").font(.geist(24, .medium)).tracking(em: -0.01, size: 24)
+            sheetTitle(nil, editing == nil ? "New savings pot" : "Edit pot")
             sheetLabel("Name")
             SheetField(placeholder: "e.g. New car", text: $name)
             HStack(alignment: .top, spacing: 10) {
@@ -720,22 +742,21 @@ struct PotSheet: View {
             sheetLabel("Kept in")
             if savings.isEmpty {
                 Text("No savings account yet. Add one under More → Accounts so the pot has a home.")
-                    .font(.geist(13.5)).foregroundStyle(Palette.gray).fixedSize(horizontal: false, vertical: true)
+                    .font(.geist(13.5)).foregroundStyle(Tok.sub).fixedSize(horizontal: false, vertical: true)
             } else {
                 FlowLayout(spacing: 6) {
                     ForEach(savings) { a in CreamChip(label: a.name, on: acct == a.id) { acct = a.id; error = "" } }
                 }
             }
-            Toggle(isOn: $roundUps) { Text("Round-ups go to this pot").font(.geist(15)) }
-                .tint(Palette.black).padding(.top, 14)
+            SwitchRow(title: "Round-ups go to this pot", sub: nil, isOn: $roundUps, first: true).padding(.top, 10)
             sheetError(error).padding(.top, 10)
-            BlockButton(title: "Save", height: 54) { save(L) }.padding(.top, 6)
+            GlowButton("Save", kind: .primary, full: true) { save(L) }.padding(.top, 6)
             if editing != nil {
                 Button { deleting = true; error = "" } label: {
-                    Text("Delete pot").font(.geist(14, .medium)).foregroundStyle(Palette.overText)
+                    Text("Delete pot").font(.geist(14, .medium)).foregroundStyle(Tok.hot)
                         .frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.press)
                 .padding(.top, 8)
             }
         }
@@ -744,15 +765,14 @@ struct PotSheet: View {
     private func deleteStep(_ L: Ledger, _ g: Goal) -> some View {
         let saved = L.saved(g)
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Delete pot").font(.geist(13)).foregroundStyle(Palette.gray)
-            Text("Delete \(g.name)?").font(.geist(24, .medium)).tracking(em: -0.01, size: 24)
+            sheetTitle("Delete pot", "Delete \(g.name)?")
             Text(saved > 0
                  ? "\(L.money.f(saved)) is set aside in this pot. The money stays in \(L.accountName(g.acct)); it just stops being earmarked."
                  : "Nothing is saved in this pot yet, so it can go straight away.")
-                .font(.geist(14.5)).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
+                .font(.geist(14.5)).foregroundStyle(Tok.text).padding(.top, 10).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                BlockButton(title: "Keep it", fill: Palette.black, outline: true, height: 54) { deleting = false }
-                BlockButton(title: "Delete", fill: Palette.bad, height: 54) {
+                GlowButton("Keep it", full: true) { deleting = false }
+                GlowButton("Delete", kind: .danger, full: true) {
                     store.deleteGoal(g.id)
                     if L.household.roundUpPot == g.id { store.setRoundUpPot(nil) }
                     dismiss()
@@ -766,7 +786,7 @@ struct PotSheet: View {
         guard !loaded else { return }
         loaded = true
         if let g = editing {
-            name = g.name; target = fmt(g.target); monthly = g.monthly > 0 ? fmt(g.monthly) : ""; acct = g.acct
+            name = g.name; target = formNum(g.target); monthly = g.monthly > 0 ? formNum(g.monthly) : ""; acct = g.acct
             roundUps = L.household.roundUpPot == g.id
         } else {
             acct = L.accounts.first { $0.type == .save }?.id ?? ""
@@ -816,12 +836,12 @@ struct PlannedForm: View {
             FormLabel("Expected cost (\(L?.money.currency ?? ""))").padding(.top, 16)
             CreamField(placeholder: "0", text: $cost, keyboard: .decimalPad)
             FormLabel("Who’s in?").padding(.top, 16)
-            Toggle(isOn: $a) { Text(L?.household.nameA ?? "A").font(.geist(15)) }.tint(Palette.black)
-            Toggle(isOn: $b) { Text(L?.household.nameB ?? "B").font(.geist(15)) }.tint(Palette.black).padding(.top, 4)
+            SwitchRow(title: L?.household.nameA ?? "A", sub: nil, isOn: $a, first: true)
+            SwitchRow(title: L?.household.nameB ?? "B", sub: nil, isOn: $b)
         }
         .presentationDetents([.medium, .large])
         .onAppear {
-            if let p = editing { name = p.name; cost = fmt(p.cost); a = p.A; b = p.B }
+            if let p = editing { name = p.name; cost = formNum(p.cost); a = p.A; b = p.B }
             else { a = store.me == .a; b = store.me == .b }
         }
     }
@@ -861,7 +881,7 @@ struct TripForm: View {
         .presentationDetents([.large])
         .onAppear {
             guard let t = editing else { return }
-            name = t.name; when = t.when; budget = fmt(t.budget); spent = t.spent > 0 ? fmt(t.spent) : ""
+            name = t.name; when = t.when; budget = formNum(t.budget); spent = t.spent > 0 ? formNum(t.spent) : ""
         }
     }
 
@@ -896,14 +916,12 @@ struct AssetForm: View {
             }
             FormLabel("What it’s worth today (\(cur))").padding(.top, 16)
             CreamField(placeholder: "0", text: $value, keyboard: .decimalPad)
-            Text("Valued by hand; entries never move it. Update it now and then.")
-                .font(.geist(13)).foregroundStyle(Palette.gray).padding(.top, 6)
-                .fixedSize(horizontal: false, vertical: true)
+            formNote("Valued by hand; entries never move it. Update it now and then.")
         }
         .presentationDetents([.large])
         .onAppear {
             guard let a = editing else { return }
-            name = a.name; kind = a.kind; value = fmt(a.value)
+            name = a.name; kind = a.kind; value = formNum(a.value)
         }
     }
 
@@ -933,8 +951,9 @@ struct TripSpendSheet: View {
             FlowLayout(spacing: 6) {
                 ForEach([100.0, 250, 500, 1000], id: \.self) { v in
                     CreamChip(label: "+" + Money(currency: "").num(v), on: false) {
-                        amt = fmt((parseAmount(amt) ?? 0) + v)
+                        amt = formNum((parseAmount(amt) ?? 0) + v)
                     }
+                    .accessibilityLabel("Add \(Money(currency: "").num(v))")
                 }
             }
             .padding(.top, 10)
@@ -945,9 +964,8 @@ struct TripSpendSheet: View {
                 }
             }
             if let L {
-                Text("\(L.money.f(trip.spent)) of \(L.money.f(trip.budget)) spent so far. It’s logged as a \(L.categoryName(L.catOr("travel"))) expense today.")
-                    .font(.geist(13)).foregroundStyle(Palette.gray).padding(.top, 14)
-                    .fixedSize(horizontal: false, vertical: true)
+                formNote("\(L.money.f(trip.spent)) of \(L.money.f(trip.budget)) spent so far. It’s logged as a \(L.categoryName(L.catOr("travel"))) expense today.")
+                    .padding(.top, 8)
             }
         }
         .presentationDetents([.medium, .large])
