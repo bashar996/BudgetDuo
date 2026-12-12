@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Five tabs · Pots</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#030504}*{box-sizing:border-box}a{color:#9FE8CF}a:hover{color:#D9FFEE}
+.gb,.gg,.go{position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:52px;padding:0 26px;border-radius:999px;font:600 16px/1 Geist,system-ui,sans-serif;color:#F4FFF9;text-decoration:none;cursor:pointer;white-space:nowrap;transition:transform .3s cubic-bezier(.2,.9,.3,1.3),box-shadow .35s ease,border-color .3s,background .3s,color .3s}
+.gb{border:1px solid rgba(255,255,255,.2);background:radial-gradient(46% 72% at 27% 122%,rgba(196,244,140,.62),rgba(196,244,140,0) 72%),radial-gradient(46% 72% at 73% 122%,rgba(100,216,236,.62),rgba(100,216,236,0) 72%),linear-gradient(180deg,#3c4440,#1b201e 62%,#1e2624);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 -10px 16px -8px rgba(160,245,210,.6),0 12px 30px -14px rgba(110,230,190,.5)}
+.gb:hover{color:#fff;transform:scale(1.03);border-color:rgba(255,255,255,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),inset 0 -14px 20px -8px rgba(180,255,220,.85),0 0 30px 4px rgba(140,240,200,.3)}
+.gb:active,.gg:active,.go:active,.rb:active{transform:scale(.95)}.gb:disabled{opacity:.42;cursor:default;transform:none}
+.gg{border:1px solid rgba(255,255,255,.14);background:linear-gradient(180deg,rgba(255,255,255,.11),rgba(255,255,255,.04));box-shadow:inset 0 1px 0 rgba(255,255,255,.1);backdrop-filter:blur(20px)}
+.gg:hover{color:#fff;transform:scale(1.03);border-color:rgba(255,255,255,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 24px rgba(255,255,255,.1)}
+.go{min-height:44px;padding:0 20px;font-size:15px;color:#E6FFF3;border:1px solid rgba(166,244,208,.55);background:rgba(110,190,160,.24)}
+.go:hover{color:#fff;transform:scale(1.03);background:rgba(120,210,175,.34);box-shadow:0 0 22px rgba(140,240,200,.3)}
+.rb{width:52px;height:52px;min-height:52px;padding:0;border-radius:50%}
+.pulse{animation:breathe 2.6s ease-in-out infinite}
+@keyframes breathe{0%,100%{box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 -10px 16px -8px rgba(160,245,210,.6),0 0 0 0 rgba(140,240,200,0)}50%{box-shadow:inset 0 1px 0 rgba(255,255,255,.26),inset 0 -15px 20px -8px rgba(190,255,225,.95),0 0 34px 6px rgba(140,240,200,.38)}}
+.hold .fill{position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;overflow:hidden;-webkit-clip-path:inset(0 round 999px);clip-path:inset(0 round 999px)}
+.hold .fill::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#fff 0%,#effff6 58%,rgba(185,255,225,.85) 86%,rgba(185,255,225,.15));box-shadow:inset 0 0 18px 4px rgba(200,255,230,.55);transform-origin:left;transform:scaleX(0);transition:transform .3s ease-out}
+.hold.holding .fill::before{transform:scaleX(1);transition:transform 1s cubic-bezier(.45,0,.6,1)}
+.hold.holding{box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 0 26px 5px rgba(190,255,225,.45)}.hold .lbl{color:#fff;mix-blend-mode:difference}
+.hold.holding .fill::after{content:"";position:absolute;top:0;bottom:0;left:-25%;right:-25%;pointer-events:none;background-image:radial-gradient(1.6px 1.6px at 18% 30%,#fff,transparent),radial-gradient(1.4px 1.4px at 46% 72%,#e4fff2,transparent),radial-gradient(1.2px 1.2px at 68% 24%,#fff,transparent),radial-gradient(1.6px 1.6px at 84% 62%,#dfffee,transparent),radial-gradient(1px 1px at 92% 34%,#fff,transparent),radial-gradient(1.3px 1.3px at 8% 66%,#eafff5,transparent),radial-gradient(1.1px 1.1px at 34% 18%,#fff,transparent),radial-gradient(1.4px 1.4px at 58% 50%,#dcffef,transparent);animation:spark .9s linear infinite}
+@keyframes spark{0%{transform:translateX(-20%);opacity:.2}50%{opacity:1}100%{transform:translateX(20%);opacity:.2}}
+.burst{position:absolute;inset:0;border-radius:inherit;pointer-events:none;animation:burst .8s ease-out forwards}
+@keyframes burst{0%{box-shadow:0 0 0 0 rgba(230,255,243,.95),0 0 28px 8px rgba(150,240,200,.85)}100%{box-shadow:0 0 0 24px rgba(230,255,243,0),0 0 60px 22px rgba(100,216,236,0)}}
+.chip{min-height:42px;padding:0 16px;border-radius:999px;border:1px solid rgba(255,255,255,.13);background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.03));color:#D6DEDA;font:500 14px/1 Geist,system-ui,sans-serif;cursor:pointer;white-space:nowrap;transition:transform .3s cubic-bezier(.2,.9,.3,1.3),background .25s,color .25s,box-shadow .3s}
+.chip:hover{color:#fff;transform:scale(1.03)}.chip:active,.key:active,.tile:active{transform:scale(.94)}
+.chip[aria-pressed="true"]{color:#08110D;border-color:transparent;background:linear-gradient(180deg,#F6FFFA,#C8F3E1);box-shadow:0 0 20px 2px rgba(150,240,200,.3)}
+.key{height:56px;border-radius:999px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.03));color:#F4FFF9;font:400 24px/1 Geist,system-ui,sans-serif;cursor:pointer;transition:transform .25s cubic-bezier(.2,.9,.3,1.3),background .15s,box-shadow .25s,color .15s}
+.key:hover{background:rgba(255,255,255,.12)}.key:active{background:#EFFFF6;color:#08110D;box-shadow:0 0 26px 6px rgba(170,250,215,.35)}
+.tile{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;min-width:0;background:none;border:0;padding:0;color:#C9D2CD;font:500 11px/1.1 Geist,system-ui,sans-serif;cursor:pointer;transition:transform .25s cubic-bezier(.2,.9,.3,1.3)}
+.tile .ic{width:52px;height:52px;border-radius:18px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.12);background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.03));font-size:20px;transition:background .2s,box-shadow .3s}
+.tile .nm{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile[aria-pressed="true"]{color:#fff}.tile[aria-pressed="true"] .ic{background:linear-gradient(180deg,#F6FFFA,#C8F3E1);box-shadow:0 0 20px 2px rgba(150,240,200,.32)}
+.card{position:relative;padding:22px;border-radius:34px;background:linear-gradient(180deg,rgba(54,66,60,.5),rgba(20,24,22,.68));border:1px solid rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 16px 34px -22px rgba(0,0,0,.8);backdrop-filter:blur(24px) saturate(1.25);-webkit-backdrop-filter:blur(24px) saturate(1.25);min-width:0}
+.cap{font:500 12px/1 Geist,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#9FE8CF}
+.bar{height:6px;border-radius:6px;background:linear-gradient(90deg,#D8F59A,#8FE3F0)}.bar.hot{background:linear-gradient(90deg,#EE7F86,#F5A0A4)}
+.pill{background:rgba(42,48,45,.62);border:1px solid rgba(255,255,255,.13);border-radius:32px;backdrop-filter:blur(24px);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.rbtn{width:46px;height:46px;border-radius:50%;border:0;background:none;color:#C7D0CB;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .2s,color .2s,box-shadow .3s,transform .25s}
+.rbtn:hover{background:rgba(255,255,255,.08);color:#fff}.rbtn[aria-current="page"]{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.08));color:#fff;box-shadow:0 0 18px rgba(150,240,200,.3)}
+.tab{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:52px;min-height:48px;justify-content:center;border-radius:14px;color:#9AA39F;text-decoration:none;font:500 11px/1 Geist,system-ui,sans-serif;background:none;border:0;cursor:pointer}.tab:hover,.tab[aria-current="page"]{color:#F4FFF9}
+.coin{position:absolute;width:118px;height:118px;border-radius:50%;border:1px solid rgba(255,255,255,.55);background:radial-gradient(circle at 32% 26%,rgba(255,255,255,.95),rgba(255,255,255,0) 22%),conic-gradient(from 210deg,#A8F5D4,#7CD8F5,#C3B8FF,#F7D9A8,#EEF59A,#A8F5D4);box-shadow:0 0 44px 8px rgba(140,240,200,.42),inset 0 0 18px rgba(255,255,255,.6),inset 0 -12px 26px rgba(20,70,60,.5);opacity:.93;animation:float 6s ease-in-out infinite}
+.coin::after{content:"";position:absolute;inset:13px;border-radius:50%;border:1px solid rgba(255,255,255,.5);box-shadow:inset 0 0 12px rgba(255,255,255,.35)}
+.tcoin{position:absolute;filter:drop-shadow(0 0 16px rgba(140,240,200,.35)) drop-shadow(0 10px 12px rgba(0,0,0,.45));animation:float 6s ease-in-out infinite}
+.tspark{animation:twinkle 3.2s ease-in-out infinite}
+@keyframes twinkle{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1.1)}}
+@media (prefers-reduced-motion: reduce){.tcoin,.tspark{animation:none}}
+.tpair{position:absolute;animation:float 6s ease-in-out infinite}
+.tglass{position:absolute;border-radius:50%;background:rgba(20,40,32,.18);backdrop-filter:blur(10px) saturate(1.4);-webkit-backdrop-filter:blur(10px) saturate(1.4);box-shadow:0 0 38px 4px rgba(140,240,200,.3),0 18px 26px -18px rgba(0,0,0,.8)}
+.cg1{stop-color:#E6FFF4}.cg2{stop-color:#9FE8CF}.cg3{stop-color:#0E2A21}.ci1{stop-color:#A8F5D4}.ci2{stop-color:#8FE3F0}.ci3{stop-color:#D8F59A}.cr1{stop-color:#FFFFFF}.cr2{stop-color:#9FE8CF}.ce1{stop-color:#2A6E5A}.ce2{stop-color:#0D2A22}
+.cring{stroke:rgba(255,255,255,.32)}.cspec{stroke:rgba(255,255,255,.85)}.cletter{fill:rgba(230,255,244,.3)}.cink{fill:#DFFBEF}.cinks{stroke:#DFFBEF}.clens{fill:rgba(168,245,212,.34)}.clensline{stroke:rgba(230,255,244,.75)}.tspark2{fill:#E6FFF4;transform-box:fill-box;transform-origin:center;animation:twinkle 3.2s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.tpair,.tspark2{animation:none}}
+@keyframes float{50%{translate:0 -7px}}
+.side{flex:1 1 220px;max-width:240px}@media(max-width:900px){.side{max-width:none}}
+.nv{text-align:left;min-height:42px;padding:0 16px;border-radius:999px;border:0;background:none;color:#AEB7B2;font:500 14px/1 Geist,system-ui,sans-serif;cursor:pointer;transition:background .2s,color .2s}.nv:hover{background:rgba(255,255,255,.06);color:#fff}.nv[aria-current="page"]{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.07));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
+.dg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.span2{grid-column:span 2}@media(max-width:1100px){.dg{grid-template-columns:minmax(0,1fr)}.span2{grid-column:auto}}
+.fld{min-height:48px;padding:0 16px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#fff;font:500 15px Geist,system-ui,sans-serif}
+.gb:focus-visible,.gg:focus-visible,.go:focus-visible,.chip:focus-visible,.key:focus-visible,.tab:focus-visible,.tile:focus-visible,.nv:focus-visible,.rbtn:focus-visible,.fld:focus-visible,a:focus-visible{outline:2px solid #D8F59A;outline-offset:3px}
+.mrow{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;padding:0 12px;border-radius:18px;border:0;background:none;color:#D6DEDA;font:500 15px/1.2 Geist,system-ui,sans-serif;text-align:left;cursor:pointer;text-decoration:none;transition:background .2s,color .2s,box-shadow .3s}
+.mrow:hover{background:rgba(255,255,255,.06);color:#fff}.mrow .s{display:block;font-size:12px;font-weight:400;color:#9AA39F;margin-top:3px}
+.mrow[aria-current="page"]{background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.06));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 18px rgba(150,240,200,.18)}
+.ti{width:36px;height:36px;flex:none;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:17px;background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.03));border:1px solid rgba(255,255,255,.1)}
+.lrow,.sw-row,.grp{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;padding:7px 0;background:none;border:0;border-top:1px solid rgba(255,255,255,.07);color:#F2F5F3;font:400 15px/1.25 Geist,system-ui,sans-serif;text-align:left;cursor:pointer;text-decoration:none}
+.lrow.first,.sw-row.first,.grp.first{border-top:0}
+.lrow .s,.sw-row .s,.grp .s{display:block;font-size:12px;color:#9AA39F;margin-top:3px}
+.lrow .r,.grp .r{margin-left:auto;text-align:right;white-space:nowrap}
+.grp{font-weight:600}.grp .chev{flex:none;transition:transform .25s}.grp[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.trk{position:relative;flex:none;margin-left:auto;width:48px;height:28px;border-radius:999px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.14);transition:background .25s}
+.trk::after{content:"";position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:50%;background:#C7D0CB;transition:transform .3s cubic-bezier(.2,.9,.3,1.3),background .25s}
+.sw-row[aria-checked="true"] .trk{background:linear-gradient(90deg,#D8F59A,#8FE3F0);border-color:transparent;box-shadow:0 0 14px rgba(150,240,200,.35)}
+.sw-row[aria-checked="true"] .trk::after{transform:translateX(20px);background:#08110D}
+.tag{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;font:500 12px/1 Geist,system-ui,sans-serif;background:rgba(255,255,255,.08);color:#C7D0CB;white-space:nowrap}
+.tag.ok{background:rgba(159,232,207,.16);color:#9FE8CF}.tag.warn{background:rgba(245,160,164,.16);color:#F5A0A4}
+.day{position:relative;height:34px;min-width:0;border-radius:50%;border:0;background:none;color:#D6DEDA;font:500 13px/1 Geist,system-ui,sans-serif;cursor:pointer;transition:background .2s,color .2s}
+.day:hover{background:rgba(255,255,255,.08)}.day.today{box-shadow:inset 0 0 0 1.5px #9FE8CF}.day.dim{color:#5E6662}
+.day .dt{position:absolute;left:50%;bottom:3px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:#D8F59A}
+.day[aria-pressed="true"]{background:linear-gradient(180deg,#F6FFFA,#C8F3E1);color:#08110D}.day[aria-pressed="true"] .dt{background:#08110D}
+.swt{width:40px;height:40px;border-radius:50%;border:0;cursor:pointer;box-shadow:0 0 0 1px rgba(255,255,255,.2)}
+.swt[aria-pressed="true"]{box-shadow:0 0 0 3px #030504,0 0 0 5px #F2F5F3}
+.sheet{position:absolute;z-index:8;display:flex;flex-direction:column;border-radius:30px 30px 0 0;padding:16px 16px 0;background:linear-gradient(180deg,rgba(44,52,48,.97),rgba(14,18,16,.99));border:1px solid rgba(255,255,255,.14);border-bottom:0;box-shadow:0 -24px 40px -12px rgba(0,0,0,.75),inset 0 1px 0 rgba(255,255,255,.1);backdrop-filter:blur(24px)}
+.grab{width:40px;height:5px;border-radius:5px;background:rgba(255,255,255,.25);margin:0 auto 12px}
+.scrl{flex:1;min-height:0;overflow-y:auto;-webkit-mask-image:linear-gradient(180deg,#000 88%,transparent);mask-image:linear-gradient(180deg,#000 88%,transparent);padding-bottom:28px}
+.srch{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#9AA39F;font:400 14px Geist,system-ui,sans-serif}
+.srch input{flex:1;min-width:0;background:none;border:0;outline:0;color:#F2F5F3;font:inherit}
+.srch input::placeholder{color:#9AA39F}
+.mrow:focus-visible,.lrow:focus-visible,.sw-row:focus-visible,.grp:focus-visible,.day:focus-visible,.swt:focus-visible,.srch:focus-within{outline:2px solid #D8F59A;outline-offset:2px}
+.lrow[aria-pressed="true"]{background:rgba(159,232,207,.13);border-radius:14px;padding-left:10px;padding-right:10px;color:#fff;box-shadow:inset 0 0 0 1px rgba(159,232,207,.35)}
+.mrow[aria-pressed="true"]{background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.06));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 1.5px rgba(159,232,207,.55),0 0 18px rgba(150,240,200,.18)}
+.pvbar{height:44px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 4px 0 6px;font:500 12px/1.2 Geist,system-ui,sans-serif;color:#8C9590;letter-spacing:.02em}
+.pvbar .look{position:static}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.navglass{background:linear-gradient(180deg,rgba(74,92,84,.46),rgba(16,22,19,.58));border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(30px) saturate(1.6);-webkit-backdrop-filter:blur(30px) saturate(1.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 -16px 24px -18px rgba(160,245,210,.5),0 18px 40px -18px rgba(0,0,0,.9),0 0 32px -8px rgba(140,240,200,.25)}
+.rbtn.rlab{flex-direction:column;gap:4px;width:58px;height:56px;border-radius:20px}
+.rl{font:500 10.5px/1 Geist,system-ui,sans-serif;letter-spacing:.01em;white-space:nowrap}
+.rbtn.rlab[aria-current="page"]{background:linear-gradient(180deg,rgba(255,255,255,.24),rgba(255,255,255,.07));box-shadow:inset 0 1px 0 rgba(255,255,255,.25),inset 0 -8px 12px -8px rgba(160,245,210,.7),0 0 18px rgba(150,240,200,.32)}
+.ct1{stop-color:#F0B8F2}.ct2{stop-color:#A985F0}.tglass.tint{background:rgba(48,24,52,.2);box-shadow:0 0 38px 4px rgba(214,160,245,.32),0 18px 26px -18px rgba(0,0,0,.8)}a.rbtn,.rbtn,.rbtn:hover,.rl{text-decoration:none}.rback{width:50px;height:50px;border-radius:50%;color:#F2F5F3}.rback:hover{color:#fff;transform:scale(1.04)}.rback:active{transform:scale(.94)}
+body:has(.paper){background:#F4F1E8}
+.look{display:flex;gap:2px;padding:3px;border-radius:999px;background:rgba(42,48,45,.62);border:1px solid rgba(255,255,255,.13);backdrop-filter:blur(20px);z-index:6}
+.lk{min-height:30px;padding:0 13px;border-radius:999px;border:0;background:none;color:#C7D0CB;font:500 13px/1 Geist,system-ui,sans-serif;cursor:pointer;transition:background .25s,color .25s}
+.lk:hover{color:#fff}.lk[aria-pressed="true"]{background:linear-gradient(180deg,#F6FFFA,#C8F3E1);color:#08110D}
+.lk:focus-visible{outline:2px solid #D8F59A;outline-offset:2px}
+.paper{color-scheme:light}
+.paper a{color:#1B6B52}.paper a:hover{color:#0F4A38}
+.paper .look{background:rgba(255,255,255,.8);border-color:rgba(22,32,27,.14)}
+.paper .lk{color:#46504A}.paper .lk:hover{color:#16201B}.paper .lk[aria-pressed="true"]{background:#18211D;color:#fff}
+.paper .gb{color:#fff;border-color:rgba(22,32,27,.3);background:radial-gradient(46% 72% at 27% 122%,rgba(196,244,140,.85),rgba(196,244,140,0) 72%),radial-gradient(46% 72% at 73% 122%,rgba(100,216,236,.85),rgba(100,216,236,0) 72%),linear-gradient(180deg,#34403A,#16201B 62%,#1A2521);box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 -10px 16px -8px rgba(160,245,210,.75),0 14px 28px -12px rgba(40,140,110,.55)}
+.paper .gb:hover{color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.28),inset 0 -14px 20px -8px rgba(180,255,220,.95),0 0 28px 4px rgba(70,200,160,.35)}
+.paper .pulse{animation-name:breathe-p}
+@keyframes breathe-p{0%,100%{box-shadow:inset 0 1px 0 rgba(255,255,255,.22),inset 0 -10px 16px -8px rgba(160,245,210,.75),0 0 0 0 rgba(70,200,160,0)}50%{box-shadow:inset 0 1px 0 rgba(255,255,255,.3),inset 0 -15px 20px -8px rgba(190,255,225,1),0 0 30px 6px rgba(70,200,160,.4)}}
+.paper .gg{color:#16201B;border-color:rgba(22,32,27,.16);background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(255,255,255,.72));box-shadow:inset 0 1px 0 #fff,inset 0 -6px 12px -8px rgba(60,170,140,.45),0 6px 16px -10px rgba(22,32,27,.35)}
+.paper .gg:hover{color:#0B120F;border-color:rgba(22,32,27,.3);box-shadow:inset 0 1px 0 #fff,inset 0 -9px 14px -8px rgba(60,170,140,.6),0 0 22px rgba(70,200,160,.25)}
+.paper .go{color:#14523F;border-color:#2B8C6B;background:rgba(120,210,175,.18)}
+.paper .go:hover{color:#0E3D2F;background:rgba(120,210,175,.32);box-shadow:0 0 20px rgba(70,200,160,.3)}
+.paper .hold .fill::before{background:linear-gradient(90deg,#D6F6E7 0%,#C4EEE0 58%,rgba(169,225,234,.9) 86%,rgba(169,225,234,.2));box-shadow:inset 0 0 16px 3px rgba(255,255,255,.7)}
+.paper .hold .lbl{color:#16201B;mix-blend-mode:normal}
+.paper .hold.holding{box-shadow:inset 0 1px 0 #fff,0 0 24px 3px rgba(70,200,160,.35)}
+.paper .hold.holding .fill::after{background-image:radial-gradient(1.8px 1.8px at 18% 30%,#1F8F74,transparent),radial-gradient(1.5px 1.5px at 46% 72%,#2BA0B4,transparent),radial-gradient(1.3px 1.3px at 68% 24%,#1F8F74,transparent),radial-gradient(1.8px 1.8px at 84% 62%,#2BA0B4,transparent),radial-gradient(1.1px 1.1px at 92% 34%,#1F8F74,transparent)}
+.paper .burst{animation-name:burst-p}
+@keyframes burst-p{0%{box-shadow:0 0 0 0 rgba(60,190,150,.7),0 0 28px 8px rgba(70,200,160,.55)}100%{box-shadow:0 0 0 24px rgba(60,190,150,0),0 0 60px 22px rgba(60,180,210,0)}}
+.paper .chip{color:#2C3A33;border-color:rgba(22,32,27,.14);background:linear-gradient(180deg,#fff,rgba(255,255,255,.7))}
+.paper .chip:hover{color:#0B120F}.paper .chip[aria-pressed="true"]{color:#fff;background:#18211D;box-shadow:inset 0 -6px 10px -6px rgba(160,245,210,.8),0 6px 16px -8px rgba(40,140,110,.5)}
+.paper .key{color:#16201B;border-color:rgba(22,32,27,.12);background:linear-gradient(180deg,#fff,rgba(255,255,255,.66));box-shadow:0 4px 12px -8px rgba(22,32,27,.3)}
+.paper .key:hover{background:#fff}.paper .key:active{background:#18211D;color:#fff;box-shadow:0 0 22px 4px rgba(70,200,160,.35)}
+.paper .tile{color:#3F4944}.paper .tile .ic{border-color:rgba(22,32,27,.12);background:linear-gradient(180deg,#fff,rgba(255,255,255,.66))}
+.paper .tile[aria-pressed="true"]{color:#16201B}.paper .tile[aria-pressed="true"] .ic{background:#18211D;box-shadow:inset 0 -6px 10px -6px rgba(160,245,210,.85),0 6px 16px -8px rgba(40,140,110,.5)}
+.paper .card{background:linear-gradient(180deg,rgba(255,255,255,.92),rgba(255,255,255,.74));border-color:rgba(22,32,27,.09);box-shadow:inset 0 1px 0 #fff,0 10px 28px -18px rgba(22,32,27,.35)}
+.paper .cap{color:#1B6B52}
+.paper .bar{background:linear-gradient(90deg,#7DB52A,#1F8FA3)}.paper .bar.hot{background:linear-gradient(90deg,#C9424C,#E07A80)}
+.paper .pill{background:rgba(255,255,255,.82);border-color:rgba(22,32,27,.12);box-shadow:inset 0 1px 0 #fff,0 8px 22px -14px rgba(22,32,27,.4)}
+.paper .rbtn{color:#46504A}.paper .rbtn:hover{background:rgba(22,32,27,.06);color:#16201B}
+.paper .rbtn[aria-current="page"]{background:#18211D;color:#fff;box-shadow:inset 0 -6px 10px -6px rgba(160,245,210,.85),0 6px 14px -8px rgba(40,140,110,.5)}
+.paper .tab{color:#56605B}.paper .tab:hover,.paper .tab[aria-current="page"]{color:#16201B}
+.paper .fld{color:#16201B;border-color:rgba(22,32,27,.16);background:rgba(255,255,255,.85)}.paper .fld::placeholder{color:#626B66}
+.paper .coin{border-color:rgba(255,255,255,.9);mix-blend-mode:normal!important;box-shadow:0 0 36px 6px rgba(90,210,170,.4),0 18px 30px -16px rgba(22,60,50,.45),inset 0 0 18px rgba(255,255,255,.7),inset 0 -12px 26px rgba(20,90,75,.35);opacity:.97}
+.paper .stars{display:none}
+.paper [filter]{opacity:.22}
+.paper .gb:focus-visible,.paper .gg:focus-visible,.paper .go:focus-visible,.paper .chip:focus-visible,.paper .key:focus-visible,.paper .tab:focus-visible,.paper .tile:focus-visible,.paper .rbtn:focus-visible,.paper .fld:focus-visible,.paper .lk:focus-visible,.paper a:focus-visible{outline:2px solid #1B6B52;outline-offset:3px}
+.paper .mrow{color:#2C3A33}.paper .mrow:hover{background:rgba(22,32,27,.05);color:#16201B}.paper .mrow .s,.paper .lrow .s,.paper .sw-row .s,.paper .grp .s{color:#56605B}
+.paper .mrow[aria-current="page"]{background:#fff;color:#16201B;box-shadow:inset 0 0 0 1px rgba(22,32,27,.1),0 8px 20px -12px rgba(22,32,27,.35)}
+.paper .ti{background:linear-gradient(180deg,#fff,rgba(255,255,255,.7));border-color:rgba(22,32,27,.1)}
+.paper .lrow,.paper .sw-row,.paper .grp{color:#16201B;border-top-color:rgba(22,32,27,.08)}
+.paper .trk{background:rgba(22,32,27,.12);border-color:rgba(22,32,27,.14)}.paper .trk::after{background:#fff;box-shadow:0 1px 3px rgba(22,32,27,.3)}
+.paper .sw-row[aria-checked="true"] .trk{background:#1F7A5C;box-shadow:0 0 12px rgba(70,200,160,.35)}.paper .sw-row[aria-checked="true"] .trk::after{background:#fff}
+.paper .tag{background:rgba(22,32,27,.07);color:#3F4944}.paper .tag.ok{background:rgba(31,122,92,.12);color:#14523F}.paper .tag.warn{background:rgba(176,53,63,.1);color:#9A2C35}
+.paper .day{color:#2C3A33}.paper .day:hover{background:rgba(22,32,27,.06)}.paper .day.today{box-shadow:inset 0 0 0 1.5px #1F7A5C}.paper .day.dim{color:#8A928E}
+.paper .day .dt{background:#3C8A1E}.paper .day[aria-pressed="true"]{background:#18211D;color:#fff}.paper .day[aria-pressed="true"] .dt{background:#BDEFD9}
+.paper .swt{box-shadow:0 0 0 1px rgba(22,32,27,.2)}.paper .swt[aria-pressed="true"]{box-shadow:0 0 0 3px #F4F1E8,0 0 0 5px #16201B}
+.paper .sheet{background:linear-gradient(180deg,rgba(255,255,255,.98),rgba(248,246,239,.99));border-color:rgba(22,32,27,.12);box-shadow:0 -20px 40px -14px rgba(22,32,27,.35),inset 0 1px 0 #fff}
+.paper .grab{background:rgba(22,32,27,.2)}
+.paper .srch{border-color:rgba(22,32,27,.16);background:#fff;color:#56605B}.paper .srch input{color:#16201B}.paper .srch input::placeholder{color:#626B66}
+.paper .mrow:focus-visible,.paper .lrow:focus-visible,.paper .sw-row:focus-visible,.paper .grp:focus-visible,.paper .day:focus-visible,.paper .swt:focus-visible,.paper .srch:focus-within{outline-color:#1B6B52}
+.paper .lrow[aria-pressed="true"]{background:rgba(27,107,82,.1);color:#16201B;box-shadow:inset 0 0 0 1.5px #1B6B52}
+.paper .mrow[aria-pressed="true"]{background:#fff;color:#16201B;box-shadow:0 0 0 1.5px #1B6B52,0 6px 16px -6px rgba(22,32,27,.25)}
+.paper .pvbar{color:#5C6560}
+
+.paper .tcoin{filter:drop-shadow(0 0 14px rgba(90,210,170,.3)) drop-shadow(0 12px 12px rgba(22,60,50,.28))}
+.paper .tspark path{fill:#F3C86B}
+.paper .card{backdrop-filter:blur(24px) saturate(1.2);-webkit-backdrop-filter:blur(24px) saturate(1.2)}
+.paper .tglass{background:rgba(255,255,255,.34);box-shadow:0 0 30px 2px rgba(90,210,170,.3),0 14px 22px -14px rgba(22,60,50,.4)}
+.paper .cg1{stop-color:#FFFFFF}.paper .cg2{stop-color:#D6F2E6}.paper .cg3{stop-color:#6FBFA3}.paper .ci1{stop-color:#7FD6B8}.paper .ci2{stop-color:#5EC4D6}.paper .ci3{stop-color:#B9D96A}.paper .cr2{stop-color:#2B8C6B}.paper .ce1{stop-color:#A9DFCB}.paper .ce2{stop-color:#5FA58D}
+.paper .cring{stroke:rgba(22,32,27,.16)}.paper .cspec{stroke:rgba(255,255,255,.95)}.paper .cletter{fill:rgba(27,107,82,.34)}.paper .cink{fill:#1B6B52}.paper .cinks{stroke:#1B6B52}.paper .clens{fill:rgba(43,140,107,.2)}.paper .clensline{stroke:rgba(27,107,82,.45)}.paper .tspark2{fill:#E3A93A}
+.paper .navglass{background:linear-gradient(180deg,rgba(255,255,255,.8),rgba(255,255,255,.58));border-color:rgba(22,32,27,.1);box-shadow:inset 0 1px 0 #fff,inset 0 -16px 24px -18px rgba(60,190,150,.4),0 14px 30px -16px rgba(22,32,27,.35)}
+.paper .rbtn.rlab[aria-current="page"]{background:#18211D;color:#fff;box-shadow:inset 0 -8px 12px -8px rgba(160,245,210,.85),0 6px 14px -8px rgba(40,140,110,.5)}
+
+.paper .ct1{stop-color:#E59BEA}.paper .ct2{stop-color:#9C78E6}.paper .tglass.tint{background:rgba(255,240,255,.38);box-shadow:0 0 30px 2px rgba(200,140,235,.32),0 14px 22px -14px rgba(60,30,70,.35)}.paper .rback{color:#16201B}
+
+.paper [fill="#F2F5F3"]{fill:#16201B}
+.paper [stroke="#F2F5F3"]{stroke:#16201B}
+.paper [fill="#9FE8CF"]{fill:#1B6B52}
+.paper [stroke="#9FE8CF"]{stroke:#1F7A5C}
+.paper [fill="#9AA39F"]{fill:#56605B}
+.paper [stroke="#9AA39F"]{stroke:#7C8681}
+.paper [stroke="#D8F59A"]{stroke:#5C8A14}
+.paper [fill="#D8F59A"]{fill:#5C8A14}
+.paper [stop-color="#D8F59A"]{stop-color:#7DB52A}
+.paper [stop-color="#8FE3F0"]{stop-color:#1F8FA3}
+.paper [stroke="#8FE3F0"]{stroke:#1F8FA3}
+.paper [fill="#8FE3F0"]{fill:#1F8FA3}
+.paper [stroke="rgba(255,255,255,0.12)"]{stroke:rgba(22,32,27,0.12)}
+.paper [fill="rgba(255,255,255,0.12)"]{fill:rgba(22,32,27,0.12)}
+.paper [fill="rgba(200,255,230,0.10)"]{fill:rgba(22,32,27,0.07)}
+.paper [fill="#151c19"]{fill:#D6DCD1}
+.paper [stroke="rgba(245,160,164,0.6)"]{stroke:rgba(176,53,63,0.55)}
+.paper [stop-color="#0A0E0C"]{stop-color:#CBD3C7}
+.paper [stop-color="#1A231F"]{stop-color:#E3E7DE}
+.paper [stop-color="#2A332F"]{stop-color:#FFFFFF}
+.paper [stop-color="#070908"]{stop-color:#DADED3}
+.tw{--k1:#030504;--k2:#F2F5F3;--k3:rgba(60,90,75,0.22);--k4:rgba(3,5,4,0);--k5:#9AA39F;--k6:#AEB7B2;--k7:#9FE8CF;--k8:#CFEFE2;--k9:#F5A0A4;--k10:#1b201e;--k11:#BAC3BE;--k12:rgba(255,255,255,0.06);--k13:rgba(255,255,255,0.3);--k14:#2a302d}
+.tw.paper{--k1:#F4F1E8;--k2:#16201B;--k3:rgba(150,215,180,0.32);--k4:rgba(244,241,232,0);--k5:#56605B;--k6:#4C5651;--k7:#1B6B52;--k8:#2C3A33;--k9:#B0353F;--k10:#F4F2EA;--k11:#46504A;--k12:rgba(22,32,27,0.084);--k13:rgba(255,255,255,0.92);--k14:#FFFFFF}
+
+/* calm motion (round 9) */
+@keyframes rise{from{opacity:0;translate:0 10px}}
+.card{animation:rise .55s cubic-bezier(.2,.8,.2,1) both}
+.card:nth-of-type(2){animation-delay:.05s}.card:nth-of-type(3){animation-delay:.1s}.card:nth-of-type(4){animation-delay:.15s}.card:nth-of-type(5){animation-delay:.2s}.card:nth-of-type(n+6){animation-delay:.25s}
+.gg,.gb,.rbtn,.mrow,.navchip,.lrow{transition:scale .2s cubic-bezier(.2,.8,.2,1),background-color .35s ease,box-shadow .35s ease,color .35s ease}
+.gg:active,.gb:active,.rbtn:active,.mrow:active,.navchip:active{scale:.96}
+.rbtn[aria-current="page"] svg{animation:settle .45s cubic-bezier(.2,.8,.2,1) both}
+@keyframes settle{from{scale:.82}}
+.bar{transform-origin:left center;animation:grow 1s cubic-bezier(.2,.8,.2,1) both}
+@keyframes grow{from{transform:scaleX(0)}}
+.cmA,.cmB,.eye,.cdrop{transform-box:fill-box;transform-origin:center}
+/* A: waltz, the coins sway in and touch */
+.mv-a .cmA,.mv-a .fA{animation:waltzA 8s ease-in-out infinite}.mv-a .cmB,.mv-a .fB{animation:waltzB 8s ease-in-out infinite}
+@keyframes waltzA{0%,100%{translate:0 0;rotate:0deg}40%{translate:5px -2px;rotate:4deg}48%{translate:8px -1px;rotate:6deg}60%{translate:0 0;rotate:0deg}}
+@keyframes waltzB{0%,100%{translate:0 0;rotate:0deg}40%{translate:-5px -3px;rotate:-4deg}48%{translate:-8px -1px;rotate:-6deg}60%{translate:0 0;rotate:0deg}}
+.mv-a .tspark2{animation:clink 8s ease-in-out infinite}
+@keyframes clink{0%,42%,62%,100%{opacity:.25;scale:.8}48%{opacity:1;scale:1.5}}
+/* B: blink and glance, my pick for the everyday idle */
+.mv-b .cmA .eye{animation:blink 5.2s infinite,glanceR 11s ease-in-out infinite}
+.mv-b .cmB .eye{animation:blink 6.1s 1.4s infinite,glanceL 11s ease-in-out infinite}
+@keyframes blink{0%,91%,97%,100%{scale:1 1}94%{scale:1 .12}}
+@keyframes glanceR{0%,52%,78%,100%{translate:0 0}58%,72%{translate:1.8px -.6px}}
+@keyframes glanceL{0%,52%,78%,100%{translate:0 0}58%,72%{translate:-1.8px -.6px}}
+.mv-b .cmA{animation:nodA 11s ease-in-out infinite}.mv-b .cmB{animation:nodB 11s ease-in-out infinite}
+@keyframes nodA{0%,55%,80%,100%{rotate:0deg}64%{rotate:3deg}}
+@keyframes nodB{0%,55%,80%,100%{rotate:0deg}66%{rotate:-3deg}}
+/* C: a small coin drops in and they bounce */
+.mv-c .cdrop{animation:drop 7s cubic-bezier(.3,0,.4,1) infinite}
+@keyframes drop{0%,50%{opacity:0;translate:0 -70px;scale:1}56%{opacity:1;translate:0 -60px}70%{opacity:1;translate:0 2px}74%{opacity:.9;translate:0 0;scale:.9}80%,100%{opacity:0;translate:0 0;scale:.5}}
+.mv-c .cmA,.mv-c .cmB,.mv-c .fA,.mv-c .fB{animation:bounce 7s ease-in-out infinite}
+@keyframes bounce{0%,70%,100%{translate:0 0;scale:1 1}74%{translate:0 4px;scale:1.04 .95}80%{translate:0 -4px;scale:.98 1.03}86%{translate:0 0;scale:1 1}}
+.mv-c .tspark2{animation:clink2 7s ease-in-out infinite}
+@keyframes clink2{0%,72%,90%,100%{opacity:.25;scale:.8}76%{opacity:1;scale:1.6}}
+
+</style>
+</helmet>
+<div class="{{themeCls}}" style="width: 900px; display: flex; flex-direction: column">
+<div class="pvbar"><span>Board preview only, not part of the app. In the app, the look is picked in Settings.</span><div role="group" aria-label="Preview look" class="look"><button class="lk" aria-pressed="{{nightOn}}" onClick="{{toNight}}">Night</button><button class="lk" aria-pressed="{{paperOn}}" onClick="{{toPaper}}">Paper</button></div></div>
+<div style="width: 900px; height: 626px; position: relative; overflow: hidden; background: var(--k1); color: var(--k2); font-family: Geist, system-ui, sans-serif; display: flex">
+<section aria-label="{{title}}" style="width: 900px; height: 626px; position: relative; flex: none; background: radial-gradient(90% 50% at 40% 0%, var(--k3), var(--k4) 70%), var(--k1)">
+<style>.cols{column-count:2;column-gap:16px}.cols sc-if,.cols sc-for{display:contents}.cols>*:not(sc-if):not(sc-for),.cols sc-if>*:not(sc-if):not(sc-for){break-inside:avoid;margin-bottom:14px}.navchip[aria-current="page"]{box-shadow:inset 0 0 0 1.5px currentColor}</style>
+<div style="position: absolute; left: 0; top: 0; bottom: 0; right: 74px; overflow-y: auto; padding: 16px 12px 24px 20px">
+<div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 0 4px 12px"><div><div class="cap">{{grpTitle}}</div><h2 style="margin: 2px 0 0; font-size: 24px; font-weight: 600; letter-spacing: -0.02em">{{title}}</h2></div></div>
+<nav aria-label="{{grpTitle}} pages" style="display: flex; gap: 8px; flex-wrap: wrap; padding: 0 4px 16px"><sc-for list="{{nav}}" as="m" hint-placeholder-count="5"><sc-if value="{{m.isBtn}}" hint-placeholder-val="{{ true }}"><button class="gg navchip" aria-current="{{m.cur}}" onClick="{{m.go}}" style="min-height: 38px; font-size: 13px; padding: 0 14px">{{m.n}}</button></sc-if><sc-if value="{{m.isLink}}" hint-placeholder-val="{{ false }}"><a class="gg navchip" href="{{m.href}}" style="min-height: 38px; font-size: 13px; padding: 0 14px; display: inline-flex; align-items: center; text-decoration: none">{{m.n}}</a></sc-if></sc-for></nav>
+<div class="cols">
+
+<sc-if value="{{isActivity}}" hint-placeholder-val="{{ true }}">
+<label class="srch"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4"></path></svg><input type="search" aria-label="Search entries" placeholder="Search places, notes, amounts"></label>
+<div role="group" aria-label="Who" style="display: flex; gap: 8px; flex-wrap: wrap"><sc-for list="{{whoChips}}" as="c" hint-placeholder-count="4"><button class="chip" aria-pressed="{{c.on}}" onClick="{{c.pick}}" style="min-height: 38px; padding: 0 14px">{{c.n}}</button></sc-for></div>
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 0 4px"><div style="font-size: 12px; color: var(--k5)">{{actCount}} · Filters: category, account, amount</div><button class="gg" onClick="{{goImport}}" style="min-height: 40px; font-size: 14px; padding: 0 16px">Import</button></div>
+<sc-for list="{{actGroups}}" as="g" hint-placeholder-count="2"><div class="card" style="padding: 12px 18px"><div class="cap" style="padding: 4px 0">{{g.d}}</div><sc-for list="{{g.rows}}" as="e" hint-placeholder-count="4"><div class="{{e.cls}}"><span class="ti" aria-hidden="true">{{e.ic}}</span><span style="flex: 1; min-width: 0">{{e.n}}<span class="s">{{e.s}}</span></span><span class="r" style="color: {{e.c}}">{{e.a}}</span></div></sc-for></div></sc-for>
+</sc-if>
+
+<sc-if value="{{isBills}}" hint-placeholder-val="{{ false }}">
+<div class="card" style="padding: 16px 14px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; padding: 0 4px 8px"><span style="font-size: 16px; font-weight: 600">December 2026</span><span style="font-size: 12px; color: var(--k5)">AED 15,298 due this month</span></div>
+<div aria-hidden="true" style="display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 11px; color: var(--k5); padding-bottom: 4px"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
+<div role="group" aria-label="Pick a day" style="display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px"><sc-for list="{{cal}}" as="d" hint-placeholder-count="35"><button class="{{d.cls}}" aria-pressed="{{d.on}}" aria-label="{{d.aria}}" onClick="{{d.pick}}">{{d.n}}<sc-if value="{{d.dot}}" hint-placeholder-val="{{ false }}"><span class="dt" aria-hidden="true"></span></sc-if></button></sc-for></div>
+</div>
+<div class="card" style="padding: 12px 18px"><div class="cap" style="padding: 4px 0">{{dayLabel}}</div>
+<sc-for list="{{dayBills}}" as="b" hint-placeholder-count="2"><div class="{{b.cls}}"><span style="flex: 1">{{b.n}}<span class="s">Paid from Joint ··4821 · reminder 2 days before</span></span><span class="r">{{b.a}}</span></div></sc-for>
+<sc-if value="{{hasDayBills}}" hint-placeholder-val="{{ true }}"><div style="display: flex; gap: 8px; padding: 8px 0 4px"><button class="gg" style="min-height: 40px; font-size: 14px; padding: 0 16px">Mark paid</button><button class="gg" style="min-height: 40px; font-size: 14px; padding: 0 16px">Add a bill</button></div></sc-if>
+</div>
+<div class="card" style="padding: 12px 18px"><div style="display: flex; justify-content: space-between; align-items: center; padding: 4px 0"><span class="cap">Subscriptions · AED 100 a month</span><button class="go" style="min-height: 36px; padding: 0 14px; font-size: 13px">Review</button></div>
+<sc-for list="{{subs}}" as="s" hint-placeholder-count="3"><div class="{{s.cls}}"><span class="ti" aria-hidden="true">{{s.ic}}</span><span style="flex: 1">{{s.n}}<span class="s">{{s.s}}</span></span><span class="r">{{s.a}}</span></div></sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{isAccounts}}" hint-placeholder-val="{{ false }}">
+<div class="card">
+<div style="display: flex; justify-content: space-between; align-items: flex-start"><div><div style="font-size: 15px; color: var(--k6)">Across all accounts</div><div style="font-size: 34px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px">{{acctTotal}}</div><div style="font-size: 13px; color: var(--k7); margin-top: 2px">{{rangeNote}}</div></div><button class="gg rb" aria-label="Add an account" style="width: 44px; height: 44px; min-height: 44px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"></path></svg></button></div>
+<svg role="img" aria-label="Balance history" width="100%" height="96" viewBox="0 0 300 96" preserveAspectRatio="none" style="display: block; margin-top: 12px"><defs><linearGradient id="bal" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9FE8CF" stop-opacity="0.35"></stop><stop offset="1" stop-color="#9FE8CF" stop-opacity="0"></stop></linearGradient></defs><path d="{{rangeArea}}" fill="url(#bal)"></path><path d="{{rangePath}}" fill="none" stroke="#9FE8CF" stroke-width="2.4" stroke-linecap="round"></path></svg>
+<div aria-hidden="true" style="display: flex; justify-content: space-between; font-size: 11px; color: var(--k5); margin-top: 4px"><sc-for list="{{rangeLabels}}" as="l" hint-placeholder-count="6"><span>{{l.l}}</span></sc-for></div>
+<div role="group" aria-label="Range" style="display: flex; gap: 8px; margin-top: 12px"><sc-for list="{{rangeChips}}" as="c" hint-placeholder-count="3"><button class="chip" aria-pressed="{{c.on}}" onClick="{{c.pick}}" style="min-height: 36px; padding: 0 14px">{{c.n}}</button></sc-for></div>
+</div>
+<sc-if value="{{many}}" hint-placeholder-val="{{ false }}"><label class="srch"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4"></path></svg><input type="search" aria-label="Search accounts" placeholder="Search 11 accounts"></label></sc-if>
+<div class="card" style="padding: 8px 18px">
+<sc-for list="{{acctGroups}}" as="g" hint-placeholder-count="1">
+<sc-if value="{{g.many}}" hint-placeholder-val="{{ false }}"><button class="{{g.cls}}" aria-expanded="{{g.exp}}" onClick="{{g.flip}}"><svg class="chev" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 5l7 7-7 7"></path></svg><span style="flex: 1">{{g.n}}<span class="s" style="font-weight: 400">{{g.count}}</span></span><span class="r" style="font-weight: 500">{{g.sum}}</span></button></sc-if>
+<sc-if value="{{g.open}}" hint-placeholder-val="{{ true }}"><sc-for list="{{g.rows}}" as="a" hint-placeholder-count="4"><div class="lrow" style="padding-left: 6px"><span class="ti" aria-hidden="true">{{a.ic}}</span><span style="flex: 1; min-width: 0">{{a.n}}<span class="s">{{a.s}}</span></span><span class="r" style="color: {{a.c}}">{{a.a}}</span></div></sc-for></sc-if>
+</sc-for>
+</div>
+<div style="font-size: 12px; color: var(--k5); padding: 0 4px">{{acctSub}} · Cards show as money owed</div>
+</sc-if>
+
+<sc-if value="{{isNetworth}}" hint-placeholder-val="{{ false }}">
+<div class="card">
+<div style="font-size: 15px; color: var(--k6)">Net worth</div>
+<div style="font-size: 36px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px">AED 312,400</div>
+<div style="font-size: 13px; color: var(--k7); margin-top: 2px">+AED 6,480 this month (2.1%)</div>
+<div role="img" aria-label="Assets 402,800, debts 90,400" style="display: flex; height: 12px; border-radius: 12px; overflow: hidden; margin-top: 16px; gap: 3px"><div class="bar" style="flex: 402800; height: 12px; border-radius: 12px"></div><div class="bar hot" style="flex: 90400; height: 12px; border-radius: 12px"></div></div>
+<div style="display: flex; justify-content: space-between; font-size: 13px; margin-top: 8px"><span style="color: var(--k8)">Assets 402,800</span><span style="color: var(--k9)">Debts 90,400</span></div>
+</div>
+<div class="card" style="padding: 12px 18px"><div class="cap" style="padding: 4px 0">What you own · AED</div>
+<sc-for list="{{own}}" as="o" hint-placeholder-count="5"><div class="{{o.cls}}"><span class="ti" aria-hidden="true">{{o.ic}}</span><span style="flex: 1">{{o.n}}<sc-if value="{{o.hasS}}" hint-placeholder-val="{{ false }}"><span class="s">{{o.s}}</span></sc-if></span><span class="r">{{o.a}}</span></div></sc-for>
+</div>
+<div class="card" style="padding: 12px 18px"><div class="cap" style="padding: 4px 0">Investments · +4.4% this year</div>
+<sc-for list="{{holdings}}" as="h" hint-placeholder-count="2"><div class="{{h.cls}}"><span style="flex: 1">{{h.n}}<span class="s">Gain {{h.g}}</span></span><span class="r">{{h.a}}</span></div></sc-for>
+<div style="display: flex; gap: 8px; padding: 8px 0 4px"><button class="gg" style="min-height: 40px; font-size: 14px; padding: 0 16px">Update values</button><button class="gg" style="min-height: 40px; font-size: 14px; padding: 0 16px">Add an asset</button></div>
+</div>
+<a class="card" href="Duo5MoreDebt.dc.html" style="display: flex; align-items: center; gap: 12px; padding: 14px 18px; text-decoration: none; color: var(--k2)"><span class="ti" aria-hidden="true">💳</span><span style="flex: 1">What you owe<span style="display: block; font-size: 12px; color: var(--k5); margin-top: 3px">2 loans and a card · open Debt and cards</span></span><span style="color: var(--k9)">90,400</span></a>
+</sc-if>
+
+<sc-if value="{{isDebt}}" hint-placeholder-val="{{ false }}">
+<div class="card">
+<div style="font-size: 15px; color: var(--k6)">Debt-free by</div>
+<div style="font-size: 36px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px">{{freeDate}}</div>
+<div style="font-size: 13px; color: var(--k5); margin-top: 2px">{{interestText}} · {{debtSub}}</div>
+<div role="group" aria-label="Payoff order" style="display: flex; gap: 8px; margin-top: 14px"><sc-for list="{{strats}}" as="c" hint-placeholder-count="2"><button class="chip" aria-pressed="{{c.on}}" onClick="{{c.pick}}" style="min-height: 38px">{{c.n}}</button></sc-for></div>
+<div style="font-size: 12px; color: var(--k5); margin-top: 8px">{{stratNote}}</div>
+<div style="display: flex; align-items: center; justify-content: space-between; margin-top: 14px"><span style="font-size: 15px">Extra each month</span><div style="display: flex; align-items: center; gap: 10px"><button class="gg rb" aria-label="Pay 250 less" onClick="{{lessExtra}}" style="width: 40px; height: 40px; min-height: 40px">−</button><span aria-live="polite" style="min-width: 76px; text-align: center; font-weight: 600">{{extraText}}</span><button class="gg rb" aria-label="Pay 250 more" onClick="{{moreExtra}}" style="width: 40px; height: 40px; min-height: 40px">+</button></div></div>
+</div>
+<div class="card" style="padding: 12px 18px"><div class="cap" style="padding: 4px 0">Loans</div>
+<sc-for list="{{loans}}" as="l" hint-placeholder-count="2"><div class="{{l.cls}}"><span class="ti" aria-hidden="true">{{l.ic}}</span><span style="flex: 1">{{l.n}}<span class="s">{{l.s}}</span></span><span class="r">{{l.a}}</span></div></sc-for>
+<button class="gg" aria-expanded="{{sched}}" onClick="{{toggleSched}}" style="min-height: 40px; font-size: 14px; padding: 0 16px; margin: 6px 0 4px">{{schedLabel}}</button>
+<sc-if value="{{sched}}" hint-placeholder-val="{{ false }}"><sc-for list="{{schedule}}" as="r" hint-placeholder-count="3"><div class="lrow"><span style="flex: 1">{{r.d}}<span class="s">{{r.s}}</span></span><span class="r">AED {{r.a}}</span></div></sc-for></sc-if>
+</div>
+<div class="card" style="padding: 12px 18px"><div class="cap" style="padding: 4px 0">{{cardSub}}</div>
+<sc-for list="{{cards}}" as="c" hint-placeholder-count="1">
+<sc-if value="{{c.many}}" hint-placeholder-val="{{ false }}"><button class="{{c.cls}}" aria-expanded="{{c.exp}}" onClick="{{c.flip}}"><svg class="chev" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 5l7 7-7 7"></path></svg><span style="flex: 1">{{c.n}}<span class="s" style="font-weight: 400">{{c.count}}</span></span><span class="r" style="font-weight: 500; color: var(--k9)">{{c.sum}}</span></button></sc-if>
+<sc-if value="{{c.few}}" hint-placeholder-val="{{ true }}"><div class="lrow first"><span class="ti" aria-hidden="true">💳</span><span style="flex: 1">{{c.n}}<span class="s">Statement due Dec 25 · limit 15,000</span></span><span class="r" style="color: var(--k9)">{{c.sum}}</span></div></sc-if>
+<sc-if value="{{c.open}}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{c.plans}}" as="p" hint-placeholder-count="2"><div class="lrow" style="padding-left: 6px"><span class="ti" aria-hidden="true">{{p.ic}}</span><span style="flex: 1">{{p.n}} installments<span class="s">{{p.s}}</span></span></div></sc-for>
+<button class="{{c.pay.cls}}" onPointerDown="{{c.pay.down}}" onPointerUp="{{c.pay.up}}" onPointerLeave="{{c.pay.up}}" onClick="{{c.pay.key}}" aria-label="{{c.pay.aria}}" style="width: 100%; min-height: 46px; margin: 6px 0 10px; font-weight: 500"><span class="fill" aria-hidden="true"></span><span class="lbl">{{c.pay.label}}</span><sc-if value="{{c.pay.burst}}" hint-placeholder-val="{{ false }}"><span class="burst" aria-hidden="true"></span></sc-if></button>
+</sc-if>
+</sc-for>
+</div>
+</sc-if>
+
+<sc-if value="{{isPots}}" hint-placeholder-val="{{ false }}">
+<div style="font-size: 13px; color: var(--k5); padding: 0 4px">{{potsSub}} · Earned AED 412 this year</div>
+<div role="group" aria-label="Pick a pot" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px"><sc-for list="{{pots}}" as="p" hint-placeholder-count="4"><button class="card mrow" aria-pressed="{{p.on}}" onClick="{{p.pick}}" style="display: block; padding: 14px; min-height: 0; border-radius: 24px; text-align: left"><span aria-hidden="true" style="font-size: 20px">{{p.ic}}</span><span style="display: block; margin-top: 6px">{{p.n}}</span><span style="display: block; font-size: 17px; font-weight: 600; margin-top: 4px">{{p.a}}</span><span class="s">{{p.g}}</span><span class="bar" style="display: block; width: {{p.w}}; margin-top: 8px"></span></button></sc-for></div>
+<div class="card">
+<div style="font-size: 15px; color: var(--k6)">{{potName}}</div>
+<div aria-live="polite" style="font-size: 26px; font-weight: 600; margin-top: 2px">{{potLine}}</div>
+<div style="display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap"><button class="gb" onClick="{{deposit}}" style="min-height: 46px; padding: 0 20px; font-size: 15px">Deposit 500<sc-if value="{{depBurst}}" hint-placeholder-val="{{ false }}"><span class="burst" aria-hidden="true"></span></sc-if></button><button class="gg" onClick="{{withdraw}}" style="min-height: 46px; padding: 0 16px; font-size: 14px">Withdraw</button><button class="gg" style="min-height: 46px; padding: 0 16px; font-size: 14px">Edit</button><button class="gg" style="min-height: 46px; padding: 0 16px; font-size: 14px">Delete</button></div>
+</div>
+<div class="card" style="padding: 8px 18px"><sc-for list="{{potSw}}" as="w" hint-placeholder-count="3"><button role="switch" class="{{w.cls}}" aria-checked="{{w.on}}" onClick="{{w.go}}"><span style="flex: 1">{{w.n}}<span class="s">{{w.s}}</span></span><span class="trk" aria-hidden="true"></span></button></sc-for></div>
+</sc-if>
+
+<sc-if value="{{isUstwo}}" hint-placeholder-val="{{ false }}">
+<div class="card">
+<div style="display: flex; align-items: center; gap: 12px"><div aria-hidden="true" style="position: relative; width: 46px; height: 46px; flex: none"><span style="position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%; background: #C8F3E1; color: #08110D; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">B</span><span style="position: absolute; right: 0; bottom: 0; width: 32px; height: 32px; border-radius: 50%; background: #F7C9B8; color: #08110D; font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center; border: 2px solid var(--k10)">E</span></div><div><div style="font-size: 17px; font-weight: 600">Bashar and Eman</div><div style="font-size: 12px; color: var(--k5); margin-top: 2px">Synced 2 min ago</div></div></div>
+<div class="cap" style="margin-top: 16px">How you split shared spending</div>
+<div role="group" aria-label="Split rule" style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap"><sc-for list="{{splitChips}}" as="c" hint-placeholder-count="3"><button class="chip" aria-pressed="{{c.on}}" onClick="{{c.pick}}" style="min-height: 38px; padding: 0 14px">{{c.n}}</button></sc-for></div>
+<sc-if value="{{isSplit}}" hint-placeholder-val="{{ true }}"><div style="display: flex; justify-content: space-between; margin-top: 14px; font-size: 15px"><span>Bashar <b style="font-weight: 600">{{bShare}}</b></span><span>Eman <b style="font-weight: 600">{{eShare}}</b></span></div>
+<div style="font-size: 12px; color: var(--k5); margin-top: 4px">{{splitNote}} AED 9,870 shared from personal cards in December.</div>
+</sc-if>
+<sc-if value="{{isPot}}" hint-placeholder-val="{{ false }}"><div style="font-size: 15px; color: var(--k11); line-height: 1.45; margin-top: 14px">One joint pot. Everything you both add lands in the same budget, so there is nothing to settle.</div></sc-if>
+</div>
+<sc-if value="{{isSplit}}" hint-placeholder-val="{{ true }}">
+<div class="card">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 10px"><div class="cap">Settle up · split {{splitRule}}</div><a href="Duo5WideSettle.dc.html" style="font-size: 13px; color: var(--k7); white-space: nowrap; text-decoration: none; min-height: 32px; display: inline-flex; align-items: center">Full view</a></div>
+<div style="font-size: 20px; font-weight: 600; margin-top: 8px">{{settleTitle}}</div>
+<div style="font-size: 14px; color: var(--k11); line-height: 1.45; margin-top: 4px">{{settleText}}</div>
+<sc-if value="{{owes}}" hint-placeholder-val="{{ true }}"><button class="{{settle.cls}}" onPointerDown="{{settle.down}}" onPointerUp="{{settle.up}}" onPointerLeave="{{settle.up}}" onClick="{{settle.key}}" aria-label="{{settle.aria}}" style="width: 100%; min-height: 48px; margin-top: 12px; font-weight: 500"><span class="fill" aria-hidden="true"></span><span class="lbl">{{settle.label}}</span><sc-if value="{{settle.burst}}" hint-placeholder-val="{{ false }}"><span class="burst" aria-hidden="true"></span></sc-if></button>
+<div style="font-size: 12px; color: var(--k5); margin-top: 8px">Hold once the money has moved between you. Shared spending after this still counts.</div></sc-if>
+</div>
+<div class="card">
+<div class="cap">Settled before</div>
+<sc-for list="{{settleLog}}" as="h" hint-placeholder-count="3"><div style="display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--k12)"><span style="width: 58px; flex: none; font-size: 13px; color: var(--k5)">{{h.d}}</span><span style="flex: 1; font-size: 14px">{{h.t}}<span style="display: block; font-size: 12px; color: var(--k5); margin-top: 2px">{{h.s}}</span></span></div></sc-for>
+<div style="font-size: 12px; color: var(--k5); margin-top: 8px">You both see this list, and each entry says who marked it.</div>
+</div>
+<div class="card">
+<div class="cap">Who paid for shared things</div>
+<div role="img" aria-label="Bashar AED 4,690, Eman AED 5,180, Joint account AED 2,440" style="display: flex; height: 12px; border-radius: 999px; overflow: hidden; margin-top: 12px; gap: 2px"><div style="width: 38.1%; background: #C8F3E1"></div><div style="width: 42.1%; background: #F7C9B8"></div><div style="width: 19.8%; background: var(--k13)"></div></div>
+<sc-for list="{{whoPaid}}" as="w" hint-placeholder-count="3"><div style="display: flex; justify-content: space-between; font-size: 14px; padding: 9px 0; border-bottom: 1px solid var(--k12)"><span>{{w.n}}</span><span style="color: var(--k11)">{{w.a}}</span></div></sc-for>
+<div style="font-size: 12px; color: var(--k5); margin-top: 8px">Pocket money is left out.</div>
+</div>
+</sc-if>
+<div class="card">
+<div class="cap">Invite code</div>
+<div style="font: 600 26px/1 Geist Mono, ui-monospace, monospace; letter-spacing: 0.08em; margin-top: 10px">TWO-7K4M</div>
+<div style="display: flex; gap: 8px; margin-top: 14px"><button class="gg" aria-live="polite" onClick="{{copy}}" style="min-height: 42px; font-size: 14px; padding: 0 16px">{{copyLabel}}</button><button class="gg" style="min-height: 42px; font-size: 14px; padding: 0 16px">Make a new code</button></div>
+</div>
+</sc-if>
+
+<sc-if value="{{isImport}}" hint-placeholder-val="{{ false }}">
+<div class="card" style="text-align: center; padding: 22px 18px; border-style: dashed">
+<div aria-hidden="true" style="font-size: 26px">📥</div>
+<div style="font-size: 16px; font-weight: 600; margin-top: 6px">Drop a bank statement here</div>
+<div style="display: flex; gap: 6px; justify-content: center; margin-top: 10px"><span class="tag">CSV</span><span class="tag">PDF</span><span class="tag">Excel</span></div>
+<button class="gb" style="min-height: 46px; padding: 0 22px; font-size: 15px; margin-top: 14px">Choose a statement</button>
+</div>
+<div class="card" style="padding: 12px 18px">
+<div class="cap" style="padding: 4px 0">Last import · Joint ··4821 · November · 86 rows</div>
+<div style="display: flex; gap: 6px; flex-wrap: wrap; padding: 6px 0 10px"><span class="tag ok">79 sorted</span><span class="tag">5 duplicates skipped</span><span class="tag warn">2 need a category</span></div>
+<sc-for list="{{fixes}}" as="f" hint-placeholder-count="2"><div class="{{f.cls}}"><span style="flex: 1; min-width: 0">{{f.n}}<span class="s">{{f.a}}</span></span><button class="chip" aria-pressed="{{f.on}}" onClick="{{f.pick}}" style="min-height: 36px; padding: 0 12px; font-size: 13px">{{f.label}}</button></div></sc-for>
+<button class="gb" aria-disabled="{{importOff}}" onClick="{{doImport}}" style="width: 100%; min-height: 48px; font-size: 15px; margin: 10px 0 6px; opacity: {{importOp}}">{{importLabel}}<sc-if value="{{importBurst}}" hint-placeholder-val="{{ false }}"><span class="burst" aria-hidden="true"></span></sc-if></button>
+</div>
+<div class="card" style="padding: 8px 18px"><sc-for list="{{importSw}}" as="w" hint-placeholder-count="2"><button role="switch" class="{{w.cls}}" aria-checked="{{w.on}}" onClick="{{w.go}}"><span style="flex: 1">{{w.n}}<span class="s">{{w.s}}</span></span><span class="trk" aria-hidden="true"></span></button></sc-for></div>
+</sc-if>
+
+<sc-if value="{{isSettings}}" hint-placeholder-val="{{ false }}">
+<div class="card" style="padding: 8px 18px">
+<div class="lrow first"><span style="flex: 1">Names<span class="s">Bashar and Eman</span></span><span class="r" style="color: var(--k5)">Edit</span></div>
+<div class="lrow"><span style="flex: 1">Currency</span><span class="r">AED</span></div>
+<div class="lrow" style="flex-wrap: wrap"><span style="flex: 1">Budget style</span><span role="group" aria-label="Budget style" style="display: flex; gap: 6px"><sc-for list="{{styles}}" as="c" hint-placeholder-count="2"><button class="chip" aria-pressed="{{c.on}}" onClick="{{c.pick}}" style="min-height: 34px; padding: 0 12px; font-size: 13px">{{c.n}}</button></sc-for></span></div>
+<sc-for list="{{setSw1}}" as="w" hint-placeholder-count="1"><button role="switch" class="sw-row" aria-checked="{{w.on}}" onClick="{{w.go}}"><span style="flex: 1">{{w.n}}<span class="s">{{w.s}}</span></span><span class="trk" aria-hidden="true"></span></button></sc-for>
+<div class="lrow"><span style="flex: 1">Month starts on the</span><span style="display: flex; align-items: center; gap: 8px"><button class="gg rb" aria-label="Earlier day" onClick="{{startLess}}" style="width: 36px; height: 36px; min-height: 36px">−</button><span aria-live="polite" style="min-width: 34px; text-align: center; font-weight: 600">{{startText}}</span><button class="gg rb" aria-label="Later day" onClick="{{startMore}}" style="width: 36px; height: 36px; min-height: 36px">+</button></span></div>
+<button class="lrow" onClick="{{goSplit}}"><span style="flex: 1">Default split<span class="s">Set in Us two</span></span><span class="r" style="color: var(--k5)">50/50 ›</span></button>
+</div>
+<div class="card" style="padding: 8px 18px">
+<div class="lrow first" style="display: block"><span style="display: block">Look<span class="s">{{lookNote}}</span></span><span role="group" aria-label="Look" style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap"><sc-for list="{{themes}}" as="c" hint-placeholder-count="3"><button class="chip" aria-pressed="{{c.on}}" onClick="{{c.pick}}" style="min-height: 36px; padding: 0 14px; font-size: 13px">{{c.n}}</button></sc-for></span></div>
+<div class="lrow"><span style="flex: 1">Accent</span><span role="group" aria-label="Accent colour" style="display: flex; gap: 8px"><sc-for list="{{accents}}" as="a" hint-placeholder-count="5"><button class="swt" aria-pressed="{{a.on}}" aria-label="{{a.n}}" onClick="{{a.pick}}" style="width: 28px; height: 28px; background: {{a.bg}}"></button></sc-for></span></div>
+<sc-for list="{{setSw2}}" as="w" hint-placeholder-count="1"><button role="switch" class="sw-row" aria-checked="{{w.on}}" onClick="{{w.go}}"><span style="flex: 1">{{w.n}}<span class="s">{{w.s}}</span></span><span class="trk" aria-hidden="true"></span></button></sc-for>
+<button class="lrow" onClick="{{goUstwo}}"><span style="flex: 1">Invite code<span class="s">TWO-7K4M</span></span><span class="r" style="color: var(--k5)">›</span></button>
+<div class="lrow"><span style="flex: 1">Run first-time setup again</span><span class="r" style="color: var(--k5)">›</span></div>
+</div>
+<div style="font-size: 12px; color: var(--k5); padding: 0 4px">The same settings show on iPad and on Tandem for desktop.</div>
+</sc-if>
+</div>
+</div>
+
+<nav aria-label="Main" style="position: absolute; right: 8px; top: 14px; bottom: 14px; width: 64px; display: flex; flex-direction: column; align-items: center; justify-content: space-between">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 14px">
+<a class="rbtn navglass rback" href="{{railBack.href}}" aria-label="{{railBack.n}}" title="{{railBack.n}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"></path></svg></a>
+<a href="Duo5MoreUstwo.dc.html" aria-label="Us two" title="Us two" class="pill" style="text-decoration: none; color: inherit; width: 56px; padding: 8px 0; display: flex; flex-direction: column; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 34px; height: 34px; border-radius: 50%; background: #C8F3E1; color: #08110D; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center">B</span><span aria-hidden="true" style="width: 34px; height: 34px; border-radius: 50%; background: #F7C9B8; color: #08110D; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center; margin-top: -14px; border: 2px solid var(--k14)">E</span><span style="font-size: 10px; color: var(--k5)">synced</span></a>
+<div role="img" aria-label="19 days left in December" style="position: relative; width: 50px; height: 50px"><svg aria-hidden="true" width="50" height="50" viewBox="0 0 50 50"><circle cx="25" cy="25" r="20" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="3.5"></circle><circle cx="25" cy="25" r="20" fill="none" stroke="#F2F5F3" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="49 126" transform="rotate(-90 25 25)"></circle></svg><span style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; line-height: 1">19<span style="font-size: 8px; color: var(--k5); font-weight: 500; margin-top: 1px">DAYS</span></span></div>
+</div>
+<div class="pill navglass" style="width: 58px; padding: 6px 0; display: flex; flex-direction: column; align-items: center; gap: 2px">
+<sc-for list="{{rail}}" as="r" hint-placeholder-count="5"><a class="rbtn" href="{{r.href}}" aria-current="{{r.cur}}" aria-label="{{r.n}}" title="{{r.n}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="{{r.fill}}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{r.d}}"></path></svg></a></sc-for>
+</div>
+</nav>
+</section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"paper": {"editor": "boolean", "default": false}, "$preview": {"width": 900, "height": 670}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { paper: (props.paper ?? false), page: (props.page ?? 'pots'), many: !!(props.many ?? false), look: (props.paper ?? false) ? 'Paper' : 'Night', who: 'All', day: 14, range: '6M', strat: 'avalanche', extra: 500, sched: false, pot: 'Emergency', deposits: {}, sw: { autosave: true, roundups: true, sweep: false, autosort: true, dupes: true, rollover: false, tips: true }, split: '50/50', copied: false, fix: {}, style: 'Zero-based', start: 1, accent: 'Mint', open: { joint: true, bashar: true, eman: false, cash: false, c0937: true, c5512: false, c2290: false, c7781: false }, holding: null, done: {}, burst: null };
+  }
+  flash(id) { clearTimeout(this.bt); this.setState({ burst: id }); this.bt = setTimeout(() => this.setState({ burst: null }), 800); }
+  setDone(id, v) { clearTimeout(this.ht); const done = Object.assign({}, this.state.done); done[id] = v; this.setState({ done: done, holding: null }); if (v) this.flash(id); }
+  down(id) { if (this.state.done[id]) { this.setDone(id, false); return; } this.setState({ holding: id }); clearTimeout(this.ht); this.ht = setTimeout(() => this.setDone(id, true), 1000); }
+  up() { clearTimeout(this.ht); if (this.state.holding) this.setState({ holding: null }); }
+  key(e, id) { if (e && e.detail === 0) this.setDone(id, !this.state.done[id]); }
+  toggle(k) { const s = Object.assign({}, this.state.sw); s[k] = !s[k]; this.setState({ sw: s }); }
+  flip(k) { const o = Object.assign({}, this.state.open); o[k] = !o[k]; this.setState({ open: o }); }
+  copy() { this.setState({ copied: true }); clearTimeout(this.ct); this.ct = setTimeout(() => this.setState({ copied: false }), 1800); }
+  componentWillUnmount() { clearTimeout(this.ht); clearTimeout(this.bt); clearTimeout(this.ct); }
+  hold(id, idle, doneLabel, name) {
+    const st = this.state, done = !!st.done[id], h = st.holding === id;
+    return { cls: 'gg hold' + (h ? ' holding' : ''), label: done ? doneLabel : h ? 'Keep holding' : idle, aria: done ? doneLabel + ', press to undo' : idle + '. Press and hold, or press Enter', burst: st.burst === id, down: () => this.down(id), up: () => this.up(), key: (e) => this.key(e, id), done: done, name: name };
+  }
+  renderVals() {
+    const st = this.state, P = st.page;
+    const fmt = (n) => Math.round(n).toLocaleString('en');
+    const pages = [['activity', '🧾', 'Activity', 'Search and filter every entry'], ['bills', '📅', 'Bills & subscriptions', '13 bills, 3 subscriptions'], ['accounts', '🏦', 'Accounts', st.many ? '11 accounts, balance history' : '4 accounts, balance history'], ['networth', '📈', 'Net worth', 'Assets, investments, gains'], ['debt', '💳', 'Debt & cards', st.many ? '4 cards, 9 plans, 2 loans' : 'Loans, installments, debt-free date'], ['pots', '🫙', 'Savings pots', 'Deposit, withdraw, auto-save'], ['ustwo', '🤝', 'Us two', 'Split rule, settle up, invite'], ['import', '📥', 'Import a statement', 'CSV, PDF or Excel'], ['settings', '⚙️', 'Settings', 'Names, currency, look']];
+    const parent = { activity: 'more', accounts: 'more', ustwo: 'more', settings: 'more', import: 'more', bills: 'plan', debt: 'plan', pots: 'savings', networth: 'savings' };
+    const grpOf = parent[P] || 'more';
+    const inList = { more: ['activity', 'accounts', 'reports', 'ustwo', 'settings'], plan: ['bills', 'debt'], savings: ['pots', 'networth'] }[grpOf];
+    const pages2 = pages.concat([['reports', '📊', 'Reports', 'Where the money went']]);
+    const nav = inList.map((id) => pages2.filter((p) => p[0] === id)[0]).map((p) => ({ ic: p[1], n: p[2], s: p[0] === 'activity' ? 'Search, filters, import a statement' : p[3], cur: P === p[0] ? 'page' : 'false', isLink: p[0] === 'reports', isBtn: p[0] !== 'reports', href: 'Duo5HomeReports.dc.html', go: () => this.setState({ page: p[0] }) }));
+    const grpTitle = { more: 'More', plan: 'Plan ahead', savings: 'Savings' }[grpOf];
+    const backTo = P === 'import' ? ['Duo5MoreActivity.dc.html', 'Back to Activity'] : grpOf === 'plan' ? ['Duo5HomePlan.dc.html', 'Back to Plan ahead'] : grpOf === 'savings' ? ['Duo5HomeSavings.dc.html', 'Back to Savings'] : ['Duo5HomeMore.dc.html', 'Back to More'];
+    const cur = pages.filter((p) => p[0] === P)[0] || pages[0];
+    const sw = (k, n, s, first) => ({ n: n, s: s, on: st.sw[k] ? 'true' : 'false', cls: 'sw-row' + (first ? ' first' : ''), go: () => this.toggle(k) });
+
+    // Activity
+    const entries = [['Today', '🍽️', 'Shawarma place', 'Dining out', 'Eman', -64], ['Today', '🛒', 'Carrefour', 'Groceries', 'Joint', -248], ['Today', '🚕', 'Taxi to work', 'Transport', 'Bashar', -38], ['Today', '☕', 'Karak and snacks', 'Dining out', 'Bashar', -21], ['Yesterday', '💼', 'Salary', 'Income', 'Bashar', 18500], ['Yesterday', '🧸', 'Nursery fees', 'Kids & family', 'Joint', -1450], ['Yesterday', '💊', 'Pharmacy', 'Health', 'Eman', -96]];
+    const shown = entries.filter((e) => st.who === 'All' || e[4] === st.who);
+    const actGroups = ['Today', 'Yesterday'].map((d) => ({ d: d, rows: shown.filter((e) => e[0] === d).map((e, i) => ({ ic: e[1], n: e[2], s: e[3] + ' · ' + e[4], a: (e[5] > 0 ? '+' : '−') + fmt(Math.abs(e[5])), c: e[5] > 0 ? 'var(--k7)' : 'var(--k2)', cls: 'lrow' + (i === 0 ? ' first' : '') })) })).filter((g) => g.rows.length);
+    const whoChips = ['All', 'Bashar', 'Eman', 'Joint'].map((w) => ({ n: w, on: st.who === w ? 'true' : 'false', pick: () => this.setState({ who: w }) }));
+
+    // Bills
+    const billDays = { 1: [['Rent', 7500]], 5: [['Car loan', 2210]], 10: [['Nursery', 1450]], 14: [['Electricity and water', 610], ['Internet', 389]], 18: [['Mobile plans', 350], ['Streaming', 56]], 20: [['School bus', 450]], 22: [['Music family plan', 33]], 25: [['Card ··0937', 1150]], 28: [['Personal loan', 600]] };
+    const cal = [];
+    for (let i = 0; i < 1; i++) cal.push({ n: '30', cls: 'day dim', on: 'false', dot: false, aria: 'November 30', pick: () => {} });
+    for (let d = 1; d <= 31; d++) cal.push({ n: String(d), cls: 'day' + (d === 12 ? ' today' : ''), on: st.day === d ? 'true' : 'false', dot: !!billDays[d], aria: 'December ' + d + (billDays[d] ? ', ' + billDays[d].length + ' due' : '') + (d === 12 ? ', today' : ''), pick: () => this.setState({ day: d }) });
+    for (let d = 1; cal.length < 35; d++) cal.push({ n: String(d), cls: 'day dim', on: 'false', dot: false, aria: 'January ' + d, pick: () => {} });
+    const dayBills = (billDays[st.day] || []).map((b, i) => ({ n: b[0], a: 'AED ' + fmt(b[1]), cls: 'lrow' + (i === 0 ? ' first' : '') }));
+    const dayLabel = (st.day === 12 ? 'Today' : 'Dec ' + st.day) + (dayBills.length ? ' · ' + dayBills.length + ' due' : ' · nothing due');
+    const subs = [['📺', 'Streaming', 'Renews Dec 18', 56], ['🎵', 'Music family plan', 'Renews Dec 22', 33], ['☁️', 'Cloud storage', 'Renews Jan 3', 11]].map((s, i) => ({ ic: s[0], n: s[1], s: s[2], a: 'AED ' + s[3], cls: 'lrow' + (i === 0 ? ' first' : '') }));
+
+    // Accounts
+    const accts = st.many
+      ? [['joint', 'Joint', [['🏦', 'Joint current', '··4821', 31460], ['🏦', 'Joint savings', '··6604', 12300], ['💳', 'Joint card', '··5512 · limit 20,000', -2860]]], ['bashar', 'Bashar', [['🏦', 'Salary account', '··1187', 8940], ['💳', 'Card', '··0937 · limit 15,000', -3150], ['💳', 'Travel card', '··2290', -840], ['📈', 'Brokerage', '··3310', 64000]]], ['eman', 'Eman', [['🏦', 'Current', '··7710', 14900], ['💳', 'Card', '··7781', -1320], ['🎁', 'Gift cards', '2 cards', 450]]], ['cash', 'Cash', [['👛', 'Cash at home', 'Counted Dec 1', 5000]]]]
+      : [['all', '', [['🏦', 'Joint current', '··4821', 31460], ['🏦', 'Eman savings', '··7710', 14900], ['💳', 'Card', '··0937 · limit 15,000', -3150], ['👛', 'Cash', 'Counted Dec 1', 5000]]]];
+    const acctTotal = accts.reduce((t, g) => t + g[2].reduce((s, a) => s + a[3], 0), 0);
+    const acctGroups = accts.map((g, gi) => {
+      const sum = g[2].reduce((s, a) => s + a[3], 0), open = !st.many || !!st.open[g[0]];
+      return { many: st.many, few: !st.many, n: g[1], count: g[2].length + (g[2].length === 1 ? ' account' : ' accounts'), sum: 'AED ' + fmt(sum), exp: open ? 'true' : 'false', open: open, cls: 'grp' + (gi === 0 ? ' first' : ''), flip: () => this.flip(g[0]), rows: g[2].map((a) => ({ ic: a[0], n: a[1], s: a[2], a: (a[3] < 0 ? '−' : '') + fmt(Math.abs(a[3])), c: a[3] < 0 ? 'var(--k9)' : 'var(--k2)', cls: 'lrow' })) };
+    });
+    const ranges = { '3M': 'M0 70 C40 66 70 60 100 58 S170 40 200 36 S270 24 300 18', '6M': 'M0 78 C30 74 50 64 80 66 S130 52 160 48 S220 40 250 30 S285 22 300 16', '1Y': 'M0 60 C30 70 60 72 90 64 S150 58 180 48 S240 36 270 30 S290 22 300 20' };
+    const rangeChips = ['3M', '6M', '1Y'].map((r) => ({ n: r, on: st.range === r ? 'true' : 'false', pick: () => this.setState({ range: r }) }));
+    const rangeLabels = st.range === '3M' ? ['Oct', 'Nov', 'Dec'] : st.range === '6M' ? ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] : ['Jan', 'Apr', 'Jul', 'Oct', 'Dec'];
+
+    // Net worth
+    const own = [['🏦', 'Cash and accounts', 51360, ''], ['🫙', 'Savings pots', 61440, ''], ['📈', 'Investments', 98000, '+4,120 this year'], ['🚗', 'Car', 120000, 'Estimated'], ['🪙', 'Gold', 72000, '+1,900 this year']].map((o, i) => ({ ic: o[0], n: o[1], a: fmt(o[2]), s: o[3], hasS: !!o[3], cls: 'lrow' + (i === 0 ? ' first' : '') }));
+    const holdings = [['Global index fund', '64,000', '+3,280'], ['Sukuk fund', '34,000', '+840']].map((h, i) => ({ n: h[0], a: h[1], g: h[2], cls: 'lrow' + (i === 0 ? ' first' : '') }));
+
+    // Debt
+    const ex = st.extra, av = st.strat === 'avalanche';
+    const months = Math.round((av ? 30 : 31) * 1000 / (1000 + ex));
+    const dt = new Date(2026, 11 + months, 1);
+    const freeDate = dt.toLocaleString('en', { month: 'short' }) + ' ' + dt.getFullYear();
+    const interest = Math.round((av ? 7400 : 8150) * 1000 / (1000 + ex) / 10) * 10;
+    const strats = [['avalanche', 'Avalanche'], ['snowball', 'Snowball']].map((s) => ({ n: s[1], on: st.strat === s[0] ? 'true' : 'false', pick: () => this.setState({ strat: s[0] }) }));
+    const loans = [['🚗', 'Car loan', 'Reducing 3.9% · 31 of 60 paid', 74200], ['🧾', 'Personal loan', 'Flat 4.5% · ends Mar 2028', 13050]].map((l, i) => ({ ic: l[0], n: l[1], s: l[2], a: fmt(l[3]), cls: 'lrow' + (i === 0 ? ' first' : '') }));
+    const schedule = [['Jan 5', '2,210', '1,970 principal'], ['Feb 5', '2,210', '1,976 principal'], ['Mar 5', '2,210', '1,983 principal']].map((r) => ({ d: r[0], a: r[1], s: r[2] }));
+    const cardsData = st.many
+      ? [['c0937', 'Bashar · Card ··0937', 3150, [['📱', 'Phone', '6 of 12 · AED 290 a month'], ['💻', 'Laptop', '3 of 6 · AED 410 a month'], ['🛋️', 'Sofa', '2 of 10 · AED 520 a month']]], ['c5512', 'Joint card ··5512', 2860, [['🧊', 'Fridge', '8 of 12 · AED 240 a month'], ['🧳', 'Summer flights', '1 of 4 · AED 1,150 a month']]], ['c2290', 'Bashar · Travel ··2290', 840, [['🏨', 'Hotel', '2 of 3 · AED 280 a month']]], ['c7781', 'Eman · Card ··7781', 1320, [['⌚', 'Watch', '4 of 6 · AED 210 a month'], ['🎮', 'Console', '1 of 6 · AED 330 a month'], ['🖨️', 'Printer', '5 of 6 · AED 90 a month']]]]
+      : [['c0937', 'Card ··0937', 3150, [['📱', 'Phone', '6 of 12 · AED 290 a month'], ['💻', 'Laptop', '3 of 6 · AED 410 a month']]]];
+    const cards = cardsData.map((c, ci) => {
+      const open = !st.many || !!st.open[c[0]];
+      return { many: st.many, few: !st.many, id: c[0], n: c[1], count: c[3].length + (c[3].length === 1 ? ' plan' : ' plans'), sum: 'AED ' + fmt(c[2]), exp: open ? 'true' : 'false', open: open, cls: 'grp' + (ci === 0 ? ' first' : ''), flip: () => this.flip(c[0]), plans: c[3].map((p) => ({ ic: p[0], n: p[1], s: p[2], cls: 'lrow' })), pay: this.hold('pay' + c[0], 'Hold to pay AED ' + fmt(c[2]), 'Paid AED ' + fmt(c[2]), c[1]) };
+    });
+    const planCount = cardsData.reduce((t, c) => t + c[3].length, 0);
+
+    // Pots
+    const potsData = [['Emergency', '🛟', 24800, 40000], ['House deposit', '🏡', 18140, 60000], ['School fees', '🎒', 11000, 24000], ['Summer trip', '🏖️', 7500, 18000]];
+    const potAmt = (p) => p[2] + (st.deposits[p[0]] || 0);
+    const pots = potsData.map((p) => { const a = potAmt(p); return { n: p[0], ic: p[1], a: 'AED ' + fmt(a), g: 'of ' + fmt(p[3]), w: Math.min(100, Math.round(a / p[3] * 100)) + '%', on: st.pot === p[0] ? 'true' : 'false', pick: () => this.setState({ pot: p[0] }) }; });
+    const potSel = potsData.filter((p) => p[0] === st.pot)[0];
+    const potsTotal = potsData.reduce((t, p) => t + potAmt(p), 0);
+    const dep = (d) => { const x = Object.assign({}, st.deposits); x[st.pot] = (x[st.pot] || 0) + d; if (potAmt(potSel) + d < 0) return; this.setState({ deposits: x }); if (d > 0) this.flash('dep'); };
+
+    // Us two
+    const shared = 9870;
+    const splits = { 'One joint pot': null, '50/50': [0.5, 0.5], 'By income': [0.58, 0.42], 'Custom': [0.65, 0.35] };
+    const sp = splits[st.split] || [0.5, 0.5];
+    const pA = 4690, pB = 5180, owe = Math.round(pA - sp[0] * (pA + pB)), oweAmt = 'AED ' + fmt(Math.abs(owe));
+    const ruleTxt = st.split === 'By income' ? '58 / 42' : st.split === 'Custom' ? '65 / 35' : '50 / 50';
+    const splitChips = Object.keys(splits).map((k) => ({ n: k, on: st.split === k ? 'true' : 'false', pick: () => this.setState({ split: k }) }));
+    const settle = this.hold('settle' + st.split, 'Hold to settle ' + oweAmt, 'Settled ' + oweAmt + ' · tap to undo', 'Settle up');
+    const square = settle.done || Math.abs(owe) < 1;
+
+    // Import
+    const fixes = [['Noon order', 'AED 312', ['Shopping', 'Kids & family', 'Gifts']], ['Transfer to M. Haddad', 'AED 1,000', ['Family support', 'Gifts', 'Debt']]].map((f, i) => {
+      const v = st.fix[i];
+      return { n: f[0], a: f[1], label: v || 'Pick a category', on: v ? 'true' : 'false', cls: 'lrow' + (i === 0 ? ' first' : ''), pick: () => { const x = Object.assign({}, st.fix); const opts = f[2]; x[i] = opts[(opts.indexOf(v) + 1) % opts.length]; this.setState({ fix: x }); } };
+    });
+    const fixedAll = fixes.every((f) => f.on === 'true');
+
+    // Settings
+    const styles = ['Zero-based', 'By income'].map((s) => ({ n: s, on: st.style === s ? 'true' : 'false', pick: () => this.setState({ style: s }) }));
+    const accents = [['Mint', 'linear-gradient(135deg,#D8F59A,#8FE3F0)'], ['Teal', 'linear-gradient(135deg,#8FE3F0,#5FB9C8)'], ['Sun', 'linear-gradient(135deg,#F7E08A,#F39A5B)'], ['Rose', 'linear-gradient(135deg,#F7C9B8,#F5A0A4)'], ['Lilac', 'linear-gradient(135deg,#D7C6FF,#8F86C9)']].map((a) => ({ n: a[0], bg: a[1], on: st.accent === a[0] ? 'true' : 'false', pick: () => this.setState({ accent: a[0] }) }));
+    const themes = [['Night', false], ['Paper', true], ['Match my iPhone', null]].map((t) => ({ n: t[0], on: (t[1] === null ? st.look === 'System' : st.look !== 'System' && !!st.paper === t[1]) ? 'true' : 'false', pick: () => this.setState(t[1] === null ? { look: 'System' } : { look: 'Fixed', paper: t[1] }) }));
+    const lookNote = st.look === 'System' ? "Follows the iPhone's Light and Dark setting, so it switches at sunset if you use Automatic" : st.paper ? 'Light cream with ink black buttons' : 'Dark green glass, lit from below';
+
+    const icons = { today: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18', budget: 'M7 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6M17 4a3 3 0 1 0 0 6a3 3 0 1 0 0-6M7 14a3 3 0 1 0 0 6a3 3 0 1 0 0-6M17 14a3 3 0 1 0 0 6a3 3 0 1 0 0-6', plan: 'M7 4l13 8-13 8z', reports: 'M5 20V11M12 20V5M19 20v-7', savings: 'M7 3h10M9 3v3a6 6 0 0 0-4 5.6V17a4 4 0 0 0 4 4h6a4 4 0 0 0 4-4v-5.4A6 6 0 0 0 15 6V3M9 13h6', more: 'M5 11a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3M12 11a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3M19 11a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3' };
+    const names = { today: 'Today', budget: 'Budget', plan: 'Plan ahead', reports: 'Reports', savings: 'Savings', more: 'More' };
+    const hrefs = { today: 'Duo5Home.dc.html', budget: 'Duo5HomeBudget.dc.html', plan: 'Duo5HomePlan.dc.html', savings: 'Duo5HomeSavings.dc.html', more: 'Duo5HomeMore.dc.html' };
+    const rail = ['today', 'budget', 'plan', 'savings', 'more'].map((k) => ({ n: names[k], s: k === 'plan' ? 'Plan' : names[k], d: icons[k], fill: k === 'budget' || k === 'plan' || k === 'more' ? 'currentColor' : 'none', cur: k === grpOf ? 'page' : 'false', href: hrefs[k] }));
+
+    const settleLog = (settle.done ? [{ d: 'Today', t: 'Bashar paid Eman ' + oweAmt, s: 'Marked by Bashar at 10:05 · split ' + st.split }] : []).concat([{ d: 'Nov 30', t: 'Bashar paid Eman AED 610', s: 'Marked by Eman · split 50 / 50' }, { d: 'Oct 31', t: 'Eman paid Bashar AED 180', s: 'Marked by Bashar · split 50 / 50' }, { d: 'Sep 30', t: 'All square, nothing moved', s: 'Marked by Bashar' }]);
+    return { themeCls: this.state.paper ? 'tw paper' : 'tw', nightOn: this.state.paper ? 'false' : 'true', paperOn: this.state.paper ? 'true' : 'false', toNight: () => this.setState({ paper: false }), toPaper: () => this.setState({ paper: true }), 
+      settleLog: settleLog,
+      nav: nav, rail: rail, title: cur[2],
+      isActivity: P === 'activity', isBills: P === 'bills', isAccounts: P === 'accounts', isNetworth: P === 'networth', isDebt: P === 'debt', isPots: P === 'pots', isUstwo: P === 'ustwo', isImport: P === 'import', isSettings: P === 'settings',
+      whoChips: whoChips, actGroups: actGroups, actCount: shown.length + ' of 64 entries in December' + (st.who === 'All' ? '' : ' · ' + st.who),
+      cal: cal, dayBills: dayBills, dayLabel: dayLabel, hasDayBills: dayBills.length > 0, subs: subs,
+      acctGroups: acctGroups, acctTotal: 'AED ' + fmt(acctTotal), acctSub: (st.many ? '11 accounts in 4 groups' : '4 accounts') + ' · AED ' + fmt(acctTotal), many: st.many, few: !st.many, rangeChips: rangeChips, rangePath: ranges[st.range], rangeArea: ranges[st.range] + ' L300 96 L0 96 Z', rangeLabels: rangeLabels.map((l) => ({ l: l })), rangeNote: st.range === '1Y' ? '+AED 9,120 since January' : st.range === '3M' ? '+AED 2,940 since October' : '+AED 6,480 since July',
+      own: own, holdings: holdings,
+      freeDate: freeDate, interestText: 'AED ' + fmt(interest) + ' interest left to pay', strats: strats, stratNote: av ? 'Highest interest first. Saves the most.' : 'Smallest balance first. Quick wins.', extraText: 'AED ' + fmt(ex), lessExtra: () => this.setState({ extra: Math.max(0, ex - 250) }), moreExtra: () => this.setState({ extra: Math.min(3000, ex + 250) }), loans: loans, sched: st.sched, schedule: schedule, schedLabel: st.sched ? 'Hide schedule' : 'See car loan schedule', toggleSched: () => this.setState({ sched: !st.sched }), cards: cards, cardSub: st.many ? '4 cards · ' + planCount + ' installment plans · AED 4,170 a month' : '1 card · 2 installment plans', debtSub: st.many ? 'AED 95,420 left across 2 loans and 4 cards' : 'AED 90,400 left across 3 debts',
+      pots: pots, potsSub: 'AED ' + fmt(potsTotal) + ' in 4 pots · 3.25% APY', potName: potSel[0], potLine: 'AED ' + fmt(potAmt(potSel)) + ' of ' + fmt(potSel[3]), deposit: () => dep(500), withdraw: () => dep(-500), depBurst: st.burst === 'dep',
+      potSw: [sw('autosave', 'Auto-save AED 3,000', 'On the 1st of each month', true), sw('roundups', 'Round-ups', 'Round each spend up to the next AED 5'), sw('sweep', 'Month-end sweep', "Move what's left in the budget here")],
+      splitChips: splitChips, bShare: 'AED ' + fmt(shared * sp[0]), eShare: 'AED ' + fmt(shared * sp[1]), splitNote: st.split === 'By income' ? 'Based on take-home pay, 58% and 42%.' : st.split === 'Custom' ? 'You set 65% and 35%.' : 'Shared spending split down the middle.', settle: settle, splitRule: ruleTxt, isPot: st.split === 'One joint pot', isSplit: st.split !== 'One joint pot', owes: Math.abs(owe) >= 1, settleTitle: square ? 'You\'re all square' : (owe < 0 ? 'Bashar owes Eman ' : 'Eman owes Bashar ') + oweAmt, settleText: square ? 'Nothing to move between you this month.' : 'Bashar covered AED 4,690 and Eman covered AED 5,180 of shared costs from personal cards.', whoPaid: [['Bashar', 'AED 4,690'], ['Eman', 'AED 5,180'], ['Joint account', 'AED 2,440']].map((w) => ({ n: w[0], a: w[1] })), railBack: { href: backTo[0], n: backTo[1] }, grpTitle: grpTitle, goImport: () => this.setState({ page: 'import' }), copyLabel: st.copied ? 'Copied' : 'Copy code', copy: () => this.copy(),
+      fixes: fixes, importLabel: fixedAll ? 'Add 81 entries' : 'Pick 2 categories first', importOff: fixedAll ? 'false' : 'true', importOp: fixedAll ? '1' : '0.55', importSw: [sw('autosort', 'Auto-sort into categories', 'Learns from what you fix', true), sw('dupes', 'Skip duplicates', 'Same amount, date and place')], importBurst: st.burst === 'imp', doImport: () => { if (fixedAll) this.flash('imp'); },
+      styles: styles, accents: accents, themes: themes, lookNote: lookNote, startText: st.start === 1 ? '1st' : st.start === 2 ? '2nd' : st.start === 3 ? '3rd' : st.start + 'th', startLess: () => this.setState({ start: Math.max(1, st.start - 1) }), startMore: () => this.setState({ start: Math.min(28, st.start + 1) }),
+      setSw1: [sw('rollover', 'Roll over what\'s left', 'Unspent budget moves to next month', true)], setSw2: [sw('tips', 'Coach tips', 'Short tips on Today', true)], goUstwo: () => this.setState({ page: 'ustwo' }), goSplit: () => this.setState({ page: 'ustwo' }),
+    };
+  }
+}
+</script>
+</body>
+</html>

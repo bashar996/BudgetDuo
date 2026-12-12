@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Where everything lives · now and proposed</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#030504}*{box-sizing:border-box}a{color:#9FE8CF}a:hover{color:#D9FFEE}
+.gb,.gg,.go{position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:52px;padding:0 26px;border-radius:999px;font:600 16px/1 Geist,system-ui,sans-serif;color:#F4FFF9;text-decoration:none;cursor:pointer;white-space:nowrap;transition:transform .3s cubic-bezier(.2,.9,.3,1.3),box-shadow .35s ease,border-color .3s,background .3s,color .3s}
+.gb{border:1px solid rgba(255,255,255,.2);background:radial-gradient(46% 72% at 27% 122%,rgba(196,244,140,.62),rgba(196,244,140,0) 72%),radial-gradient(46% 72% at 73% 122%,rgba(100,216,236,.62),rgba(100,216,236,0) 72%),linear-gradient(180deg,#3c4440,#1b201e 62%,#1e2624);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 -10px 16px -8px rgba(160,245,210,.6),0 12px 30px -14px rgba(110,230,190,.5)}
+.gb:hover{color:#fff;transform:scale(1.03);border-color:rgba(255,255,255,.34);box-shadow:inset 0 1px 0 rgba(255,255,255,.24),inset 0 -14px 20px -8px rgba(180,255,220,.85),0 0 30px 4px rgba(140,240,200,.3)}
+.gb:active,.gg:active,.go:active,.rb:active{transform:scale(.95)}.gb:disabled{opacity:.42;cursor:default;transform:none}
+.gg{border:1px solid rgba(255,255,255,.14);background:linear-gradient(180deg,rgba(255,255,255,.11),rgba(255,255,255,.04));box-shadow:inset 0 1px 0 rgba(255,255,255,.1);backdrop-filter:blur(20px)}
+.gg:hover{color:#fff;transform:scale(1.03);border-color:rgba(255,255,255,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 24px rgba(255,255,255,.1)}
+.go{min-height:44px;padding:0 20px;font-size:15px;color:#E6FFF3;border:1px solid rgba(166,244,208,.55);background:rgba(110,190,160,.24)}
+.go:hover{color:#fff;transform:scale(1.03);background:rgba(120,210,175,.34);box-shadow:0 0 22px rgba(140,240,200,.3)}
+.rb{width:52px;height:52px;min-height:52px;padding:0;border-radius:50%}
+.pulse{animation:breathe 2.6s ease-in-out infinite}
+@keyframes breathe{0%,100%{box-shadow:inset 0 1px 0 rgba(255,255,255,.18),inset 0 -10px 16px -8px rgba(160,245,210,.6),0 0 0 0 rgba(140,240,200,0)}50%{box-shadow:inset 0 1px 0 rgba(255,255,255,.26),inset 0 -15px 20px -8px rgba(190,255,225,.95),0 0 34px 6px rgba(140,240,200,.38)}}
+.hold .fill{position:absolute;inset:0;z-index:-1;border-radius:inherit;pointer-events:none;overflow:hidden;-webkit-clip-path:inset(0 round 999px);clip-path:inset(0 round 999px)}
+.hold .fill::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#fff 0%,#effff6 58%,rgba(185,255,225,.85) 86%,rgba(185,255,225,.15));box-shadow:inset 0 0 18px 4px rgba(200,255,230,.55);transform-origin:left;transform:scaleX(0);transition:transform .3s ease-out}
+.hold.holding .fill::before{transform:scaleX(1);transition:transform 1s cubic-bezier(.45,0,.6,1)}
+.hold.holding{box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 0 26px 5px rgba(190,255,225,.45)}.hold .lbl{color:#fff;mix-blend-mode:difference}
+.hold.holding .fill::after{content:"";position:absolute;top:0;bottom:0;left:-25%;right:-25%;pointer-events:none;background-image:radial-gradient(1.6px 1.6px at 18% 30%,#fff,transparent),radial-gradient(1.4px 1.4px at 46% 72%,#e4fff2,transparent),radial-gradient(1.2px 1.2px at 68% 24%,#fff,transparent),radial-gradient(1.6px 1.6px at 84% 62%,#dfffee,transparent),radial-gradient(1px 1px at 92% 34%,#fff,transparent),radial-gradient(1.3px 1.3px at 8% 66%,#eafff5,transparent),radial-gradient(1.1px 1.1px at 34% 18%,#fff,transparent),radial-gradient(1.4px 1.4px at 58% 50%,#dcffef,transparent);animation:spark .9s linear infinite}
+@keyframes spark{0%{transform:translateX(-20%);opacity:.2}50%{opacity:1}100%{transform:translateX(20%);opacity:.2}}
+.burst{position:absolute;inset:0;border-radius:inherit;pointer-events:none;animation:burst .8s ease-out forwards}
+@keyframes burst{0%{box-shadow:0 0 0 0 rgba(230,255,243,.95),0 0 28px 8px rgba(150,240,200,.85)}100%{box-shadow:0 0 0 24px rgba(230,255,243,0),0 0 60px 22px rgba(100,216,236,0)}}
+.chip{min-height:42px;padding:0 16px;border-radius:999px;border:1px solid rgba(255,255,255,.13);background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.03));color:#D6DEDA;font:500 14px/1 Geist,system-ui,sans-serif;cursor:pointer;white-space:nowrap;transition:transform .3s cubic-bezier(.2,.9,.3,1.3),background .25s,color .25s,box-shadow .3s}
+.chip:hover{color:#fff;transform:scale(1.03)}.chip:active,.key:active,.tile:active{transform:scale(.94)}
+.chip[aria-pressed="true"]{color:#08110D;border-color:transparent;background:linear-gradient(180deg,#F6FFFA,#C8F3E1);box-shadow:0 0 20px 2px rgba(150,240,200,.3)}
+.key{height:56px;border-radius:999px;border:1px solid rgba(255,255,255,.1);background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.03));color:#F4FFF9;font:400 24px/1 Geist,system-ui,sans-serif;cursor:pointer;transition:transform .25s cubic-bezier(.2,.9,.3,1.3),background .15s,box-shadow .25s,color .15s}
+.key:hover{background:rgba(255,255,255,.12)}.key:active{background:#EFFFF6;color:#08110D;box-shadow:0 0 26px 6px rgba(170,250,215,.35)}
+.tile{display:flex;flex-direction:column;align-items:center;gap:6px;width:100%;min-width:0;background:none;border:0;padding:0;color:#C9D2CD;font:500 11px/1.1 Geist,system-ui,sans-serif;cursor:pointer;transition:transform .25s cubic-bezier(.2,.9,.3,1.3)}
+.tile .ic{width:52px;height:52px;border-radius:18px;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.12);background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.03));font-size:20px;transition:background .2s,box-shadow .3s}
+.tile .nm{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile[aria-pressed="true"]{color:#fff}.tile[aria-pressed="true"] .ic{background:linear-gradient(180deg,#F6FFFA,#C8F3E1);box-shadow:0 0 20px 2px rgba(150,240,200,.32)}
+.card{position:relative;padding:22px;border-radius:34px;background:linear-gradient(180deg,rgba(54,66,60,.5),rgba(20,24,22,.68));border:1px solid rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.1),0 16px 34px -22px rgba(0,0,0,.8);backdrop-filter:blur(24px) saturate(1.25);-webkit-backdrop-filter:blur(24px) saturate(1.25);min-width:0}
+.cap{font:500 12px/1 Geist,system-ui,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:#9FE8CF}
+.bar{height:6px;border-radius:6px;background:linear-gradient(90deg,#D8F59A,#8FE3F0)}.bar.hot{background:linear-gradient(90deg,#EE7F86,#F5A0A4)}
+.pill{background:rgba(42,48,45,.62);border:1px solid rgba(255,255,255,.13);border-radius:32px;backdrop-filter:blur(24px);box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
+.rbtn{width:46px;height:46px;border-radius:50%;border:0;background:none;color:#C7D0CB;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .2s,color .2s,box-shadow .3s,transform .25s}
+.rbtn:hover{background:rgba(255,255,255,.08);color:#fff}.rbtn[aria-current="page"]{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.08));color:#fff;box-shadow:0 0 18px rgba(150,240,200,.3)}
+.tab{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:52px;min-height:48px;justify-content:center;border-radius:14px;color:#9AA39F;text-decoration:none;font:500 11px/1 Geist,system-ui,sans-serif;background:none;border:0;cursor:pointer}.tab:hover,.tab[aria-current="page"]{color:#F4FFF9}
+.coin{position:absolute;width:118px;height:118px;border-radius:50%;border:1px solid rgba(255,255,255,.55);background:radial-gradient(circle at 32% 26%,rgba(255,255,255,.95),rgba(255,255,255,0) 22%),conic-gradient(from 210deg,#A8F5D4,#7CD8F5,#C3B8FF,#F7D9A8,#EEF59A,#A8F5D4);box-shadow:0 0 44px 8px rgba(140,240,200,.42),inset 0 0 18px rgba(255,255,255,.6),inset 0 -12px 26px rgba(20,70,60,.5);opacity:.93;animation:float 6s ease-in-out infinite}
+.coin::after{content:"";position:absolute;inset:13px;border-radius:50%;border:1px solid rgba(255,255,255,.5);box-shadow:inset 0 0 12px rgba(255,255,255,.35)}
+.tcoin{position:absolute;filter:drop-shadow(0 0 16px rgba(140,240,200,.35)) drop-shadow(0 10px 12px rgba(0,0,0,.45));animation:float 6s ease-in-out infinite}
+.tspark{animation:twinkle 3.2s ease-in-out infinite}
+@keyframes twinkle{0%,100%{opacity:.35;transform:scale(.8)}50%{opacity:1;transform:scale(1.1)}}
+@media (prefers-reduced-motion: reduce){.tcoin,.tspark{animation:none}}
+.tpair{position:absolute;animation:float 6s ease-in-out infinite}
+.tglass{position:absolute;border-radius:50%;background:rgba(20,40,32,.18);backdrop-filter:blur(10px) saturate(1.4);-webkit-backdrop-filter:blur(10px) saturate(1.4);box-shadow:0 0 38px 4px rgba(140,240,200,.3),0 18px 26px -18px rgba(0,0,0,.8)}
+.cg1{stop-color:#E6FFF4}.cg2{stop-color:#9FE8CF}.cg3{stop-color:#0E2A21}.ci1{stop-color:#A8F5D4}.ci2{stop-color:#8FE3F0}.ci3{stop-color:#D8F59A}.cr1{stop-color:#FFFFFF}.cr2{stop-color:#9FE8CF}.ce1{stop-color:#2A6E5A}.ce2{stop-color:#0D2A22}
+.cring{stroke:rgba(255,255,255,.32)}.cspec{stroke:rgba(255,255,255,.85)}.cletter{fill:rgba(230,255,244,.3)}.cink{fill:#DFFBEF}.cinks{stroke:#DFFBEF}.clens{fill:rgba(168,245,212,.34)}.clensline{stroke:rgba(230,255,244,.75)}.tspark2{fill:#E6FFF4;transform-box:fill-box;transform-origin:center;animation:twinkle 3.2s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce){.tpair,.tspark2{animation:none}}
+@keyframes float{50%{translate:0 -7px}}
+.side{flex:1 1 220px;max-width:240px}@media(max-width:900px){.side{max-width:none}}
+.nv{text-align:left;min-height:42px;padding:0 16px;border-radius:999px;border:0;background:none;color:#AEB7B2;font:500 14px/1 Geist,system-ui,sans-serif;cursor:pointer;transition:background .2s,color .2s}.nv:hover{background:rgba(255,255,255,.06);color:#fff}.nv[aria-current="page"]{background:linear-gradient(180deg,rgba(255,255,255,.2),rgba(255,255,255,.07));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.14)}
+.dg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px}.span2{grid-column:span 2}@media(max-width:1100px){.dg{grid-template-columns:minmax(0,1fr)}.span2{grid-column:auto}}
+.fld{min-height:48px;padding:0 16px;border-radius:16px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#fff;font:500 15px Geist,system-ui,sans-serif}
+.gb:focus-visible,.gg:focus-visible,.go:focus-visible,.chip:focus-visible,.key:focus-visible,.tab:focus-visible,.tile:focus-visible,.nv:focus-visible,.rbtn:focus-visible,.fld:focus-visible,a:focus-visible{outline:2px solid #D8F59A;outline-offset:3px}
+.mrow{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;padding:0 12px;border-radius:18px;border:0;background:none;color:#D6DEDA;font:500 15px/1.2 Geist,system-ui,sans-serif;text-align:left;cursor:pointer;text-decoration:none;transition:background .2s,color .2s,box-shadow .3s}
+.mrow:hover{background:rgba(255,255,255,.06);color:#fff}.mrow .s{display:block;font-size:12px;font-weight:400;color:#9AA39F;margin-top:3px}
+.mrow[aria-current="page"]{background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.06));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 18px rgba(150,240,200,.18)}
+.ti{width:36px;height:36px;flex:none;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:17px;background:linear-gradient(180deg,rgba(255,255,255,.1),rgba(255,255,255,.03));border:1px solid rgba(255,255,255,.1)}
+.lrow,.sw-row,.grp{display:flex;align-items:center;gap:12px;width:100%;min-height:50px;padding:7px 0;background:none;border:0;border-top:1px solid rgba(255,255,255,.07);color:#F2F5F3;font:400 15px/1.25 Geist,system-ui,sans-serif;text-align:left;cursor:pointer;text-decoration:none}
+.lrow.first,.sw-row.first,.grp.first{border-top:0}
+.lrow .s,.sw-row .s,.grp .s{display:block;font-size:12px;color:#9AA39F;margin-top:3px}
+.lrow .r,.grp .r{margin-left:auto;text-align:right;white-space:nowrap}
+.grp{font-weight:600}.grp .chev{flex:none;transition:transform .25s}.grp[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.trk{position:relative;flex:none;margin-left:auto;width:48px;height:28px;border-radius:999px;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.14);transition:background .25s}
+.trk::after{content:"";position:absolute;top:2px;left:2px;width:22px;height:22px;border-radius:50%;background:#C7D0CB;transition:transform .3s cubic-bezier(.2,.9,.3,1.3),background .25s}
+.sw-row[aria-checked="true"] .trk{background:linear-gradient(90deg,#D8F59A,#8FE3F0);border-color:transparent;box-shadow:0 0 14px rgba(150,240,200,.35)}
+.sw-row[aria-checked="true"] .trk::after{transform:translateX(20px);background:#08110D}
+.tag{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;font:500 12px/1 Geist,system-ui,sans-serif;background:rgba(255,255,255,.08);color:#C7D0CB;white-space:nowrap}
+.tag.ok{background:rgba(159,232,207,.16);color:#9FE8CF}.tag.warn{background:rgba(245,160,164,.16);color:#F5A0A4}
+.day{position:relative;height:34px;min-width:0;border-radius:50%;border:0;background:none;color:#D6DEDA;font:500 13px/1 Geist,system-ui,sans-serif;cursor:pointer;transition:background .2s,color .2s}
+.day:hover{background:rgba(255,255,255,.08)}.day.today{box-shadow:inset 0 0 0 1.5px #9FE8CF}.day.dim{color:#5E6662}
+.day .dt{position:absolute;left:50%;bottom:3px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:#D8F59A}
+.day[aria-pressed="true"]{background:linear-gradient(180deg,#F6FFFA,#C8F3E1);color:#08110D}.day[aria-pressed="true"] .dt{background:#08110D}
+.swt{width:40px;height:40px;border-radius:50%;border:0;cursor:pointer;box-shadow:0 0 0 1px rgba(255,255,255,.2)}
+.swt[aria-pressed="true"]{box-shadow:0 0 0 3px #030504,0 0 0 5px #F2F5F3}
+.sheet{position:absolute;z-index:8;display:flex;flex-direction:column;border-radius:30px 30px 0 0;padding:16px 16px 0;background:linear-gradient(180deg,rgba(44,52,48,.97),rgba(14,18,16,.99));border:1px solid rgba(255,255,255,.14);border-bottom:0;box-shadow:0 -24px 40px -12px rgba(0,0,0,.75),inset 0 1px 0 rgba(255,255,255,.1);backdrop-filter:blur(24px)}
+.grab{width:40px;height:5px;border-radius:5px;background:rgba(255,255,255,.25);margin:0 auto 12px}
+.scrl{flex:1;min-height:0;overflow-y:auto;-webkit-mask-image:linear-gradient(180deg,#000 88%,transparent);mask-image:linear-gradient(180deg,#000 88%,transparent);padding-bottom:28px}
+.srch{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:#9AA39F;font:400 14px Geist,system-ui,sans-serif}
+.srch input{flex:1;min-width:0;background:none;border:0;outline:0;color:#F2F5F3;font:inherit}
+.srch input::placeholder{color:#9AA39F}
+.mrow:focus-visible,.lrow:focus-visible,.sw-row:focus-visible,.grp:focus-visible,.day:focus-visible,.swt:focus-visible,.srch:focus-within{outline:2px solid #D8F59A;outline-offset:2px}
+.lrow[aria-pressed="true"]{background:rgba(159,232,207,.13);border-radius:14px;padding-left:10px;padding-right:10px;color:#fff;box-shadow:inset 0 0 0 1px rgba(159,232,207,.35)}
+.mrow[aria-pressed="true"]{background:linear-gradient(180deg,rgba(255,255,255,.18),rgba(255,255,255,.06));color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 0 1.5px rgba(159,232,207,.55),0 0 18px rgba(150,240,200,.18)}
+.pvbar{height:44px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:0 4px 0 6px;font:500 12px/1.2 Geist,system-ui,sans-serif;color:#8C9590;letter-spacing:.02em}
+.pvbar .look{position:static}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.navglass{background:linear-gradient(180deg,rgba(74,92,84,.46),rgba(16,22,19,.58));border:1px solid rgba(255,255,255,.16);backdrop-filter:blur(30px) saturate(1.6);-webkit-backdrop-filter:blur(30px) saturate(1.6);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),inset 0 -16px 24px -18px rgba(160,245,210,.5),0 18px 40px -18px rgba(0,0,0,.9),0 0 32px -8px rgba(140,240,200,.25)}
+.rbtn.rlab{flex-direction:column;gap:4px;width:58px;height:56px;border-radius:20px}
+.rl{font:500 10.5px/1 Geist,system-ui,sans-serif;letter-spacing:.01em;white-space:nowrap}
+.rbtn.rlab[aria-current="page"]{background:linear-gradient(180deg,rgba(255,255,255,.24),rgba(255,255,255,.07));box-shadow:inset 0 1px 0 rgba(255,255,255,.25),inset 0 -8px 12px -8px rgba(160,245,210,.7),0 0 18px rgba(150,240,200,.32)}
+.ct1{stop-color:#F0B8F2}.ct2{stop-color:#A985F0}.tglass.tint{background:rgba(48,24,52,.2);box-shadow:0 0 38px 4px rgba(214,160,245,.32),0 18px 26px -18px rgba(0,0,0,.8)}a.rbtn,.rbtn,.rbtn:hover,.rl{text-decoration:none}.rback{width:50px;height:50px;border-radius:50%;color:#F2F5F3}.rback:hover{color:#fff;transform:scale(1.04)}.rback:active{transform:scale(.94)}
+</style>
+</helmet>
+<div style="width: 100%; min-height: 100%; background: radial-gradient(60% 30% at 15% 0%, rgba(70,120,95,0.3), rgba(3,5,4,0) 70%), #030504; color: #F2F5F3; font-family: Geist, system-ui, sans-serif; padding: 44px 48px">
+<div class="cap">Where everything lives</div>
+<h1 style="margin: 10px 0 0; font-size: 32px; font-weight: 600; letter-spacing: -0.02em">Us two and the More pages, now and proposed</h1>
+<p style="margin: 8px 0 0; font-size: 15px; color: #9AA39F; max-width: 980px; line-height: 1.5">The top part is how you reach each page in the mockups today. The bottom part is my proposal. No screen has changed for it yet.</p>
+<h2 style="margin: 30px 0 12px; font-size: 20px; font-weight: 600">Now</h2>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px">
+<sc-for list="{{now}}" as="r" hint-placeholder-count="3"><div class="card"><div style="font-size: 16px; font-weight: 600; line-height: 1.35">{{r.t}}</div><div style="font-size: 14px; color: #BAC3BE; line-height: 1.5; margin-top: 8px">{{r.s}}</div></div></sc-for>
+</div>
+<h2 style="margin: 34px 0 12px; font-size: 20px; font-weight: 600">Proposed: five tabs, a short More</h2>
+<div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 14px">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="5"><div class="card"><div style="font-size: 18px; font-weight: 600; color: #CFF7E6">{{t.n}}</div><div style="font-size: 13px; color: #9AA39F; line-height: 1.45; margin-top: 4px">{{t.s}}</div><div style="height: 1px; background: rgba(255,255,255,0.1); margin: 12px 0 6px"></div><sc-for list="{{t.items}}" as="i" hint-placeholder-count="3"><div style="font-size: 14px; line-height: 1.4; padding: 6px 0">{{i.x}}</div></sc-for></div></sc-for>
+</div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 14px">
+<sc-for list="{{rules}}" as="r" hint-placeholder-count="3"><div class="card"><div style="font-size: 16px; font-weight: 600">{{r.t}}</div><div style="font-size: 14px; color: #BAC3BE; line-height: 1.5; margin-top: 8px">{{r.s}}</div></div></sc-for>
+</div>
+<h2 style="margin: 34px 0 6px; font-size: 20px; font-weight: 600">Checked against your app: nothing loses its home</h2>
+<p style="margin: 0 0 12px; font-size: 14px; color: #9AA39F">Every screen and form in the Twofold code, where it is now, and where it goes.</p>
+<div class="card" style="padding: 8px 20px">
+<div role="row" style="display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; padding: 10px 0; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #9AA39F; border-bottom: 1px solid rgba(255,255,255,0.1)"><span>Screen</span><span>In your app now</span><span>In the proposal</span><span>What changes</span></div>
+<sc-for list="{{map}}" as="m" hint-placeholder-count="17"><div role="row" style="display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; padding: 10px 0; font-size: 14px; line-height: 1.45; border-bottom: 1px solid rgba(255,255,255,0.06)"><span style="font-weight: 500">{{m.a}}</span><span style="color: #BAC3BE">{{m.b}}</span><span style="color: #BAC3BE">{{m.c}}</span><span style="color: #CFF7E6">{{m.d}}</span></div></sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 1440, "height": 1000}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = {}; }
+  renderVals() {
+    const now = [
+      ['Us two', 'More tab, then Us two. Also Open settle-up on the Today card, and Default split in Settings. Full view on Us two opens Settle up full width.'],
+      ['Activity, Bills & subscriptions, Accounts, Net worth, Debt & cards, Savings pots, Import, Settings', 'More tab, then the page. The More list stays on the left and the page opens on the right. Back on the rail returns to the More list.'],
+      ['Folded', 'The bottom bar has the same five tabs, but only Today is drawn. The folded More list and its pages are not drawn yet.'],
+    ].map((r) => ({ t: r[0], s: r[1] }));
+    const tabs = [
+      ['Today', 'Safe to spend, recent entries, setup steps for a new couple', ['Settle up card, opens Us two', 'This month card, opens Reports (Full view stays)', 'See all, opens Activity', 'All bills, opens Bills']],
+      ['Budget', 'Groups, limits, move money, new category', ['Reports also opens from the Budget header', 'Income opens the pay form, as now']],
+      ['Plan ahead', 'Next 30 days, planned purchases, trips and events', ['Bills & subscriptions, with the calendar', 'Debt & cards, with each loan and card plan']],
+      ['Savings', 'A main tab again, as in your app', ['Pots, ways you save, recent moves', 'Net worth, with assets and investments']],
+      ['More', 'Five pages', ['Activity (Import stays inside it and each account)', 'Accounts', 'Reports', 'Us two', 'Settings']],
+    ].map((r) => ({ n: r[0], s: r[1], items: r[2].map((x) => ({ x: x })) }));
+    const map = [
+      ['Home', 'Tab', 'Today tab', 'Same'],
+      ['Budget, category limits, new category', 'Tab', 'Budget tab', 'Same'],
+      ['Add entry keypad', 'Add tab, one tap from any tab', 'Log spending pill', 'Open Duo: one tap from anywhere. Folded: only on Today unless the pill shows on every tab. Flag'],
+      ['Savings pots, round-ups, auto-save', 'Tab', 'Savings tab', 'Same'],
+      ['Activity, search, filters', 'Home See all, or More', 'Today See all, or More', 'Same, once Today has See all. Flag: not drawn yet'],
+      ['Import a statement', 'Inside Activity and each account', 'Same', 'Same'],
+      ['Bills and the bill calendar', 'Home All bills, or More', 'Today All bills, or Plan ahead', 'Same number of taps'],
+      ['Accounts, one account\'s entries', 'More', 'More', 'Same'],
+      ['Net worth, assets, investments', 'More', 'Savings tab', 'Same number of taps'],
+      ['Debt, loans, card installment plans', 'More', 'Plan ahead tab', 'Same number of taps'],
+      ['Reports', 'Home button, or More', 'Today card, Budget header, or More', 'Same or easier'],
+      ['Plan ahead, planned purchases, trips and events', 'More', 'Tab', 'One tap fewer'],
+      ['Us two, pay, pocket money, money date, settle up', 'Home card, or More', 'Rail avatars, Today card, or More', 'Same or easier'],
+      ['Settings, invite code, leave household', 'More', 'More', 'Same'],
+      ['Sign in, start or join a household', 'Before the tabs', 'Before the tabs', 'Same. Not drawn yet'],
+      ['Every form (account, bill, pot, pay, loan, card, card plan, planned buy, trip, trip spending, asset, investment)', 'Opens from its screen', 'Opens from the same screen', 'Same'],
+      ['Tandem for desktop', 'Sidebar with all 11 pages', 'Unchanged', 'Same'],
+    ].map((r) => ({ a: r[0], b: r[1], c: r[2], d: r[3] }));
+    const rules = [
+      ['Us two has one clear home', 'Tap the two avatars at the top of the rail, or the folded header, to open Us two. It also stays in More, and the Settle up card links to it.'],
+      ['Open Duo, side by side', 'Icon rail on the right. On a page below a tab, Back sits at the top of the rail.'],
+      ['Folded or upright', 'Bottom bar with names, and Log spending on every tab. Each page fills the screen with Back at the top left, as iPhone apps do.'],
+    ].map((r) => ({ t: r[0], s: r[1] }));
+    return { now: now, tabs: tabs, rules: rules, map: map };
+  }
+}
+</script>
+</body>
+</html>

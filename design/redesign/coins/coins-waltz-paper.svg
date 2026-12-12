@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="285" viewBox="-40 -30 440 285">
+<title>Twofold Home coins, Waltz motion, Paper theme. Left coin is Bashar's, right coin is Eman's (pink-purple tint).</title>
+<style>
+.cg1{stop-color:#E6FFF4}
+.cg2{stop-color:#9FE8CF}
+.cg3{stop-color:#0E2A21}
+.ci1{stop-color:#A8F5D4}
+.ci2{stop-color:#8FE3F0}
+.ci3{stop-color:#D8F59A}
+.cr1{stop-color:#FFFFFF}
+.cr2{stop-color:#9FE8CF}
+.ct1{stop-color:#F0B8F2}
+.ct2{stop-color:#A985F0}
+.ce1{stop-color:#2A6E5A}
+.ce2{stop-color:#0D2A22}
+.cring{stroke:rgba(255,255,255,.32)}
+.cspec{stroke:rgba(255,255,255,.85)}
+.cink{fill:#DFFBEF}
+.cinks{stroke:#DFFBEF}
+.tspark2{fill:#E6FFF4}
+.cg1{stop-color:#FFFFFF}
+.cg2{stop-color:#D6F2E6}
+.cg3{stop-color:#6FBFA3}
+.ci1{stop-color:#7FD6B8}
+.ci2{stop-color:#5EC4D6}
+.ci3{stop-color:#B9D96A}
+.cr2{stop-color:#2B8C6B}
+.ct1{stop-color:#E59BEA}
+.ct2{stop-color:#9C78E6}
+.ce1{stop-color:#A9DFCB}
+.ce2{stop-color:#5FA58D}
+.cring{stroke:rgba(22,32,27,.16)}
+.cspec{stroke:rgba(255,255,255,.95)}
+.cink{fill:#1B6B52}
+.cinks{stroke:#1B6B52}
+.tspark2{fill:#E3A93A}
+.pair{animation:float 6s ease-in-out infinite}
+.cmA,.cmB,.fA,.fB,.tspark2{transform-box:fill-box;transform-origin:center}
+.cmA,.fA{animation:waltzA 8s ease-in-out infinite}.cmB,.fB{animation:waltzB 8s ease-in-out infinite}
+.tspark2{animation:clink 8s ease-in-out infinite}
+@keyframes float{50%{translate:0 -7px}}
+@keyframes waltzA{0%,100%{translate:0 0;rotate:0deg}40%{translate:5px -2px;rotate:4deg}48%{translate:8px -1px;rotate:6deg}60%{translate:0 0;rotate:0deg}}
+@keyframes waltzB{0%,100%{translate:0 0;rotate:0deg}40%{translate:-5px -3px;rotate:-4deg}48%{translate:-8px -1px;rotate:-6deg}60%{translate:0 0;rotate:0deg}}
+@keyframes clink{0%,42%,62%,100%{opacity:.25;scale:.8}48%{opacity:1;scale:1.5}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect x="-40" y="-30" width="440" height="285" fill="#F3F1EA"/>
+<ellipse cx="180.0" cy="179.4" rx="150.0" ry="45.0" fill="rgba(90,210,170,.28)"/>
+<g class="pair">
+<ellipse class="fA" cx="103.5" cy="95.5" rx="73.5" ry="73.5" fill="rgba(255,255,255,.55)"/>
+<ellipse class="fB" cx="256.5" cy="101.5" rx="73.5" ry="73.5" fill="rgba(255,240,255,.6)"/>
+<defs>
+<radialGradient id="wkface" cx="0.42" cy="0.34" r="0.78"><stop offset="0" class="cg1" stop-opacity="0.42"></stop><stop offset="0.55" class="cg2" stop-opacity="0.22"></stop><stop offset="1" class="cg3" stop-opacity="0.6"></stop></radialGradient>
+<linearGradient id="wkiri" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="ci1"></stop><stop offset="0.5" class="ci2"></stop><stop offset="1" class="ci3"></stop></linearGradient>
+<linearGradient id="wkrim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="cr1" stop-opacity="0.95"></stop><stop offset="1" class="cr2" stop-opacity="0.35"></stop></linearGradient>
+<radialGradient id="wklow" cx="0.5" cy="0.5" r="0.5"><stop offset="0" class="ci1" stop-opacity="0.55"></stop><stop offset="1" class="ci1" stop-opacity="0"></stop></radialGradient>
+<radialGradient id="wktint" cx="0.38" cy="0.32" r="0.8"><stop offset="0" class="ct1" stop-opacity="0.5"></stop><stop offset="1" class="ct2" stop-opacity="0.28"></stop></radialGradient>
+<linearGradient id="wkedge" x1="0" y1="0" x2="1" y2="0"><stop offset="0" class="ce1"></stop><stop offset="1" class="ce2"></stop></linearGradient>
+</defs>
+<g class="cmA"><g transform="rotate(-8 103.5 95.0)"><ellipse cx="103.5" cy="95.0" rx="73.5" ry="73.5" fill="url(#wkface)"></ellipse>
+<ellipse cx="103.5" cy="95.0" rx="73.5" ry="73.5" fill="url(#wkiri)" opacity="0.28"></ellipse>
+<ellipse cx="103.5" cy="131.8" rx="45.6" ry="22.1" fill="url(#wklow)"></ellipse>
+<ellipse cx="103.5" cy="95.0" rx="57.3" ry="57.3" fill="none" class="cring" stroke-width="1"></ellipse>
+<ellipse cx="103.5" cy="95.0" rx="72.8" ry="72.8" fill="none" stroke="url(#wkrim)" stroke-width="1.5"></ellipse>
+<path d="M47.5 68.9 A61.7 61.7 0 0 1 94.9 33.9" fill="none" class="cspec" stroke-width="5.1" stroke-linecap="round"></path>
+<ellipse cx="88.8" cy="99.4" rx="4.0" ry="5.5" class="cink eye"></ellipse><ellipse cx="118.2" cy="99.4" rx="4.0" ry="5.5" class="cink eye"></ellipse>
+<path d="M96.9 112.6 Q103.5 119.3 110.1 112.6" fill="none" class="cinks" stroke-width="3.3" stroke-linecap="round"></path></g></g>
+<g class="cmB"><g transform="rotate(8 256.5 101.0)"><ellipse cx="256.5" cy="101.0" rx="73.5" ry="73.5" fill="url(#wkface)"></ellipse>
+<ellipse cx="256.5" cy="101.0" rx="73.5" ry="73.5" fill="url(#wkiri)" opacity="0.28"></ellipse>
+<ellipse cx="256.5" cy="101.0" rx="73.5" ry="73.5" fill="url(#wktint)"></ellipse><ellipse cx="256.5" cy="137.8" rx="45.6" ry="22.1" fill="url(#wklow)"></ellipse>
+<ellipse cx="256.5" cy="101.0" rx="57.3" ry="57.3" fill="none" class="cring" stroke-width="1"></ellipse>
+<ellipse cx="256.5" cy="101.0" rx="72.8" ry="72.8" fill="none" stroke="url(#wkrim)" stroke-width="1.5"></ellipse>
+<path d="M200.5 74.9 A61.7 61.7 0 0 1 247.9 39.9" fill="none" class="cspec" stroke-width="5.1" stroke-linecap="round"></path>
+<ellipse cx="241.8" cy="105.4" rx="4.0" ry="5.5" class="cink eye"></ellipse><ellipse cx="271.2" cy="105.4" rx="4.0" ry="5.5" class="cink eye"></ellipse>
+<path d="M249.9 118.6 Q256.5 125.3 263.1 118.6" fill="none" class="cinks" stroke-width="3.3" stroke-linecap="round"></path></g></g>
+<g class="cdrop" style="display:none"><circle cx="180.0" cy="10.5" r="15.0" fill="url(#wkface)"></circle><circle cx="180.0" cy="10.5" r="15.0" fill="none" class="cring" stroke-width="1.2"></circle></g>
+<path class="tspark2" d="M180.0 20.2C181.0 27.2 183.0 28.2 189.0 29.2C183.0 30.2 181.0 31.2 180.0 38.2C179.0 31.2 177.0 30.2 171.0 29.2C177.0 28.2 179.0 27.2 180.0 20.2Z"></path>
+
+</g>
+</svg>
