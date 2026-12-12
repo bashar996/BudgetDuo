@@ -225,3 +225,70 @@ extension UINavigationController: UIGestureRecognizerDelegate {
     }
     public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { viewControllers.count > 1 }
 }
+
+/// The boards' full-width pages (`.cols { column-count: 2; column-gap: 16px }`): cards flow down
+/// the first column and on into the second, in order, with the split chosen so the two columns
+/// end as level as they can. One column when there's no room (folded) or on a half pane.
+/// Use it as the content of a wide page: `ColumnFlow { card1; card2; … }`.
+@MainActor
+struct ColumnFlow<Content: View>: View {
+    var gap: CGFloat = 16
+    var spacing: CGFloat = 14
+    @ViewBuilder var content: Content
+    @Environment(Router.self) private var router
+    @Environment(\.halfPane) private var halfPane
+
+    var body: some View {
+        if router.isWide && !halfPane {
+            BalancedColumns(gap: gap, spacing: spacing) { content }
+        } else {
+            VStack(alignment: .leading, spacing: spacing) { content }
+        }
+    }
+}
+
+/// Two columns, order kept (first column top to bottom, then the second), split where the
+/// taller column is as short as possible — CSS multi-column balancing for whole cards.
+struct BalancedColumns: Layout {
+    var gap: CGFloat = 16
+    var spacing: CGFloat = 14
+
+    private func split(_ heights: [CGFloat]) -> Int {
+        guard heights.count > 1 else { return heights.count }
+        var best = heights.count, bestH = CGFloat.greatestFiniteMagnitude
+        for k in 1...heights.count {
+            let a = column(Array(heights[0..<k])), b = column(Array(heights[k...]))
+            let h = max(a, b)
+            if h < bestH - 0.5 { bestH = h; best = k }
+        }
+        return best
+    }
+
+    private func column(_ hs: [CGFloat]) -> CGFloat {
+        hs.isEmpty ? 0 : hs.reduce(0, +) + spacing * CGFloat(hs.count - 1)
+    }
+
+    private func colWidth(_ total: CGFloat) -> CGFloat { max(0, (total - gap) / 2) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? 700
+        let cw = colWidth(w)
+        let hs = subviews.map { $0.sizeThatFits(ProposedViewSize(width: cw, height: nil)).height }
+        let k = split(hs)
+        let h = max(column(Array(hs[0..<k])), column(Array(hs[k...])))
+        return CGSize(width: w, height: h)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let cw = colWidth(bounds.width)
+        let hs = subviews.map { $0.sizeThatFits(ProposedViewSize(width: cw, height: nil)).height }
+        let k = split(hs)
+        var y = bounds.minY
+        for i in 0..<subviews.count {
+            if i == k { y = bounds.minY }
+            let x = i < k ? bounds.minX : bounds.minX + cw + gap
+            subviews[i].place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: cw, height: hs[i]))
+            y += hs[i] + spacing
+        }
+    }
+}
