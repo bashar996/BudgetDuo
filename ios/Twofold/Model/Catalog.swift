@@ -81,6 +81,36 @@ enum Catalog {
         return builtIns + own
     }
 
+    /// Where a category's money can sit on the Budget page: one of the four spending jars,
+    /// or with the bills (off the top on payday).
+    static let jars: [(id: String, label: String)] = [
+        ("wk", "Weekly spending"), ("kids", "Kids & family"), ("home", "Home & health"),
+        ("fun", "Gifts & fun"), ("bill", "Bills"),
+    ]
+
+    /// Where a category goes unless you moved it: Groceries, Dining out and Transport fill the
+    /// weekly jar; the other day-to-day categories (`variable`, including all of your own) go to
+    /// Home & health (Needs) or Gifts & fun (Wants); fixed costs go with the bills. nil for pocket money.
+    static func defaultJar(_ id: String, group: CatGroup, variable: Bool) -> String? {
+        if group == .personal { return nil }
+        switch id {
+        case "groceries", "dining", "transport": return "wk"
+        case "kids": return "kids"
+        case "health", "shopping": return "home"
+        case "fun", "gifts", "travel": return "fun"
+        default: break
+        }
+        guard variable else { return "bill" }
+        return group == .needs ? "home" : "fun"
+    }
+
+    /// Where a category goes: the household's choice (`catJar`) if it made one, else the default.
+    static func jar(_ id: String, group: CatGroup, variable: Bool, _ h: Household) -> String? {
+        if group == .personal { return nil }
+        if let j = h.catJar?[id], jars.contains(where: { $0.id == j }) { return j }
+        return defaultJar(id, group: group, variable: variable)
+    }
+
     static func isPocketMoney(_ id: String) -> Bool { id == "allowA" || id == "allowB" }
 
     static let groups: [(CatGroup, String)] = [(.needs, "Needs"), (.wants, "Wants"), (.personal, "Pocket money")]

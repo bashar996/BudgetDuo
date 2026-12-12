@@ -11,10 +11,11 @@ import SwiftUI
 // plan in one column; tapping the weekly jar, a jar or a line opens its page (Back beside the
 // title).
 //
-// Everything is worked out from the Ledger (`Blend`): no new fields in the model.
+// Everything is worked out from the Ledger (`Blend`); the only stored choice is `catJar`.
 // - Jars: the day-to-day categories (`variable`) grouped by id: Weekly spending = Groceries,
 //   Dining out, Transport; Kids & family; Home & health = Health, Shopping and your own
 //   Needs categories; Gifts & fun = Entertainment, Gifts, Travel and your own Wants categories.
+//   A category can be moved to another jar or to the bills on its edit sheet (`catJar`).
 //   A jar holds its categories' limits (plus anything rolled over) and their spending.
 // - Bills & debt: this budget month's bills (a paid bill at what it came to), each loan or card
 //   payment the payoff plan makes that no bill shows, and the extra to debt.
@@ -99,18 +100,11 @@ fileprivate struct Blend {
 
     static let jarOrder = ["wk", "kids", "home", "fun"]
 
-    /// The jar a category fills; nil for bill categories and pocket money.
-    static func jarId(_ r: BudgetRow) -> String? {
-        if r.group == .personal { return nil }
-        switch r.id {
-        case "groceries", "dining", "transport": return "wk"
-        case "kids": return "kids"
-        case "health", "shopping": return "home"
-        case "fun", "gifts", "travel": return "fun"
-        default: break
-        }
-        guard r.variable else { return nil }
-        return r.group == .needs ? "home" : "fun"
+    /// The jar a category fills; nil for bill categories and pocket money. You can move a
+    /// category to another jar or to the bills (`Catalog.jar`, set on its edit sheet).
+    static func jarId(_ r: BudgetRow, _ h: Household) -> String? {
+        let j = Catalog.jar(r.id, group: r.group, variable: r.variable, h)
+        return j == "bill" ? nil : j
     }
 
     static func jar(_ id: String, _ cats: [BudgetRow]) -> BlendJar {
@@ -167,7 +161,7 @@ fileprivate struct Blend {
         var byJar: [String: [BudgetRow]] = [:]
         var fixed: [BudgetRow] = []
         for r in L.rows where r.group != .personal {
-            if let j = Blend.jarId(r) { byJar[j, default: []].append(r) } else { fixed.append(r) }
+            if let j = Blend.jarId(r, L.household) { byJar[j, default: []].append(r) } else { fixed.append(r) }
         }
         let built: [BlendJar] = Blend.jarOrder.compactMap { (id: String) -> BlendJar? in
             guard let cats = byJar[id], !cats.isEmpty else { return nil }

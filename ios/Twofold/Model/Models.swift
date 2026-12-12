@@ -61,6 +61,9 @@ struct Household: Codable, Equatable {
     var catOv: [String: CategoryOverride]?
     /// Built-in categories the household removed.
     var catDel: [String]?
+    /// Where a category sits on the iPhone Budget page, when you moved it: category id →
+    /// "wk", "kids", "home", "fun" (a spending jar) or "bill". Missing = `Catalog.defaultJar`.
+    var catJar: [String: String]?
     // Settings shared with the Mac (desktop/src/data/types.ts). Missing = the default.
     /// "Zero-based" (default), "Category limits" or "50/30/20".
     var budgetStyle: String?
