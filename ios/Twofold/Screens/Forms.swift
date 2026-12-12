@@ -249,8 +249,8 @@ private func sheetTitle(_ kicker: String?, _ title: String) -> some View {
 
 // MARK: Category (bottom sheet)
 
-/// Tap a category on Budget (or "+ New category"): name, Needs / Wants, monthly
-/// limit. Pocket money only has the limit. Delete swaps the sheet's content for
+/// Tap a category on Budget (or "+ New category"): name, Needs / Wants, which jar it
+/// goes in (or Bills), monthly limit. Pocket money only has the limit. Delete swaps the sheet's content for
 /// the "where should its entries go?" step.
 @MainActor
 struct BudgetSheet: View {
@@ -270,6 +270,8 @@ struct BudgetSheet: View {
     @State private var moveFrom = ""
     @State private var moveText = ""
     @State private var loaded = false
+    /// "Goes in": a jar id or "bill" you picked; "" follows the default for the group.
+    @State private var jar = ""
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -301,6 +303,12 @@ struct BudgetSheet: View {
                     HStack(spacing: 8) {
                         groupChip("Needs", "needs")
                         groupChip("Wants", "wants")
+                    }
+                    Text("Goes in").font(.geist(13, .medium)).foregroundStyle(Tok.sub).padding(.top, 6)
+                    FlowLayout(spacing: 6) {
+                        ForEach(Catalog.jars, id: \.id) { j in
+                            Chip(j.label, on: shownJar(L) == j.id) { jar = j.id; error = "" }
+                        }
                     }
                     Text("Monthly limit").font(.geist(13, .medium)).foregroundStyle(Tok.sub).padding(.top, 6)
                 }
@@ -431,6 +439,20 @@ struct BudgetSheet: View {
         return "\(parts.joined(separator: " and ")) \(verb) this category. Where should \(them) go?"
     }
 
+    /// What this category goes in when nothing is picked: the default for its id and group.
+    private func defaultJar(_ L: Ledger) -> String {
+        let variable = cat.flatMap { id in L.rows.first { $0.id == id }?.variable } ?? true
+        return Catalog.defaultJar(cat ?? "", group: group == "wants" ? .wants : .needs, variable: variable) ?? "bill"
+    }
+
+    private func shownJar(_ L: Ledger) -> String { jar.isEmpty ? defaultJar(L) : jar }
+
+    /// The choice to store: nil when it's what the category gets by default anyway.
+    private func jarToSave(_ L: Ledger) -> String? {
+        let j = shownJar(L)
+        return j == defaultJar(L) ? nil : j
+    }
+
     private func groupChip(_ label: String, _ value: String) -> some View {
         Chip(label, on: group == value) { group = value; error = "" }
     }
@@ -443,6 +465,7 @@ struct BudgetSheet: View {
             let row = L.rows.first { $0.id == id }
             name = row?.name ?? ""
             group = (row?.group ?? .needs) == .wants ? "wants" : "needs"
+            jar = L.household.catJar?[id] ?? ""
         } else {
             set(0)
         }
@@ -460,6 +483,9 @@ struct BudgetSheet: View {
             if !isPocketMoney, let row = L.rows.first(where: { $0.id == id }), row.name != n || row.group.rawValue != group {
                 store.updateCategory(id, name: n, group: group)
             }
+            if !isPocketMoney, jarToSave(L) != L.household.catJar?[id] {
+                store.setCategoryJar(id, jarToSave(L))
+            }
             store.setBudget(id, limit)
             if !moveFrom.isEmpty, let typed = parseAmount(moveText), typed > 0 {
                 // Never more than the other category's limit (as the Mac).
@@ -467,7 +493,8 @@ struct BudgetSheet: View {
                 if mv > 0 { store.moveBudget(from: moveFrom, to: id, amount: mv) }
             }
         } else {
-            store.addCategory(name: n, group: group, limit: limit)
+            let id = store.addCategory(name: n, group: group, limit: limit)
+            if let j = jarToSave(L) { store.setCategoryJar(id, j) }
         }
         dismiss()
     }

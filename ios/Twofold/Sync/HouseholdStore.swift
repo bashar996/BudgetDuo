@@ -443,10 +443,20 @@ final class HouseholdStore {
 
     private func isCustom(_ id: String) -> Bool { household?.custom?.contains { $0.id == id } ?? false }
 
-    func addCategory(name: String, group: String, limit: Double) {
+    @discardableResult
+    func addCategory(name: String, group: String, limit: Double) -> String {
         let id = "c" + String(UUID().uuidString.prefix(8)).lowercased()
         writeCustom((household?.custom ?? []) + [CustomCategory(id: id, name: name, g: group)])
         if limit > 0 { setBudget(id, limit) }
+        return id
+    }
+
+    /// Moves a category to a spending jar or to the bills on the Budget page ("wk", "kids",
+    /// "home", "fun" or "bill"); nil puts it back where it goes by default.
+    func setCategoryJar(_ id: String, _ jar: String?) {
+        guard !Catalog.isPocketMoney(id) else { return }
+        let value: Any = jar.map { $0 as Any } ?? FieldValue.delete()
+        root.updateData(["catJar.\(id)": value], completion: report)
     }
 
     /// Renames a category and/or moves it between Needs and Wants.
@@ -464,7 +474,7 @@ final class HouseholdStore {
     /// (outside every budget total). Batches stay under Firestore's 500-write limit.
     func deleteCategory(_ id: String, moveTo target: String?) {
         guard !Catalog.isPocketMoney(id) else { return }
-        var fields: [AnyHashable: Any] = ["budgets.\(id)": FieldValue.delete()]
+        var fields: [AnyHashable: Any] = ["budgets.\(id)": FieldValue.delete(), "catJar.\(id)": FieldValue.delete()]
         if isCustom(id) {
             fields["custom"] = customData((household?.custom ?? []).filter { $0.id != id })
         } else {
