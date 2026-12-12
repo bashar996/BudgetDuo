@@ -108,7 +108,7 @@ struct AccountsView: View {
         let count = "\(g.accounts.count) account" + (g.accounts.count == 1 ? "" : "s")
         return Button {
             withAnimation(Motion.pick(reduce, Motion.quick)) {
-                if open { folded.insert(g.id) } else { folded.remove(g.id) }
+                if open { _ = folded.insert(g.id) } else { _ = folded.remove(g.id) }
             }
         } label: {
             HStack(spacing: 10) {

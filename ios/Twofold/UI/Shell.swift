@@ -29,18 +29,170 @@ enum ShellActions {
         }
         return router.backTitle
     }
+
+    /// Days in a row (ending today, or yesterday when nothing is logged yet today) with an
+    /// entry you logged yourselves (bills, loan installments and imports don't count).
+    static func streak(_ L: Ledger) -> Int {
+        let days: Set<String> = Set(L.tx.filter { $0.billId == nil && $0.debtId == nil && $0.source != "import" }.map(\.date))
+        var d = L.today
+        if !days.contains(DateKit.iso(d)) { d = DateKit.cal.date(byAdding: .day, value: -1, to: d) ?? d }
+        var n = 0
+        while n < 400 && days.contains(DateKit.iso(d)) {
+            n += 1
+            d = DateKit.cal.date(byAdding: .day, value: -1, to: d) ?? d
+        }
+        return n
+    }
 }
 
-/// The picked tab's lit glass (from the boards' `.rbtn[aria-current]`): soft white glass lit
-/// from below in Night, ink in Paper. Kept here because only the shell uses it.
+/// Colours the shell's glass needs that have no token (from the boards' `.navglass`, `.pill`,
+/// `.rbtn[aria-current]` and `.rbtn.rlab[aria-current]`, Night and Paper).
 private enum ShellTok {
-    static let pickTop = Color.dyn(0xFFFFFF, 0x18211D, night: 0.24, paper: 1)
-    static let pickBottom = Color.dyn(0xFFFFFF, 0x18211D, night: 0.07, paper: 1)
+    // `.navglass`
+    static let navTop = Color.dyn(0x4A5C54, 0xFFFFFF, night: 0.46, paper: 0.8)
+    static let navBottom = Color.dyn(0x101613, 0xFFFFFF, night: 0.58, paper: 0.58)
+    static let navBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.16, paper: 0.1)
+    static let navTopLine = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.2, paper: 1)
+    /// The light along the bottom edge (`inset 0 -16px 24px -18px`): its colour at full strength.
+    static let navUnderlight = Color.dyn(0xA0F5D2, 0x3CBE96, night: 0.21, paper: 0.17)
+    // `.pill`
+    static let pillFill = Color.dyn(0x2A302D, 0xFFFFFF, night: 0.62, paper: 0.82)
+    static let pillBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.13, paper: 0.12)
+    static let pillTopLine = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.08, paper: 1)
+    // The picked tab: soft white glass in Night, ink in Paper.
+    static let pickTop = Color.dyn(0xFFFFFF, 0x18211D, night: 0.22, paper: 1)
+    static let pickBottom = Color.dyn(0xFFFFFF, 0x18211D, night: 0.08, paper: 1)
+    static let pickLabTop = Color.dyn(0xFFFFFF, 0x18211D, night: 0.24, paper: 1)
+    static let pickLabBottom = Color.dyn(0xFFFFFF, 0x18211D, night: 0.07, paper: 1)
+    static let pickLabTopLine = Color.dyn(0xFFFFFF, 0x18211D, night: 0.25, paper: 0)
+    /// The mint light inside the bottom of the picked tab (`inset 0 -8px 12px -8px`).
+    static let pickUnderlight = Color.dyn(0xA0F5D2, 0xA0F5D2, night: 0.35, paper: 0.42)
+    static let pickGlow = Color.dyn(0x96F0C8, 0x288C6E, night: 0.3, paper: 0.5)
+    static let picked = Color.white
+    // The two of you (`#C8F3E1`, `#F7C9B8`, ink initials, the second ringed in the pill colour).
+    static let coinA = Color(hex: 0xC8F3E1)
+    static let coinB = Color(hex: 0xF7C9B8)
+    static let coinInk = Color(hex: 0x08110D)
+    static let coinRing = Color.dyn(0x2A302D, 0xFFFFFF)
+    // Days ring.
+    static let ringTrack = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.12)
 }
 
 /// A fixed-size Geist for the rail and bar labels (they have to fit their glass).
 private func shellFont(_ size: CGFloat, _ weight: GeistWeight = .medium) -> Font {
     .custom(weight.rawValue, fixedSize: size)
+}
+
+/// A soft light hugging the bottom edge of a shape, as a CSS inset shadow lit from below
+/// does: strongest at the edge, gone `depth` points up. Clipped to the shape by the caller.
+private struct ShellUnderlight: View {
+    var color: Color
+    var depth: CGFloat
+    var body: some View {
+        GeometryReader { g in
+            let h = max(g.size.height, 1)
+            let l0 = max(0, 1 - depth / h)
+            let l1 = max(l0, 1 - depth * 0.46 / h)
+            LinearGradient(stops: [.init(color: color.opacity(0), location: l0),
+                                   .init(color: color.opacity(0.3), location: l1),
+                                   .init(color: color, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+/// A CSS-style outer shadow: drawn only outside the shape, so it never shows through
+/// translucent glass (a plain `.shadow` on glass darkens or tints the glass itself).
+private struct ShellOuterShadow: View {
+    var radius: CGFloat
+    var color: Color
+    var blur: CGFloat
+    var y: CGFloat = 0
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        shape.fill(Color.black)
+            .shadow(color: color, radius: blur, y: y)
+            .mask {
+                ZStack {
+                    Rectangle().padding(-80)
+                    shape.fill(Color.black).blendMode(.destinationOut)
+                }
+                .compositingGroup()
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+/// The navigation glass (`.navglass`): the rail's tab pill, Back and the bottom bar. Frosted,
+/// a green-grey gradient (white in Paper), a 1pt top highlight, a thin light along the bottom
+/// edge only (not a band), a soft dark drop and a faint mint glow around it.
+private struct ShellNavGlass: ViewModifier {
+    var radius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let night = scheme == .dark
+        content
+            .background {
+                if solid {
+                    shape.fill(Tok.cardSolid)
+                } else {
+                    ZStack {
+                        // `0 18px 40px -18px` dark drop, mostly tucked under; `0 0 32px -8px` mint glow (Night).
+                        ShellOuterShadow(radius: radius, color: night ? Color.black.opacity(0.45) : Color(hex: 0x16201B, opacity: 0.22),
+                                         blur: night ? 14 : 10, y: night ? 14 : 12)
+                        if night { ShellOuterShadow(radius: radius, color: Tok.glow.opacity(0.16), blur: 12) }
+                        shape.fill(.ultraThinMaterial).opacity(night ? 0.3 : 0.85)
+                        shape.fill(LinearGradient(colors: [ShellTok.navTop, ShellTok.navBottom], startPoint: .top, endPoint: .bottom))
+                        ShellUnderlight(color: ShellTok.navUnderlight, depth: 24).clipShape(shape)
+                    }
+                }
+            }
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [ShellTok.navTopLine, .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.08)), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .overlay(shape.strokeBorder(ShellTok.navBorder, lineWidth: 1).allowsHitTesting(false))
+    }
+}
+
+/// The small glass pill (`.pill`): the two of you on the rail, the streak on the cover.
+struct ShellPillGlass: ViewModifier {
+    var radius: CGFloat
+    @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        content
+            .background {
+                if solid {
+                    shape.fill(Tok.cardSolid)
+                } else {
+                    ZStack {
+                        // Paper: `0 8px 22px -14px rgba(22,32,27,.4)`.
+                        if scheme != .dark { ShellOuterShadow(radius: radius, color: Color(hex: 0x16201B, opacity: 0.2), blur: 7, y: 8) }
+                        shape.fill(.ultraThinMaterial).opacity(scheme == .dark ? 0.3 : 0.6)
+                        shape.fill(ShellTok.pillFill)
+                    }
+                }
+            }
+            .overlay {
+                shape.strokeBorder(LinearGradient(colors: [ShellTok.pillTopLine, .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.1)), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .overlay(shape.strokeBorder(ShellTok.pillBorder, lineWidth: 1).allowsHitTesting(false))
+    }
+}
+
+extension View {
+    /// The board's `.pill` glass (also used by Today's cover for the streak).
+    func shellPill(radius: CGFloat) -> some View { modifier(ShellPillGlass(radius: radius)) }
+    fileprivate func shellNavGlass(radius: CGFloat) -> some View { modifier(ShellNavGlass(radius: radius)) }
 }
 
 // MARK: Tab glyphs
@@ -111,7 +263,20 @@ struct ShellGlyph: View {
     }
 }
 
-/// The picked icon settles in once (from 82%, one small bounce). Reduce Motion: no scale.
+/// The board's Back chevron (`M15 5l-7 7 7 7`, 24pt grid).
+private struct ShellChevronLeft: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let s = min(rect.width, rect.height) / 24
+        let ox = rect.minX + (rect.width - 24 * s) / 2, oy = rect.minY + (rect.height - 24 * s) / 2
+        p.move(to: CGPoint(x: ox + 15 * s, y: oy + 5 * s))
+        p.addLine(to: CGPoint(x: ox + 8 * s, y: oy + 12 * s))
+        p.addLine(to: CGPoint(x: ox + 15 * s, y: oy + 19 * s))
+        return p
+    }
+}
+
+/// The picked icon settles in once (from 82%, as the board's `settle` keyframe). Reduce Motion: no scale.
 @MainActor
 private struct ShellSettle: ViewModifier {
     var picked: Bool
@@ -127,31 +292,46 @@ private struct ShellSettle: ViewModifier {
                 t.disablesAnimations = true
                 withTransaction(t) { scale = 0.82 }
                 DispatchQueue.main.async {
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { scale = 1 }
+                    withAnimation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.45)) { scale = 1 }
                 }
             }
     }
 }
 
-/// The lit glass behind the picked tab.
+/// The lit glass behind the picked tab. Rail (`.rbtn[aria-current]`): a 46pt circle, white
+/// glass with a mint glow (Paper: ink with a mint light at the bottom). Bar
+/// (`.rbtn.rlab[aria-current]`): a 20-corner tile with a top highlight and a mint light along
+/// its bottom edge.
 private struct ShellPickFill: View {
+    var labelled: Bool
     var radius: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        shape
-            .fill(LinearGradient(colors: [ShellTok.pickTop, ShellTok.pickBottom], startPoint: .top, endPoint: .bottom))
-            .overlay(shape.fill(LinearGradient(stops: [.init(color: Tok.glow.opacity(0), location: 0.62),
-                                                       .init(color: Tok.glow.opacity(0.5), location: 1)],
-                                               startPoint: .top, endPoint: .bottom)))
-            .overlay(shape.strokeBorder(Tok.stroke, lineWidth: 1))
-            .shadow(color: Tok.glow.opacity(0.32), radius: 9)
-            .allowsHitTesting(false)
+        let night = scheme == .dark
+        let top = labelled ? ShellTok.pickLabTop : ShellTok.pickTop
+        let bottom = labelled ? ShellTok.pickLabBottom : ShellTok.pickBottom
+        ZStack {
+            // Night: `0 0 18px` mint glow. Paper: `0 6px 14px -8px` green drop. Outside only.
+            ShellOuterShadow(radius: radius, color: ShellTok.pickGlow, blur: night ? 9 : 5, y: night ? 0 : 6)
+            shape.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+            // The rail's Night circle has no inner light; the rest do.
+            if labelled || !night {
+                ShellUnderlight(color: ShellTok.pickUnderlight, depth: labelled ? 12 : 10).clipShape(shape)
+            }
+            if labelled {
+                shape.strokeBorder(LinearGradient(colors: [ShellTok.pickLabTopLine, .clear], startPoint: .top, endPoint: .init(x: 0.5, y: 0.12)), lineWidth: 1)
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
 /// The highlight moves from tab to tab (matched geometry); with Reduce Motion it only fades.
 private struct ShellPickHighlight: View {
     var picked: Bool
+    var labelled: Bool
     var radius: CGFloat
     var ns: Namespace.ID
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -159,9 +339,9 @@ private struct ShellPickHighlight: View {
     var body: some View {
         if picked {
             if reduce {
-                ShellPickFill(radius: radius).transition(.opacity)
+                ShellPickFill(labelled: labelled, radius: radius).transition(.opacity)
             } else {
-                ShellPickFill(radius: radius).matchedGeometryEffect(id: "shell.pick", in: ns)
+                ShellPickFill(labelled: labelled, radius: radius).matchedGeometryEffect(id: "shell.pick", in: ns)
             }
         }
     }
@@ -169,28 +349,27 @@ private struct ShellPickHighlight: View {
 
 // MARK: Rail (open Duo, iPad, wide windows)
 
-/// The glass rail on the right edge, icons only. Top: Back (inner pages), the two of you
-/// (opens Us two) with the synced mark, days left. Bottom: Log spending and the five tabs.
+/// The rail in the phone's side strip (Duo5Home's `<nav>`, 64pt wide). Top, 14pt apart: Back
+/// (inner pages), the two of you with the synced mark (opens Us two), the days-left ring and,
+/// on a tab's first page, the streak. Bottom: the tab pill. No Log spending here: on the open
+/// Duo it sits in the still scene on the left half, as on the board.
 @MainActor
 struct ShellRail: View {
     /// Offline for more than a moment (the synced mark says so).
     var offline: Bool
-    /// Room for the days-left ring.
-    var showRing: Bool
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Namespace private var ns
 
     var body: some View {
-        VStack(spacing: 0) {
-            top
-            Spacer(minLength: 14)
-            bottom
+        // When the strip is short, the ring goes first, then the streak (the tabs always fit).
+        ViewThatFits(in: .vertical) {
+            column(ring: true, streak: true)
+            column(ring: false, streak: true)
+            column(ring: false, streak: false)
         }
-        .frame(width: 60)
-        .padding(.vertical, 12)
-        .padding(.horizontal, 6)
+        .frame(width: 64)
         .animation(Motion.pick(reduce, Motion.quick), value: router.canGoBack)
         .animation(Motion.pick(reduce), value: router.tab)
         .sensoryFeedback(.selection, trigger: router.tab)
@@ -198,35 +377,41 @@ struct ShellRail: View {
         .accessibilityLabel("Main")
     }
 
-    private var top: some View {
+    private func column(ring: Bool, streak: Bool) -> some View {
+        VStack(spacing: 0) {
+            top(ring: ring, streak: streak)
+            Spacer(minLength: 14)
+            tabs
+        }
+    }
+
+    private func top(ring: Bool, streak: Bool) -> some View {
         VStack(spacing: 14) {
             if router.canGoBack {
                 ShellRailBack()
                     .transition(reduce ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6).combined(with: .opacity))
             }
             ShellPartners(offline: offline)
-            if showRing { ShellDaysRing() }
+            if ring { ShellDaysRing() }
+            // The streak shows beside a tab's first page only (as on the tab boards).
+            if streak, router.path.isEmpty, let L = store.ledger() {
+                let n = ShellActions.streak(L)
+                if n > 0 { TodayStreak(days: n) }
+            }
         }
     }
 
-    private var bottom: some View {
-        VStack(spacing: 14) {
-            RoundButton(icon: "plus", label: "Log spending", kind: .primary, size: 52) {
-                ShellActions.logSpending(store, router)
+    /// `.pill.navglass`: 58 wide, 6 above and below, 46pt buttons 2 apart.
+    private var tabs: some View {
+        VStack(spacing: 2) {
+            ForEach(AppTab.allCases) { t in
+                ShellRailTab(tab: t, ns: ns)
             }
-            .glowPulse(ShellActions.nothingLoggedToday(store), radius: 18)
-            .help("Log spending")
-            .hoverEffect(.highlight)
-
-            VStack(spacing: 2) {
-                ForEach(AppTab.allCases) { t in
-                    ShellRailTab(tab: t, ns: ns)
-                }
-            }
-            .padding(.vertical, 6)
-            .frame(width: 58)
-            .navGlass(radius: 29)
         }
+        .padding(.vertical, 6)
+        .frame(width: 58)
+        .shellNavGlass(radius: 29)
+        .fixedSize()
     }
 }
 
@@ -241,14 +426,14 @@ private struct ShellRailBack: View {
         Button {
             withAnimation(Motion.pick(reduce)) { router.back() }
         } label: {
-            Image(systemName: "chevron.left")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(Tok.text)
+            ShellChevronLeft()
+                .stroke(Tok.text, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                .frame(width: 22, height: 22)
                 .frame(width: 50, height: 50)
-                .navGlass(radius: 25)
+                .shellNavGlass(radius: 25)
                 .contentShape(Circle())
         }
-        .buttonStyle(.press)
+        .buttonStyle(PressStyle(scale: 0.94))
         .hoverEffect(.highlight)
         .help("Back")
         .accessibilityLabel("Back")
@@ -271,9 +456,9 @@ private struct ShellRailTab: View {
         } label: {
             ShellGlyph(tab: tab)
                 .modifier(ShellSettle(picked: picked))
-                .foregroundStyle(picked ? Tok.primaryText : Tok.navIcon)
+                .foregroundStyle(picked ? ShellTok.picked : Tok.navIcon)
                 .frame(width: 46, height: 46)
-                .background { ShellPickHighlight(picked: picked, radius: 23, ns: ns) }
+                .background { ShellPickHighlight(picked: picked, labelled: false, radius: 23, ns: ns) }
                 .contentShape(Circle())
         }
         .buttonStyle(.press)
@@ -284,15 +469,15 @@ private struct ShellRailTab: View {
     }
 }
 
-/// The two of you as overlapping coins (A mint, B pink-purple) with the synced mark under
-/// them. Opens More › Us two.
+/// "Us two" on the rail (`.pill`, 56 wide, 8 above and below): the two of you as 34pt coins
+/// (mint and peach, ink initials), the second 8pt over the first and ringed in the pill's
+/// colour, then "synced" (or "syncing", "offline") 6pt under them. Opens More › Us two.
 @MainActor
 private struct ShellPartners: View {
     var offline: Bool
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @Environment(\.accessibilityReduceTransparency) private var solid
 
     private var nameA: String { store.household?.nameA ?? "" }
     private var nameB: String { store.household?.nameB ?? "" }
@@ -301,17 +486,23 @@ private struct ShellPartners: View {
         Button {
             withAnimation(Motion.pick(reduce)) { router.go(.more, .us) }
         } label: {
-            VStack(spacing: 6) {
-                VStack(spacing: -14) {
-                    coin(nameA, fallback: "A", color: Tok.personA)
-                    coin(nameB, fallback: "B", color: Tok.personB)
-                        .overlay(Circle().strokeBorder(Tok.cardSolid, lineWidth: 2))
-                }
-                syncMark
+            VStack(spacing: 0) {
+                coin(nameA, fallback: "A", color: ShellTok.coinA)
+                coin(nameB, fallback: "B", color: ShellTok.coinB)
+                    .overlay(Circle().strokeBorder(ShellTok.coinRing, lineWidth: 2))
+                    .padding(.top, -8)
+                Text(syncState.text)
+                    .font(shellFont(10, .regular))
+                    .foregroundStyle(syncState.color)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .contentTransition(.opacity)
+                    .padding(.top, 6)
             }
-            .frame(width: 56)
             .padding(.vertical, 8)
-            .background { pillGlass }
+            .frame(width: 56)
+            .shellPill(radius: 28)
+            .fixedSize()
             .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .buttonStyle(.press)
@@ -325,39 +516,20 @@ private struct ShellPartners: View {
         let first = name.trimmingCharacters(in: .whitespaces).prefix(1).uppercased()
         return Text(first.isEmpty ? fallback : first)
             .font(shellFont(12, .semibold))
-            .foregroundStyle(Tok.onLit)
+            .foregroundStyle(ShellTok.coinInk)
             .frame(width: 34, height: 34)
             .background(Circle().fill(color))
     }
 
-    private var syncState: (icon: String, text: String, label: String, color: Color) {
-        if offline { return ("icloud.slash", "offline", "Offline", Tok.sub) }
-        if store.syncing { return ("arrow.triangle.2.circlepath.icloud", "syncing", "Syncing", Tok.cap) }
-        return ("checkmark.icloud", "synced", "Synced", Tok.sub)
-    }
-
-    private var syncMark: some View {
-        let s = syncState
-        // Just the word, as on the board (an icon as well didn't fit the 56pt pill).
-        return Text(s.text).font(shellFont(10)).lineLimit(1).minimumScaleFactor(0.7)
-            .frame(maxWidth: 52)
-            .foregroundStyle(s.color)
-        .contentTransition(.opacity)
-    }
-
-    @ViewBuilder private var pillGlass: some View {
-        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
-        if solid {
-            shape.fill(Tok.cardSolid).overlay(shape.strokeBorder(Tok.stroke, lineWidth: 1))
-        } else {
-            shape.fill(.ultraThinMaterial).opacity(0.3)
-                .overlay(shape.fill(Tok.glassGradient))
-                .overlay(shape.strokeBorder(Tok.stroke, lineWidth: 1))
-        }
+    private var syncState: (text: String, label: String, color: Color) {
+        if offline { return ("offline", "Offline", Tok.hot) }
+        if store.syncing { return ("syncing", "Syncing", Tok.cap) }
+        return ("synced", "Synced", Tok.sub)
     }
 }
 
-/// Days left in the budget month as a ring (the arc is the part already gone).
+/// Days left in the budget month as a 50pt ring (r 20, 3.5 stroke; the arc is the part
+/// already gone), the number 14pt over "DAYS" 8pt.
 @MainActor
 private struct ShellDaysRing: View {
     @Environment(HouseholdStore.self) private var store
@@ -370,13 +542,13 @@ private struct ShellDaysRing: View {
             let left = max(1, days - p.dayIndex(today) + 1)
             let gone = CGFloat(max(0, days - left)) / CGFloat(days)
             ZStack {
-                Circle().stroke(Tok.stroke, lineWidth: 3.5)
+                Circle().stroke(ShellTok.ringTrack, lineWidth: 3.5)
                 Circle().trim(from: 0, to: gone)
                     .stroke(Tok.text, style: StrokeStyle(lineWidth: 3.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 VStack(spacing: 1) {
                     Text("\(left)").font(shellFont(14, .semibold)).foregroundStyle(Tok.text)
-                    Text(left == 1 ? "DAY" : "DAYS").font(shellFont(8)).foregroundStyle(Tok.sub)
+                    Text(left == 1 ? "DAY" : "DAYS").font(shellFont(8, .medium)).foregroundStyle(Tok.sub)
                 }
             }
             .frame(width: 40, height: 40)
@@ -389,8 +561,9 @@ private struct ShellDaysRing: View {
 
 // MARK: Bottom bar (folded, upright, ordinary iPhones)
 
-/// Toasts, then Log spending (every tab but Today's first page, which has its own pill),
-/// then the glass bar with icon and label for each tab.
+/// Toasts, then Log spending (every tab but Today's first page, which has its own button
+/// under the numbers), then the glass bar (Cover5 / Fold5More: 74pt, 14 from the sides,
+/// 12 from the bottom, five 70×60 tabs with icon and label).
 @MainActor
 struct ShellBottom: View {
     var showPill: Bool
@@ -432,7 +605,8 @@ struct ShellBottom: View {
     }
 }
 
-/// The glass bar: five tabs with icon and short label; the lit highlight moves to the picked one.
+/// The glass bar: five tabs with icon and short label; the lit tile moves to the picked one.
+/// 8pt inside the ends, the tabs spread evenly (the board's `space-around`).
 @MainActor
 private struct ShellTabBar: View {
     @Environment(Router.self) private var router
@@ -448,7 +622,7 @@ private struct ShellTabBar: View {
         .padding(.horizontal, 8)
         .frame(height: ShellBottom.barHeight)
         .frame(maxWidth: .infinity)
-        .navGlass(radius: ShellBottom.barHeight / 2)
+        .shellNavGlass(radius: ShellBottom.barHeight / 2)
         .padding(.horizontal, 14)
         .animation(Motion.pick(reduce), value: router.tab)
         .sensoryFeedback(.selection, trigger: router.tab)
@@ -457,6 +631,8 @@ private struct ShellTabBar: View {
     }
 }
 
+/// One tab in the bar: 70×60, the 22pt icon over a 10.5pt label 4pt apart (`.rbtn.rlab`),
+/// both #C7D0CB (Paper #46504A), white on the lit tile.
 @MainActor
 private struct ShellBarTab: View {
     var tab: AppTab
@@ -466,23 +642,23 @@ private struct ShellBarTab: View {
 
     var body: some View {
         let picked = router.tab == tab
+        let color = picked ? ShellTok.picked : Tok.navIcon
         Button {
             withAnimation(Motion.pick(reduce)) { router.select(tab) }
         } label: {
             VStack(spacing: 4) {
                 ShellGlyph(tab: tab)
                     .modifier(ShellSettle(picked: picked))
-                    .foregroundStyle(picked ? Tok.primaryText : Tok.navIcon)
                 Text(tab.short)
                     .font(shellFont(10.5))
-                    .tracking(0.1)
+                    .tracking(0.105)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .foregroundStyle(picked ? Tok.primaryText : Tok.navLabel)
             }
+            .foregroundStyle(color)
             .frame(maxWidth: 70)
             .frame(height: 60)
-            .background { ShellPickHighlight(picked: picked, radius: 20, ns: ns) }
+            .background { ShellPickHighlight(picked: picked, labelled: true, radius: 20, ns: ns) }
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
@@ -571,7 +747,7 @@ struct ShellToasts: View {
         .padding(.leading, 18)
         .padding(.trailing, 6)
         .padding(.vertical, 4)
-        .navGlass(radius: 26)
+        .shellNavGlass(radius: 26)
         .modifier(ShellToastChrome(key: key, seconds: seconds, announce: text.replacingOccurrences(of: " ·", with: ""),
                                    wide: wide, expire: expire))
     }
@@ -589,7 +765,7 @@ struct ShellToasts: View {
             .padding(.horizontal, 18)
             .padding(.vertical, 12)
             .frame(minHeight: 52)
-            .navGlass(radius: 26)
+            .shellNavGlass(radius: 26)
             .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         }
         .buttonStyle(.press)

@@ -1,12 +1,143 @@
 import SwiftUI
 
+// The Budget, Savings and More tabs' first pages (Duo5HomeBudget, Duo5HomeSavings,
+// Duo5HomeMore). On the open Duo they sit in the right half beside the still scene
+// (`halfPane`) and scroll on their own; folded they fill the phone with the same column.
+
+// MARK: - Shared pieces (private to these three tabs)
+
+/// The column a tab's first page scrolls in: 14pt between blocks, 18pt from the top.
+/// Open Duo (right half): 16pt on the left, 8pt beside the rail strip, as on the boards.
+@MainActor
+private struct TabPane<Content: View>: View {
+    /// Side margin when folded.
+    var side: CGFloat = 16
+    @ViewBuilder var content: Content
+    @Environment(\.halfPane) private var halfPane
+    @Environment(\.barInset) private var barInset
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) { content }
+                .padding(.leading, side)
+                .padding(.trailing, halfPane ? 8 : side)
+                .padding(.top, 18)
+                .padding(.bottom, 24 + barInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .pageBackground()
+        .foregroundStyle(Tok.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+/// Folded pages' big title ("More", 28pt, as on Fold5More).
+private struct TabBigTitle: View {
+    var text: String
+    var body: some View {
+        Text(text).font(.geist(28, .semibold)).tracking(em: -0.02, size: 28).foregroundStyle(Tok.text)
+            .padding(.horizontal, 4).padding(.top, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The boards' glass pills in their exact sizes (".gg", ".go", ".gb" with inline sizes):
+/// height, font size and side padding vary per use, the fill is the shared GlowFill.
+private struct TabPillStyle: ButtonStyle {
+    var kind: GlowKind = .glass
+    var height: CGFloat = 44
+    var size: CGFloat = 14
+    var pad: CGFloat = 16
+    var full = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        TabPillBody(configuration: configuration, kind: kind, height: height, size: size, pad: pad, full: full)
+    }
+
+    private struct TabPillBody: View {
+        let configuration: ButtonStyleConfiguration
+        let kind: GlowKind
+        let height: CGFloat
+        let size: CGFloat
+        let pad: CGFloat
+        let full: Bool
+        @Environment(\.accessibilityReduceMotion) private var reduce
+
+        var body: some View {
+            configuration.label
+                .font(.geist(size, .semibold))
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(textColor)
+                .padding(.horizontal, pad)
+                .frame(minHeight: height)
+                .frame(maxWidth: full ? .infinity : nil)
+                .background { GlowFill(kind: kind) }
+                .contentShape(Capsule())
+                .scaleEffect(configuration.isPressed && !reduce ? 0.95 : 1)
+                .animation(Motion.quick, value: configuration.isPressed)
+        }
+
+        private var textColor: Color {
+            switch kind {
+            case .primary: return Tok.primaryText
+            case .glass: return Color.dyn(0xF4FFF9, 0x16201B)
+            case .outline: return Color.dyn(0xE6FFF3, 0x14523F)
+            case .danger: return Tok.hot
+            }
+        }
+    }
+}
+
+/// The boards' small chip (".chip" at 34pt, 13pt type, 12pt sides). Lit when picked.
+private struct TabChip: View {
+    var label: String
+    var on: Bool
+    var action: () -> Void
+
+    private static let offText = Color.dyn(0xD6DEDA, 0x2C3A33)
+    private static let offTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.09, paper: 1)
+    private static let offBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.7)
+    private static let offBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.13, paper: 0.14)
+
+    var body: some View {
+        Button(action: action) {
+            Text(label).font(.geist(13, .medium)).lineLimit(1)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 34)
+                .foregroundStyle(on ? Tok.onLit : TabChip.offText)
+                .background { fill }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle(scale: 0.94))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    @ViewBuilder private var fill: some View {
+        if on {
+            Capsule().fill(Tok.litGradient)
+                .overlay {
+                    // Paper: the ink chip is lit from below with mint (Night: a soft outer glow).
+                    Capsule().fill(LinearGradient(colors: [.clear, Color.dyn(0xA0F5D2, 0xA0F5D2, night: 0, paper: 0.45)],
+                                                  startPoint: .center, endPoint: .bottom))
+                }
+                .shadow(color: Tok.glow.opacity(0.3), radius: 10)
+        } else {
+            Capsule().fill(LinearGradient(colors: [TabChip.offTop, TabChip.offBottom], startPoint: .top, endPoint: .bottom))
+                .overlay(Capsule().strokeBorder(TabChip.offBorder, lineWidth: 1))
+        }
+    }
+}
+
 // MARK: - Budget
 
-/// Budget (Duo5HomeBudget): Left to assign (or Unbudgeted) with Income / Budgeted / To pots,
-/// the groups with their bars, the 50/30/20 check, rollover and New category. With many
-/// categories the groups fold and you get search and All / Over budget / Near limit.
-/// Open Duo: the limit card for the picked category sits beside the list; folded, tapping
-/// a category opens its sheet. Two edits to one limit (one of you offline): pick one here.
+/// Budget (Duo5HomeBudget): "Budget · December" with Reports, the limit card for the picked
+/// category (− / + in steps of 50, move money in from another category, Save limit, the
+/// 3-month average, rename or regroup, delete), then Left to assign (or Unbudgeted) with the
+/// 50/30/20 check, the groups with their bars, New category and Rollover. With many
+/// categories the groups fold and search and All / Over budget / Near limit show.
+/// Two edits to one limit (one of you offline): "Two edits to one limit" at the top, pick one.
 @MainActor
 struct BudgetView: View {
     @Environment(HouseholdStore.self) private var store
@@ -15,8 +146,10 @@ struct BudgetView: View {
     @State private var search = ""
     @State private var filter: BudgetFilter = .all
     @State private var open: Set<String> = ["needs", "wants"]
-    @State private var showStyle = false
-    @Environment(\.halfPane) private var halfPane
+    /// nil: shown when the budget style is 50/30/20; the 50/30/20 button flips it.
+    @State private var showStyle: Bool?
+    /// Conflicts picked here: they stay as a done card (with what was kept) while you're on the tab.
+    @State private var kept: [BudgetKept] = []
 
     /// Above this many categories the groups fold and search and filters show.
     private static let foldAt = 12
@@ -24,57 +157,29 @@ struct BudgetView: View {
     var body: some View {
         if let L = store.ledger() {
             ScrollViewReader { proxy in
-                page(L)
-                    .onChange(of: sel) { _, _ in
-                        // Open Duo: the limit card sits at the top of this half; show it.
-                        if halfPane { withAnimation(Motion.spring) { proxy.scrollTo("budget-limit", anchor: .top) } }
+                TabPane {
+                    conflicts(L)
+                    // Picking a category scrolls here, so its limit card shows under the title.
+                    titleRow(L).id("budget-limit")
+                    if let row = selectedRow(L) {
+                        BudgetLimitCard(L: L, row: row)
+                            .id(row.id)
+                            .rise(0)
                     }
-            }
-        }
-    }
-
-    private func page(_ L: Ledger) -> some View {
-        Page(title: "Budget", cap: L.periodName, route: nil) {
-            GlowButton("Reports", compact: true) { router.open(.reports) }
-        } content: {
-            if halfPane {
-                // Open Duo, right half (Duo5HomeBudget): the picked category's limit card on
-                // top, then the list.
-                conflicts(L)
-                Color.clear.frame(height: 0).id("budget-limit")
-                if let row = selectedRow(L) {
-                    BudgetLimitCard(L: L, row: row)
-                        .id(row.id)
-                        .rise(0)
+                    listCard(L).rise(1)
                 }
-                listColumn(L)
-            } else if router.isWide {
-                HStack(alignment: .top, spacing: 32) {
-                    VStack(alignment: .leading, spacing: 14) { listColumn(L) }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                    VStack(alignment: .leading, spacing: 14) { sideColumn(L) }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                .onChange(of: sel) { _, id in
+                    // A category with two edits to its limit shows the pick-one card first.
+                    let target: String = store.limitConflicts.contains { $0.cat == id } ? "budget-conflicts" : "budget-limit"
+                    withAnimation(Motion.spring) { proxy.scrollTo(target, anchor: .top) }
                 }
-            } else {
-                conflicts(L)
-                listColumn(L)
+                .onChange(of: store.limitConflicts.map(\.cat)) { _, cats in
+                    if cats.contains(where: { c in !kept.contains { $0.id == c } }) {
+                        withAnimation(Motion.spring) { proxy.scrollTo("budget-conflicts", anchor: .top) }
+                    }
+                }
+                .onDisappear { kept = [] }
             }
-        }
-    }
-
-    @ViewBuilder private func listColumn(_ L: Ledger) -> some View {
-        headerCard(L).rise(0)
-        if L.budgetStyle == "50/30/20" || showStyle { styleCheck(L).rise(1) }
-        categoriesCard(L).rise(2)
-    }
-
-    /// Open Duo: the conflicts and the picked category's limit card.
-    @ViewBuilder private func sideColumn(_ L: Ledger) -> some View {
-        conflicts(L)
-        if let row = selectedRow(L) {
-            BudgetLimitCard(L: L, row: row)
-                .id(row.id)
-                .rise(1)
         }
     }
 
@@ -84,79 +189,128 @@ struct BudgetView: View {
     }
 
     private func pick(_ id: String) {
-        if router.isWide {
-            withAnimation(Motion.quick) { sel = id }
-        } else {
-            router.form = .budget(id)
+        withAnimation(Motion.quick) { sel = id }
+    }
+
+    // MARK: Title
+
+    /// "Budget · December" (18pt) with the Reports pill (40pt), 4pt in from the column.
+    private func titleRow(_ L: Ledger) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text("Budget · \(L.monthName)").font(.geist(18, .semibold)).foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .accessibilityAddTraits(.isHeader)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Reports") { router.open(.reports) }
+                .buttonStyle(TabPillStyle(height: 40, size: 14, pad: 16))
+        }
+        .padding(.horizontal, 4).padding(.top, 4)
+    }
+
+    // MARK: Two edits to one limit
+
+    @ViewBuilder private func conflicts(_ L: Ledger) -> some View {
+        let live: [LimitConflict] = store.limitConflicts
+        let done: [BudgetKept] = kept.filter { k in !live.contains { $0.cat == k.id } }
+        if !live.isEmpty || !done.isEmpty {
+            Text("Two edits to one limit").font(.geist(20, .semibold)).foregroundStyle(Tok.text)
+                .padding(.horizontal, 4).padding(.top, 4)
+                .accessibilityAddTraits(.isHeader)
+                .id("budget-conflicts")
+            ForEach(live) { c in
+                BudgetConflictCard(L: L, conflict: c, keptMine: nil) { mine in
+                    withAnimation(Motion.spring) {
+                        kept.removeAll { $0.id == c.cat }
+                        kept.append(BudgetKept(conflict: c, mine: mine))
+                        store.resolveLimit(c, keepMine: mine)
+                    }
+                }
+                .rise(0)
+            }
+            ForEach(done) { k in
+                BudgetConflictCard(L: L, conflict: k.conflict, keptMine: k.mine) { _ in }
+            }
+            Text("Entries never clash: if you both log at once, both entries stay. Only edits to the same thing ask.")
+                .font(.geist(12)).foregroundStyle(Tok.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
         }
     }
 
-    // MARK: Header
+    // MARK: Left to assign, groups
 
-    private func headerCard(_ L: Ledger) -> some View {
-        let left = L.leftToAssign
-        let note = L.assignNote
-        // Zero-based budgets assign every bit of income; the other styles just show what's unbudgeted.
-        let lead: String = L.isZeroBased ? "Left to assign" : "Unbudgeted"
+    private func styleShown(_ L: Ledger) -> Bool { showStyle ?? (L.budgetStyle == "50/30/20") }
+
+    private func listCard(_ L: Ledger) -> some View {
+        let many = isMany(L)
+        let ownCats = L.rows.filter { $0.group != .personal }
+        let anyShown: Bool = !many || L.rows.contains { keep($0) && matches($0) }
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 10) {
-                Button { router.open(.reports) } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(lead).font(.geist(16, .medium)).foregroundStyle(Tok.sub2)
-                        BigAmount(currency: L.money.currency, value: L.money.num(left), size: 30, color: left < 0 ? Tok.hot : Tok.text)
+            header(L)
+            if styleShown(L) {
+                styleCheck(L).padding(.top, 18)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            if many { searchAndFilters(L) }
+            if ownCats.isEmpty {
+                EmptyState(icon: "🏷️", title: "No categories yet",
+                           text: "Add what you spend on, like groceries or rent, and give each a monthly limit.",
+                           action: (label: "New category", run: { router.form = .newCategory }))
+                    .padding(.top, 8)
+            }
+            ForEach(Catalog.groups, id: \.0) { item in
+                groupSection(L, item.0, item.1, many: many)
+            }
+            if !anyShown {
+                Text("No categories match.").font(.geist(14)).foregroundStyle(Tok.sub).padding(.top, 14)
+            }
+            actions(L).padding(.top, 14)
+        }
+        .glassCard(padding: 22, radius: 34)
+    }
+
+    /// "Left to assign" (zero-based) or "Unbudgeted", the amount (30pt), and the 50/30/20 pill.
+    /// The figure comes from your pay: tapping it opens the pay form.
+    private func header(_ L: Ledger) -> some View {
+        let left = L.leftToAssign
+        let lead: String = L.isZeroBased ? "Left to assign" : "Unbudgeted"
+        // Only the notes that ask for something (no pay set, over-assigned, money still to give a job).
+        let note: String = (L.income == 0 || left != 0) ? L.assignNote : ""
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                Button { router.form = .pay(store.me) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lead).font(.geist(16)).foregroundStyle(Tok.sub2)
+                        Text(L.money.f(left)).font(.geist(30, .semibold)).foregroundStyle(left < 0 ? Tok.hot : Tok.text)
+                            .lineLimit(1).minimumScaleFactor(0.6)
+                            .contentTransition(.numericText())
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.press)
-                .accessibilityHint("Opens Reports")
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Income \(L.money.f(L.income)), budgeted \(L.money.f(L.totalLimit)), to pots \(L.money.f(L.goalsMonthly)). Opens your pay")
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if L.budgetStyle != "50/30/20" {
-                    GlowButton("50/30/20", kind: .outline, compact: true) {
-                        withAnimation(Motion.spring) { showStyle.toggle() }
-                    }
-                    .accessibilityHint(showStyle ? "Hides the 50/30/20 check" : "Shows the 50/30/20 check")
+                let shown = styleShown(L)
+                Button("50/30/20") {
+                    withAnimation(Motion.spring) { showStyle = !shown }
                 }
+                .buttonStyle(TabPillStyle(kind: .outline, height: 44, size: 15, pad: 20))
+                .accessibilityHint(shown ? "Hides the 50/30/20 check" : "Shows the 50/30/20 check")
             }
             if !note.isEmpty {
-                Text(note).font(.geist(14)).foregroundStyle(Tok.sub).padding(.top, 8)
+                Text(note).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(alignment: .top, spacing: 8) {
-                stat("Income", L.money.f(L.income), hint: "Opens your pay") { router.form = .pay(store.me) }
-                stat("Budgeted", L.money.f(L.totalLimit), hint: nil, nil)
-                stat("To pots", L.money.f(L.goalsMonthly), hint: "Opens Savings") { router.select(.savings) }
-            }
-            .padding(.top, 16)
-        }
-        .glassCard()
-    }
-
-    @ViewBuilder
-    private func stat(_ label: String, _ value: String, hint: String?, _ action: (() -> Void)?) -> some View {
-        let content = VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.geist(12)).foregroundStyle(Tok.sub)
-            Text(value).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(Rectangle())
-        if let action {
-            Button(action: action) { content }
-                .buttonStyle(.press)
-                .accessibilityHint(hint ?? "")
-        } else {
-            content.accessibilityElement(children: .combine)
         }
     }
-
-    // MARK: 50/30/20
 
     /// Budget style 50/30/20: what's planned for needs, wants and savings against the guide.
     private func styleCheck(_ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            CardHeader(title: "50 / 30 / 20 check")
+        VStack(alignment: .leading, spacing: 12) {
+            Cap("50 / 30 / 20 check")
             ForEach(L.styleBands) { b in styleBand(b, L) }
         }
-        .glassCard()
     }
 
     private func styleBand(_ b: StyleBand, _ L: Ledger) -> some View {
@@ -165,38 +319,37 @@ struct BudgetView: View {
         let pct = Int((share * 100).rounded())
         let guide = Int(b.guide * 100)
         let over: Bool = b.name != "Savings" && share > b.guide + 0.005
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(b.name).font(.geist(15, .medium)).foregroundStyle(Tok.text)
-                    Text("\(pct)% of income, guide is \(guide)%").font(.geist(12)).foregroundStyle(Tok.sub)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                AmountText(text: L.money.f(b.amount))
+                Text(b.name).font(.geist(15)).foregroundStyle(Tok.text)
+                Text("\(pct)% · guide \(guide)%").font(.geist(13)).foregroundStyle(over ? Tok.hot : Tok.sub)
+                Spacer(minLength: 8)
+                Text(L.money.num(b.amount)).font(.geist(13)).foregroundStyle(Tok.sub)
             }
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    GlowBar(ratio: Money.pct(share), hot: over, height: 8)
-                    Rectangle().fill(Tok.text).frame(width: 2, height: 16)
+                    GlowBar(ratio: Money.pct(share), hot: over, height: 6)
+                    Rectangle().fill(Tok.text).frame(width: 2, height: 12)
                         .offset(x: g.size.width * b.guide - 1)
                 }
-                .frame(height: 16)
+                .frame(height: 12)
             }
-            .frame(height: 16)
+            .frame(height: 12)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(b.name): \(L.money.f(b.amount)), \(pct)% of income. Guide \(guide)%")
     }
 
-    // MARK: Categories
-
     private func isMany(_ L: Ledger) -> Bool { L.rows.count > BudgetView.foldAt }
+
+    private func isOver(_ r: BudgetRow) -> Bool { r.left < 0 }
+    private func isNear(_ r: BudgetRow) -> Bool { r.left >= 0 && r.ratio > 0.85 }
 
     private func keep(_ r: BudgetRow) -> Bool {
         switch filter {
         case .all: return true
-        case .over: return r.left < 0
-        case .near: return r.left >= 0 && r.ratio > 0.85
+        case .over: return isOver(r)
+        case .near: return isNear(r)
         }
     }
 
@@ -206,57 +359,21 @@ struct BudgetView: View {
     }
 
     private func count(_ f: BudgetFilter, _ L: Ledger) -> Int {
-        L.rows.filter { r in
-            switch f {
-            case .all: return true
-            case .over: return r.left < 0
-            case .near: return r.left >= 0 && r.ratio > 0.85
-            }
-        }.count
-    }
-
-    private func categoriesCard(_ L: Ledger) -> some View {
-        let many = isMany(L)
-        let ownCats = L.rows.filter { $0.group != .personal }
-        let anyShown: Bool = !many || L.rows.contains { keep($0) && matches($0) }
-        let rollOn = L.household.rollover ?? false
-        return VStack(alignment: .leading, spacing: 0) {
-            if many { searchAndFilters(L) }
-            if ownCats.isEmpty {
-                EmptyState(icon: "🏷️", title: "No categories yet",
-                           text: "Add what you spend on, like groceries or rent, and give each a monthly limit.",
-                           action: (label: "New category", run: { router.form = .newCategory }))
-            }
-            ForEach(Catalog.groups, id: \.0) { item in
-                groupSection(L, item.0, item.1, many: many)
-            }
-            if !anyShown {
-                Text("No categories match.").font(.geist(14)).foregroundStyle(Tok.sub).padding(.vertical, 14)
-            }
-            FlowRow(spacing: 8) {
-                GlowButton("New category", icon: "plus", compact: true) { router.form = .newCategory }
-                GlowButton(rollOn ? "Rollover on" : "Rollover off", compact: true) {
-                    store.updateHousehold(["rollover": !rollOn])
-                }
-                .accessibilityHint(rollOn ? "Unspent money carries into next month. Double-tap to turn off." : "Double-tap to carry unspent money into next month.")
-            }
-            .padding(.top, 16)
-            Text(router.isWide
-                 ? "Tap a category to change its limit, move money in, rename or delete it."
-                 : "Tap a category to rename it, change its limit, move money in or delete it.")
-                .font(.geist(12)).foregroundStyle(Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
+        switch f {
+        case .all: return L.rows.count
+        case .over: return L.rows.filter { isOver($0) }.count
+        case .near: return L.rows.filter { isNear($0) }.count
         }
-        .glassCard()
     }
 
+    /// Many categories: the search field (44pt) and All · n / Over budget · n / Near limit · n.
     private func searchAndFilters(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             SearchField(text: $search, prompt: "Search \(L.rows.count) categories")
+                .accessibilityLabel("Search categories")
             FlowRow(spacing: 6) {
                 ForEach(BudgetFilter.allCases, id: \.self) { f in
-                    Chip("\(f.rawValue) · \(count(f, L))", on: filter == f, compact: true) {
+                    TabChip(label: "\(f.rawValue) · \(count(f, L))", on: filter == f) {
                         withAnimation(Motion.quick) { filter = f }
                     }
                 }
@@ -264,7 +381,7 @@ struct BudgetView: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Show")
         }
-        .padding(.bottom, 6)
+        .padding(.top, 14)
     }
 
     @ViewBuilder
@@ -278,13 +395,10 @@ struct BudgetView: View {
             let sum: String = "\(L.money.num(spent)) of \(L.money.num(avail))"
             if many {
                 foldButton(g, title: title, count: all.count, sum: sum, isOpen: isOpen)
+                    .padding(.top, 6)
             } else {
-                HStack(alignment: .firstTextBaseline) {
-                    Cap(title)
-                    Spacer()
-                    Text(sum).font(.geist(12)).foregroundStyle(Tok.sub)
-                }
-                .padding(.top, 16).padding(.bottom, 2)
+                Cap(title).padding(.top, 18)
+                    .accessibilityValue(sum)
             }
             if isOpen {
                 ForEach(shown) { r in rowButton(r, L) }
@@ -292,45 +406,57 @@ struct BudgetView: View {
         }
     }
 
+    /// A folding group (".grp"): chevron, name with its count under it, spent of limit.
     private func foldButton(_ g: CatGroup, title: String, count: Int, sum: String, isOpen: Bool) -> some View {
         Button {
             withAnimation(Motion.quick) {
-                if open.contains(g.rawValue) { open.remove(g.rawValue) } else { open.insert(g.rawValue) }
+                if open.contains(g.rawValue) { _ = open.remove(g.rawValue) } else { _ = open.insert(g.rawValue) }
             }
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Tok.sub)
+            HStack(spacing: 12) {
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Tok.text)
+                    .frame(width: 14, height: 14)
                     .rotationEffect(.degrees(isOpen ? 90 : 0))
-                Text(title).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
-                Text("\(count) categories").font(.geist(13)).foregroundStyle(Tok.sub)
-                Spacer(minLength: 8)
-                Text(sum).font(.geist(13, .medium)).foregroundStyle(Tok.sub)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                    Text("\(count) categor\(count == 1 ? "y" : "ies")").font(.geist(12)).foregroundStyle(Tok.sub)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(sum).font(.geist(13, .medium)).foregroundStyle(Tok.sub).lineLimit(1).fixedSize()
             }
-            .frame(minHeight: 48)
+            .padding(.vertical, 7)
+            .frame(minHeight: 51)
+            .overlay(alignment: .top) { Hairline() }
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
-        .overlay(alignment: .top) { Hairline() }
+        .accessibilityElement(children: .combine)
         .accessibilityValue(isOpen ? "Open" : "Folded")
         .accessibilityHint(isOpen ? "Folds the group" : "Opens the group")
     }
 
     private func rowButton(_ r: BudgetRow, _ L: Ledger) -> some View {
-        let selected: Bool = router.isWide && selectedRow(L)?.id == r.id
+        let selected: Bool = selectedRow(L)?.id == r.id
         let conflict: Bool = store.limitConflicts.contains { $0.cat == r.id }
         return Button { pick(r.id) } label: {
-            BudgetRowLabel(row: r, money: L.money, selected: selected, conflict: conflict)
+            BudgetRowLabel(row: r, money: L.money, conflict: conflict)
         }
         .buttonStyle(.press)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityHint(router.isWide ? "Shows its limit beside the list" : "Opens its limit")
+        .accessibilityHint("Shows its limit above the list")
     }
 
-    // MARK: Two edits to one limit
-
-    @ViewBuilder private func conflicts(_ L: Ledger) -> some View {
-        ForEach(store.limitConflicts) { c in
-            BudgetConflictCard(L: L, conflict: c).rise(0)
+    /// New category and Rollover (44pt glass pills).
+    private func actions(_ L: Ledger) -> some View {
+        let rollOn = L.household.rollover ?? false
+        return FlowRow(spacing: 8) {
+            Button("New category") { router.form = .newCategory }
+                .buttonStyle(TabPillStyle(height: 44, size: 14, pad: 16))
+            Button(rollOn ? "Rollover on" : "Rollover off") {
+                store.updateHousehold(["rollover": !rollOn])
+            }
+            .buttonStyle(TabPillStyle(height: 44, size: 14, pad: 16))
+            .accessibilityHint(rollOn ? "Unspent money carries into next month. Double-tap to turn off." : "Double-tap to carry unspent money into next month.")
         }
     }
 }
@@ -339,24 +465,30 @@ fileprivate enum BudgetFilter: String, CaseIterable {
     case all = "All", over = "Over budget", near = "Near limit"
 }
 
-/// One category: name and limit, the bar, what's spent and left (or over).
+/// A conflict picked on this screen, kept as a done card.
+private struct BudgetKept: Identifiable {
+    var conflict: LimitConflict
+    var mine: Bool
+    var id: String { conflict.cat }
+}
+
+/// One category as on the board: name and "of 7,500", then the bar (its length is what's
+/// spent against the limit, at most 80% of the row) with what's spent beside it. Red past 90%.
 private struct BudgetRowLabel: View {
     var row: BudgetRow
     var money: Money
-    var selected: Bool
     var conflict: Bool
+
+    private static let spentColor = Color.dyn(0xCFEFE2, 0x2C3A33)
 
     var body: some View {
         let over = row.left < 0
         let hot = row.ratio > 0.9
-        let tail: String = over ? "\(money.num(-row.left)) over" : "\(money.num(row.left)) left"
+        let fraction: CGFloat = CGFloat(min(0.8, max(0, row.ratio) * 0.8))
         let leftText: String = over ? money.f(-row.left) + " over" : money.f(row.left) + " left"
         let detail: String = "\(money.f(row.spent)) of \(money.f(row.avail)) · " + leftText
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                if conflict {
-                    Circle().fill(Tok.hot).frame(width: 8, height: 8).accessibilityHidden(true)
-                }
                 Text(row.name).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(1)
                 // Rollover on: what came over from last month.
                 if abs(row.carry) >= 1 {
@@ -364,45 +496,50 @@ private struct BudgetRowLabel: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(conflict ? "Two edits, pick one" : "of \(money.num(row.avail))")
-                    .font(.geist(13)).foregroundStyle(conflict ? Tok.hot : Tok.sub).lineLimit(1)
+                Text(conflict ? "● Two edits, pick one" : "of \(money.num(row.avail))")
+                    .font(.geist(13)).foregroundStyle(Tok.sub).lineLimit(1)
             }
-            HStack(spacing: 10) {
-                GlowBar(ratio: row.ratio, hot: hot)
-                Text("\(money.num(row.spent)) · \(tail)").font(.geist(13)).foregroundStyle(hot ? Tok.hot : Tok.sub2)
-                    .lineLimit(1).fixedSize()
+            GeometryReader { g in
+                HStack(spacing: 10) {
+                    GrowFill(ratio: 1, style: hot ? Tok.hotGradient : Tok.accentGradient)
+                        .frame(width: g.size.width * fraction, height: 6)
+                    Text(money.num(row.spent)).font(.geist(13)).foregroundStyle(hot ? Tok.hot : BudgetRowLabel.spentColor)
+                        .lineLimit(1).fixedSize()
+                }
+                .frame(height: g.size.height)
             }
+            .frame(height: 17)
         }
-        .padding(.vertical, 9)
-        .padding(.horizontal, selected ? 10 : 0)
-        .frame(minHeight: 50)
-        .background {
-            if selected {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tok.cap.opacity(0.13))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Tok.cap.opacity(0.4), lineWidth: 1.5))
-            }
-        }
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(row.name), \(detail)" + (conflict ? ", two edits to its limit, pick one" : ""))
     }
 }
 
-/// The limit card beside the list on the open Duo: steps of 50 with round − and +, the
-/// 3-month average, move money in from another category, Save limit, rename or regroup
-/// (its sheet) and delete.
+/// The limit card for the picked category: steps of 50 with round − and +, move money in
+/// from another category, Save limit, the 3-month average (tap it to use it), rename or
+/// regroup (its sheet) and delete.
 @MainActor
 private struct BudgetLimitCard: View {
     var L: Ledger
     var row: BudgetRow
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduce
     /// nil: unchanged (shows the saved limit).
     @State private var limit: Double?
     @State private var moveFrom = ""
     @State private var moveText = ""
     @State private var saved = false
     @State private var deleting = false
+    @State private var burst = 0
+    @State private var burstOn = false
+
+    private static let pillTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 0.65)
+    private static let pillBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.37)
+    private static let pillBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.138)
 
     private var current: Double { L.household.budgets[row.id] ?? 0 }
     private var value: Double { limit ?? current }
@@ -415,21 +552,21 @@ private struct BudgetLimitCard: View {
         VStack(alignment: .leading, spacing: 0) {
             Cap("Limit for \(row.name)")
             stepper.padding(.top, 14)
-            Text("Spent \(L.money.f(row.spent)) so far this month").font(.geist(12)).foregroundStyle(Tok.sub)
-                .frame(maxWidth: .infinity).padding(.top, 8)
-            averageChip.padding(.top, 10)
             moveIn
-            GlowButton(saved && !dirty ? "Limit saved" : "Save limit", kind: .primary, full: true) { save() }
-                .padding(.top, 14)
+            saveButton.padding(.top, 12)
+            averageLine.padding(.top, 10)
             if !lock {
                 HStack(spacing: 8) {
-                    GlowButton("Rename or move group", compact: true, full: true) { router.form = .budget(row.id) }
-                    GlowButton("Delete", kind: .danger, compact: true) { deleting = true }
+                    Button("Rename or move group") { router.form = .budget(row.id) }
+                        .buttonStyle(TabPillStyle(height: 40, size: 13, pad: 26, full: true))
+                    Button("Delete") { deleting = true }
+                        .buttonStyle(TabPillStyle(kind: .danger, height: 40, size: 13, pad: 16))
+                        .accessibilityLabel("Delete \(row.name)")
                 }
                 .padding(.top, 10)
             }
         }
-        .glassCard()
+        .glassCard(padding: 20, radius: 34)
         .confirmationDialog("Delete \(row.name)?", isPresented: $deleting, titleVisibility: .visible) {
             deleteActions
         } message: {
@@ -437,52 +574,50 @@ private struct BudgetLimitCard: View {
         }
     }
 
+    /// − [ AED 1,400 ] +  (52pt round glass buttons around the value pill).
     private var stepper: some View {
         HStack(spacing: 10) {
             RoundButton(icon: "minus", label: "Lower by \(L.money.f(50))") { step(-50) }
-            Text(L.money.f(value)).font(.geist(22, .medium)).foregroundStyle(Tok.text)
+            Text(L.money.f(value)).font(.geist(24, .medium)).foregroundStyle(Tok.text)
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
-                .frame(maxWidth: .infinity, minHeight: 52)
-                .background(Capsule().fill(Tok.field).overlay(Capsule().strokeBorder(Tok.fieldBorder, lineWidth: 1)))
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
+                .background {
+                    Capsule().fill(LinearGradient(colors: [BudgetLimitCard.pillTop, BudgetLimitCard.pillBottom], startPoint: .top, endPoint: .bottom))
+                        .overlay(Capsule().strokeBorder(BudgetLimitCard.pillBorder, lineWidth: 1))
+                }
                 .accessibilityLabel("Limit \(L.money.f(value))")
             RoundButton(icon: "plus", label: "Raise by \(L.money.f(50))") { step(50) }
         }
     }
 
-    private var averageChip: some View {
-        let avg = L.average(of: row.id)
-        return HStack {
-            Spacer()
-            Chip("3-month average · \(L.money.f(avg))", on: limit != nil && value == avg, compact: true) {
-                withAnimation(Motion.quick) { limit = avg; saved = false }
-            }
-            .accessibilityHint("Sets the limit to the 3-month average")
-            Spacer()
-        }
-    }
-
     @ViewBuilder private var moveIn: some View {
-        let from: [BudgetRow] = Array(L.rows.filter { $0.id != row.id && $0.left > 0 }.sorted { $0.left > $1.left }.prefix(6))
+        let from: [BudgetRow] = Array(L.rows.filter { $0.id != row.id && $0.left > 0 }.sorted { $0.left > $1.left }.prefix(3))
         if !from.isEmpty {
-            Cap("Move money in from").padding(.top, 16)
+            Cap("Move money in from").padding(.top, 14)
             FlowRow(spacing: 6) {
                 ForEach(from) { r in
-                    Chip("\(r.name) · \(L.money.num(r.left)) left", on: moveFrom == r.id, compact: true) {
-                        moveFrom = moveFrom == r.id ? "" : r.id
+                    TabChip(label: "\(r.name) · \(L.money.num(r.left)) left", on: moveFrom == r.id) {
+                        withAnimation(Motion.quick) { moveFrom = moveFrom == r.id ? "" : r.id }
                         saved = false
                     }
                 }
             }
             .padding(.top, 8)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Move money in from")
             if !moveFrom.isEmpty {
+                // How much to move (200 unless you type another amount).
                 TextField("", text: $moveText, prompt: Text("Amount to move (200)").foregroundStyle(Tok.sub))
                     .keyboardType(.decimalPad)
-                    .font(.geist(15, .medium)).foregroundStyle(Tok.text)
-                    .glassField()
+                    .font(.geist(14)).foregroundStyle(Tok.text)
+                    .padding(.horizontal, 16).frame(minHeight: 40)
+                    .background(Capsule().fill(Tok.field).overlay(Capsule().strokeBorder(Tok.fieldBorder, lineWidth: 1)))
                     .keyboardDoneBar()
                     .padding(.top, 8)
                     .accessibilityLabel("Amount to move")
+                    .transition(.opacity)
             }
             Text(moveFrom.isEmpty
                  ? "Optional. Tap one to move \(L.money.f(200)) in."
@@ -492,23 +627,61 @@ private struct BudgetLimitCard: View {
         }
     }
 
+    /// Save limit (the primary pill); "Limit saved" with a burst once saved.
+    private var saveButton: some View {
+        GlowButton(saved && !dirty ? "Limit saved" : "Save limit", kind: .primary, full: true) { save() }
+            .overlay {
+                if !reduce {
+                    Capsule().stroke(Tok.glow, lineWidth: 2)
+                        .scaleEffect(burstOn ? 1.12 : 1)
+                        .opacity(burstOn ? 0 : (burst > 0 ? 0.9 : 0))
+                        .allowsHitTesting(false)
+                }
+            }
+            .sensoryFeedback(.success, trigger: burst)
+    }
+
+    private var averageLine: some View {
+        let avg = L.average(of: row.id)
+        return Button {
+            withAnimation(Motion.quick) { limit = avg }
+            saved = false
+        } label: {
+            Text("3-month average \(L.money.f(avg)) · tap a category below to change it")
+                .font(.geist(12)).foregroundStyle(Tok.sub)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityLabel("3-month average \(L.money.f(avg))")
+        .accessibilityHint("Sets the limit to the 3-month average")
+    }
+
     private func step(_ d: Double) {
         withAnimation(Motion.quick) { limit = max(0, value + d) }
         saved = false
     }
 
     private func save() {
-        guard dirty else { return }
         if limit != nil && value != current { store.setBudget(row.id, value) }
         if !moveFrom.isEmpty {
             // Never more than the other category's limit (as the Mac).
             let mv = min(moveAmount, L.household.budgets[moveFrom] ?? 0)
             if mv > 0 { store.moveBudget(from: moveFrom, to: row.id, amount: mv) }
         }
-        limit = nil
-        moveFrom = ""
-        moveText = ""
-        saved = true
+        withAnimation(Motion.quick) {
+            limit = nil
+            moveFrom = ""
+            moveText = ""
+            saved = true
+        }
+        burst += 1
+        burstOn = false
+        if !reduce {
+            DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.8)) { burstOn = true } }
+        }
     }
 
     private var used: Int {
@@ -537,36 +710,48 @@ private struct BudgetLimitCard: View {
     }
 }
 
-/// Two changes to one limit (made while one of you was offline): both choices, pick one.
+/// Two changes to one limit (made while one of you was offline): both choices as rows, pick
+/// one (Duo5StatesConflict). Once picked: what was kept, in the caption colour.
 @MainActor
 private struct BudgetConflictCard: View {
     var L: Ledger
     var conflict: LimitConflict
-    @Environment(HouseholdStore.self) private var store
+    /// nil: not picked yet; true / false: your change / theirs was kept.
+    var keptMine: Bool?
+    var onPick: (Bool) -> Void
+
+    private static let bodyColor = Color.dyn(0xBAC3BE, 0x46504A)
+    private static let rowText = Color.dyn(0xD6DEDA, 0x2C3A33)
 
     var body: some View {
         let c = conflict
         let cat = L.categoryName(c.cat)
         let them = L.name(c.theirs.by)
         VStack(alignment: .leading, spacing: 0) {
-            Cap("Two changes to one limit", color: Tok.hot)
             Text("You and \(them) both changed the \(cat) limit while one of you was offline. Pick the one to keep.")
-                .font(.geist(14)).foregroundStyle(Tok.sub2).padding(.top, 8)
+                .font(.geist(14)).foregroundStyle(BudgetConflictCard.bodyColor)
+                .lineSpacing(6)
                 .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 8) {
-                choice("Your change", sub: "\(L.name(c.mine.by)) · \(when(c.mine.at)) · was \(L.money.f(c.mine.from))",
-                       amount: L.money.f(c.mine.v)) { store.resolveLimit(c, keepMine: true) }
-                choice("\(them)’s change", sub: "\(them) · \(when(c.theirs.at)) · was \(L.money.f(c.theirs.from))",
-                       amount: L.money.f(c.theirs.v)) { store.resolveLimit(c, keepMine: false) }
+                choice("Your change", sub: "\(L.name(c.mine.by)) · \(when(c.mine.at))",
+                       amount: L.money.f(c.mine.v), on: keptMine == true) { onPick(true) }
+                choice("\(them)’s change", sub: "\(them) · \(when(c.theirs.at))",
+                       amount: L.money.f(c.theirs.v), on: keptMine == false) { onPick(false) }
             }
             .padding(.top, 12)
+            .disabled(keptMine != nil)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("\(cat) limit")
-            Text("Entries never clash: if you both log at once, both entries stay. Only edits to the same thing ask.")
-                .font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 10)
-                .fixedSize(horizontal: false, vertical: true)
+            if let mine = keptMine {
+                Text(mine ? "Kept your \(L.money.f(c.mine.v)). \(them) sees the change too."
+                          : "Kept \(them)’s \(L.money.f(c.theirs.v)). \(them) sees the change too.")
+                    .font(.geist(14)).foregroundStyle(Tok.cap)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 12)
+                    .transition(.opacity)
+            }
         }
-        .glassCard()
+        .glassCard(padding: 18, radius: 34)
     }
 
     private func when(_ d: Date) -> String {
@@ -575,138 +760,211 @@ private struct BudgetConflictCard: View {
             : d.formatted(.dateTime.day().month(.abbreviated).hour().minute())
     }
 
-    private func choice(_ title: String, sub: String, amount: String, _ action: @escaping () -> Void) -> some View {
+    /// A choice (".mrow" with role radio): title and who · when, the amount on the right.
+    private func choice(_ title: String, sub: String, amount: String, on: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.geist(15)).foregroundStyle(Tok.text)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.geist(15, .medium)).foregroundStyle(on ? Tok.text : BudgetConflictCard.rowText)
                     Text(sub).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Text(amount).font(.geist(16, .semibold)).foregroundStyle(Tok.text).lineLimit(1).fixedSize()
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .frame(minHeight: 56)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 50)
             .background {
-                let s = RoundedRectangle(cornerRadius: 20, style: .continuous)
-                s.fill(Tok.glassGradient).overlay(s.strokeBorder(Tok.stroke, lineWidth: 1))
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.05))
+                    .opacity(on ? 1 : 0)
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Keeps this limit")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint(on ? "" : "Keeps this limit")
     }
 }
 
 // MARK: - Savings
 
-/// Savings (Duo5HomeSavings): what's saved with growth and APY, the pots with quick
-/// Deposit / Withdraw, round-ups ready to move, and the Savings pots and Net worth pages.
+/// Savings (Duo5HomeSavings): what's saved in the pots with what moved in this month, a card
+/// per pot (tap: Savings pots, where you deposit and withdraw), round-ups ready to move, and
+/// Net worth. New pot sits under the cards.
 @MainActor
 struct SavingsView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
+    @Environment(\.halfPane) private var halfPane
     /// The pot Savings pots opens on (shared with PotsView).
     @AppStorage(PotKit.selectionKey) private var selId = ""
 
-    var body: some View {
-        if let L = store.ledger() { page(L) }
-    }
+    private static let amountColor = Color.dyn(0xBAC3BE, 0x46504A)
+    private static let track = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.08, paper: 0.57)
+    private static let barStart = Color.dyn(0x9FE8CF, 0x2B8C6B)
 
-    private func page(_ L: Ledger) -> some View {
-        Page(title: "Savings", cap: L.periodName, route: nil) {
-            RoundButton(icon: "plus", label: "New pot", size: 44) { router.form = .pot(nil) }
-        } content: {
-            TwoUp {
-                PotsSummaryCard(L: L).rise(0)
+    var body: some View {
+        if let L = store.ledger() {
+            TabPane {
+                if !halfPane { TabBigTitle(text: "Savings") }
+                summary(L).rise(0)
                 PotsRoundUpCard(L: L)
-                linkCard("🫙", "Savings pots", "Deposit, withdraw, auto-save, round-ups and sweep", index: 2) { router.open(.pots) }
-                linkCard("📈", "Net worth · \(L.money.f(L.netWorth))", "Assets, investments, gains", index: 3) { router.open(.worth) }
-            } right: {
                 if L.goals.isEmpty {
                     EmptyState(icon: "🛟", title: "No pots yet",
                                text: "Make a pot for each thing you save for, like an emergency fund or a trip.",
                                action: (label: "Make a pot", run: { router.form = .pot(nil) }))
-                        .glassCard()
+                        .glassCard(padding: 18, radius: 34)
                         .rise(1)
                 } else {
                     ForEach(Array(L.goals.enumerated()), id: \.element.id) { i, g in
                         potCard(g, L).rise(i + 1)
                     }
-                    GlowButton("New pot", icon: "plus", compact: true) { router.form = .pot(nil) }
+                }
+                worthCard(L).rise(L.goals.count + 1)
+                if !L.goals.isEmpty {
+                    Button("New pot") { router.form = .pot(nil) }
+                        .buttonStyle(TabPillStyle(height: 44, size: 14, pad: 16))
                 }
             }
         }
     }
 
+    /// "Saved in your pots", the total (36pt), what moved in this month and round-ups.
+    private func summary(_ L: Ledger) -> some View {
+        let moved = L.movedIntoPotsThisMonth
+        let roundOn = L.household.roundUps ?? false
+        let movedText: String = moved >= 0 ? "\(L.money.f(moved)) moved in this month" : "\(L.money.f(-moved)) taken out this month"
+        return VStack(alignment: .leading, spacing: 0) {
+            Cap("Saved in your pots")
+            Text(L.money.f(L.inPots)).font(.geist(36, .semibold)).tracking(em: -0.02, size: 36).foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
+                .padding(.top, 6)
+            Text(movedText + " · round-ups \(roundOn ? "on" : "off")").font(.geist(14)).foregroundStyle(Tok.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+        }
+        .accessibilityElement(children: .combine)
+        .glassCard(padding: 20, radius: 34)
+    }
+
+    /// One pot: emoji and name (16pt), saved of target (13pt), the 8pt bar.
     private func potCard(_ g: Goal, _ L: Ledger) -> some View {
         let saved = L.saved(g)
-        let r: Double = g.target > 0 ? saved / g.target : 0
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                selId = g.id
-                router.open(.pots)
-            } label: {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 12) {
-                        InitialTile(name: g.name)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(g.name).font(.geist(16)).foregroundStyle(Tok.text).lineLimit(1)
-                            Text(PotKit.status(g, L)).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
-                        }
+        let r: Double = g.target > 0 ? min(1, saved / g.target) : 0
+        return Button {
+            selId = g.id
+            router.open(.pots)
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 10) {
+                    Text("\(SavingsView.emoji(g.name)) \(g.name)").font(.geist(16)).foregroundStyle(Tok.text).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("\(L.money.num(saved)) of \(L.money.num(g.target))").font(.geist(13)).foregroundStyle(Tok.sub2)
-                            .lineLimit(1).fixedSize()
-                    }
-                    GlowBar(ratio: r, height: 8).padding(.top, 12)
+                    Text("\(L.money.f(saved)) of \(L.money.num(g.target))").font(.geist(13)).foregroundStyle(SavingsView.amountColor)
+                        .lineLimit(1).fixedSize()
+                        .padding(.top, 1)
                 }
-                .contentShape(Rectangle())
+                ZStack(alignment: .leading) {
+                    Capsule().fill(SavingsView.track)
+                    GrowFill(ratio: r, style: LinearGradient(colors: [SavingsView.barStart, Color(hex: 0xD8F59A)], startPoint: .leading, endPoint: .trailing))
+                }
+                .frame(height: 8)
+                .padding(.top, 12)
             }
-            .buttonStyle(.press)
-            .accessibilityElement(children: .combine)
-            .accessibilityHint("Opens Savings pots")
-            HStack(spacing: 8) {
-                GlowButton("Deposit", compact: true) { PotKit.deposit(g, L, store, router) }
-                    .accessibilityLabel("Deposit into \(g.name)")
-                GlowButton("Withdraw", compact: true) { PotKit.withdraw(g, L, store, router) }
-                    .accessibilityLabel("Withdraw from \(g.name)")
-            }
-            .padding(.top, 12)
+            .padding(.vertical, 16).padding(.horizontal, 18)
+            .glassCard(padding: 0, radius: 34)
+            .contentShape(Rectangle())
         }
-        .glassCard(padding: 18, radius: 28)
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(g.name), \(L.money.f(saved)) of \(L.money.f(g.target)), \(PotKit.status(g, L))")
+        .accessibilityHint("Opens Savings pots to deposit or withdraw")
+        .accessibilityAddTraits(.isButton)
     }
 
-    private func linkCard(_ icon: String, _ title: String, _ sub: String, index: Int, _ action: @escaping () -> Void) -> some View {
-        MoreRowCard(icon: icon, title: title, sub: sub, action: action).rise(index)
+    /// Net worth · AED 312,400 (16pt semibold), "Assets, investments, gains", and ›.
+    private func worthCard(_ L: Ledger) -> some View {
+        Button { router.open(.worth) } label: {
+            HStack(spacing: 14) {
+                Text("📈").font(.system(size: 20)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Net worth · \(L.money.f(L.netWorth))").font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Text("Assets, investments, gains").font(.geist(13)).foregroundStyle(Tok.sub).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("›").font(.geist(16)).foregroundStyle(Tok.sub).accessibilityHidden(true)
+            }
+            .padding(.vertical, 16).padding(.horizontal, 18)
+            .glassCard(padding: 0, radius: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The boards give each pot an emoji; pots only have a name, so pick one from it.
+    private static func emoji(_ name: String) -> String {
+        let n = name.lowercased()
+        let table: [([String], String)] = [
+            (["emergency", "rainy", "buffer", "safety"], "🛟"),
+            (["house", "home", "deposit", "flat", "apartment"], "🏡"),
+            (["school", "fees", "tuition", "education", "uni"], "🎒"),
+            (["trip", "travel", "holiday", "summer", "vacation", "getaway"], "🏖️"),
+            (["car", "vehicle"], "🚗"),
+            (["wedding", "ring"], "💍"),
+            (["baby", "kid"], "🍼"),
+            (["eid", "gift", "christmas", "birthday"], "🎁"),
+            (["laptop", "phone", "tech", "computer"], "💻"),
+            (["health", "medical", "dental"], "🩺"),
+        ]
+        for (words, e) in table where words.contains(where: { n.contains($0) }) { return e }
+        return "🫙"
     }
 }
 
 // MARK: - More
 
-/// More (Duo5HomeMore): Activity, Accounts, Reports, Us two and Settings, plus the other
-/// pages that also live under Plan ahead and Savings.
+/// More: Activity, Accounts, Reports, Us two and Settings. Open Duo (Duo5HomeMore):
+/// "Everything else" and a glass card per page. Folded and upright (Fold5More, Up5More):
+/// "More", one card of rows with icon tiles, and where Bills, Debt, Pots and Net worth live.
 @MainActor
 struct MoreView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
+    @Environment(\.halfPane) private var halfPane
 
     var body: some View {
-        if let L = store.ledger() { page(L) }
-    }
-
-    private func page(_ L: Ledger) -> some View {
-        let other: Who = store.me == .a ? .b : .a
-        return Page(title: "More", cap: "\(L.name(store.me)) & \(L.name(other)) · shared budget", route: nil) {
-            TwoUp {
-                Text("Everything else").font(.geist(18, .semibold)).foregroundStyle(Tok.text).padding(.horizontal, 4)
-                ForEach(Array(mainRows(L).enumerated()), id: \.offset) { i, r in
-                    MoreRowCard(icon: r.icon, title: r.title, sub: r.sub, action: r.run).rise(i)
+        if let L = store.ledger() {
+            if halfPane {
+                TabPane {
+                    Text("Everything else").font(.geist(18, .semibold)).foregroundStyle(Tok.text)
+                        .padding(.horizontal, 4).padding(.top, 4)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(Array(rows(L).enumerated()), id: \.offset) { i, r in
+                        MoreCardRow(icon: r.icon, title: r.title, sub: r.sub, action: r.run).rise(i)
+                    }
                 }
-            } right: {
-                Text("Also here").font(.geist(18, .semibold)).foregroundStyle(Tok.text).padding(.horizontal, 4)
-                ForEach(Array(extraRows(L).enumerated()), id: \.offset) { i, r in
-                    MoreRowCard(icon: r.icon, title: r.title, sub: r.sub, action: r.run).rise(i + 5)
+            } else {
+                TabPane(side: 18) {
+                    TabBigTitle(text: "More")
+                    VStack(alignment: .leading, spacing: 0) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(rows(L).enumerated()), id: \.offset) { _, r in
+                                MoreTileRow(icon: r.icon, title: r.title, sub: r.sub, action: r.run)
+                            }
+                        }
+                        .padding(.vertical, 6).padding(.horizontal, 12)
+                        .glassCard(padding: 0, radius: 34)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("More pages")
+                        .rise(0)
+                        Text("Bills and Debt live under Plan ahead. Pots and Net worth live under Savings.")
+                            .font(.geist(12)).foregroundStyle(Tok.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 6).padding(.top, 12)
+                    }
                 }
             }
         }
@@ -714,38 +972,25 @@ struct MoreView: View {
 
     private typealias MoreRow = (icon: String, title: String, sub: String, run: () -> Void)
 
-    private func mainRows(_ L: Ledger) -> [MoreRow] {
-        let n = L.monthTx.count
-        let entries: String = "\(n) entr\(n == 1 ? "y" : "ies") this month · search, filters, import a statement"
-        let accts: String = L.accounts.count == 1 ? "1 account · balances, cards, balance history"
-            : "\(L.accounts.count) accounts and cards · balances, balance history"
+    /// The five pages. Open: the board's fuller notes; folded: the shorter ones.
+    private func rows(_ L: Ledger) -> [MoreRow] {
+        let n = L.accounts.count
+        let accts: String = halfPane ? "Balances, cards, balance history"
+            : "\(n) account\(n == 1 ? "" : "s"), balance history"
+        let us: String = halfPane ? "Pay, pocket money, settle up, money date" : "Pay, pocket money, settle up"
+        let settings: String = halfPane ? "Names, currency, budget style, Night or Paper" : "Names, currency, Night or Paper"
         return [
-            (icon: "🧾", title: "Activity", sub: entries, run: { router.open(.activity(account: nil)) }),
+            (icon: "🧾", title: "Activity", sub: "Search, filters, import a statement", run: { router.open(.activity(account: nil)) }),
             (icon: "🏦", title: "Accounts", sub: accts, run: { router.open(.accounts) }),
             (icon: "📊", title: "Reports", sub: "Where the money went", run: { router.open(.reports) }),
-            (icon: "🤝", title: "Us two", sub: "Pay, pocket money, settle up, money date", run: { router.open(.us) }),
-            (icon: "⚙️", title: "Settings", sub: "Names, currency, budget style, look, invite code", run: { router.open(.settings) }),
-        ]
-    }
-
-    private func extraRows(_ L: Ledger) -> [MoreRow] {
-        let bills: String = L.unpaidBills.isEmpty
-            ? (L.bills.isEmpty ? "Add your monthly bills" : "All paid this month")
-            : "\(L.money.f(L.unpaidTotal)) still due this month"
-        let debt: String = L.allDebts.isEmpty ? "Nothing owed" : "Debt-free by \(L.debtFreeLabel)"
-        return [
-            (icon: "📥", title: "Import a statement", sub: "CSV, PDF or Excel", run: { router.open(.importStatement) }),
-            (icon: "📅", title: "Bills & subscriptions", sub: bills, run: { router.open(.bills) }),
-            (icon: "💳", title: "Debt & cards", sub: debt, run: { router.open(.debt) }),
-            (icon: "🫙", title: "Savings pots", sub: "\(L.money.f(L.inPots)) in \(L.goals.count) pot\(L.goals.count == 1 ? "" : "s")", run: { router.open(.pots) }),
-            (icon: "📈", title: "Net worth", sub: "\(L.money.f(L.netWorth)) across everything you own", run: { router.open(.worth) }),
-            (icon: "🗓️", title: "Plan ahead", sub: "Next 30 days, goals and big purchases", run: { router.select(.plan) }),
+            (icon: "🤝", title: "Us two", sub: us, run: { router.open(.us) }),
+            (icon: "⚙️", title: "Settings", sub: settings, run: { router.open(.settings) }),
         ]
     }
 }
 
-/// A page link as a glass card (".mrow"): icon, title, note, chevron.
-private struct MoreRowCard: View {
+/// Open Duo: a page link as its own glass card (26pt corners): emoji, title, note, chevron.
+private struct MoreCardRow: View {
     var icon: String
     var title: String
     var sub: String
@@ -758,17 +1003,58 @@ private struct MoreRowCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(2)
                     Text(sub).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Tok.sub)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Color(hex: 0x9AA39F))
+                    .frame(width: 14, height: 14)
                     .accessibilityHidden(true)
             }
             .padding(.vertical, 14).padding(.horizontal, 18)
-            .frame(minHeight: 56)
             .glassCard(padding: 0, radius: 26)
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Folded: a page row (".mrow", 50pt) with its icon tile (".ti", 36pt), title, note and ›.
+private struct MoreTileRow: View {
+    var icon: String
+    var title: String
+    var sub: String
+    var action: () -> Void
+
+    private static let titleColor = Color.dyn(0xD6DEDA, 0x2C3A33)
+    private static let tileTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 1)
+    private static let tileBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.7)
+    private static let tileBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.1, paper: 0.1)
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Text(icon).font(.system(size: 17))
+                    .frame(width: 36, height: 36)
+                    .background {
+                        let s = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        s.fill(LinearGradient(colors: [MoreTileRow.tileTop, MoreTileRow.tileBottom], startPoint: .top, endPoint: .bottom))
+                            .overlay(s.strokeBorder(MoreTileRow.tileBorder, lineWidth: 1))
+                    }
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.geist(15, .medium)).foregroundStyle(MoreTileRow.titleColor).lineLimit(1)
+                    Text(sub).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("›").font(.geist(15, .medium)).foregroundStyle(Tok.sub).accessibilityHidden(true)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 50)
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(PressStyle(scale: 0.96))
         .accessibilityElement(children: .combine)
     }
 }

@@ -92,6 +92,14 @@ enum Accent: String, CaseIterable, Identifiable {
         case .lilac: return (0x8466D6, 0x5B4FA8)
         }
     }
+    /// The two lights under the main (glow) pill, left and right. Mint uses the boards'
+    /// own lights (a little greener and bluer than its stops); the others use their stops.
+    var under: (UInt32, UInt32) {
+        switch self {
+        case .mint: return (0xC4F48C, 0x64D8EC)
+        default: return night
+        }
+    }
     /// The glow around lit buttons, switches and the picked tab.
     var glow: (night: UInt32, paper: UInt32) {
         switch self {
@@ -166,18 +174,39 @@ enum Tok {
     static let glassBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.68)
     static let field = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.05, paper: 0.85)
     static let fieldBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.16)
-    // Navigation glass (rail and bottom bar)
-    static let navTop = Color.dyn(0x4A5C54, 0xFFFFFF, night: 0.46, paper: 0.86)
-    static let navBottom = Color.dyn(0x101613, 0xFFFFFF, night: 0.58, paper: 0.7)
-    static let navBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.16, paper: 0.12)
+    /// Text on glass buttons, nav chips and keys (".gg", ".key").
+    static let ggText = Color.dyn(0xF4FFF9, 0x16201B)
+    /// Text on an unpicked chip, a More row or a calendar day (".chip", ".mrow", ".day").
+    static let chipText = Color.dyn(0xD6DEDA, 0x2C3A33)
+    /// Category tile names (".tile"), and when picked.
+    static let tileText = Color.dyn(0xC9D2CD, 0x3F4944)
+    static let tileTextOn = Color.dyn(0xFFFFFF, 0x16201B)
+    /// Placeholder text in fields and search.
+    static let placeholder = Color.dyn(0x9AA39F, 0x626B66)
+    // Switch (".trk")
+    static let trackOff = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.12)
+    static let trackBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.14)
+    static let knobOff = Color.dyn(0xC7D0CB, 0xFFFFFF)
+    static let knobOn = Color.dyn(0x08110D, 0xFFFFFF)
+    // Navigation glass (rail and bottom bar, ".navglass")
+    static let navTop = Color.dyn(0x4A5C54, 0xFFFFFF, night: 0.46, paper: 0.8)
+    static let navBottom = Color.dyn(0x101613, 0xFFFFFF, night: 0.58, paper: 0.58)
+    static let navBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.16, paper: 0.1)
     static let navIcon = Color.dyn(0xC7D0CB, 0x46504A)
     static let navLabel = Color.dyn(0x9AA39F, 0x56605B)
+    /// The plain pill (".pill": the Us two pill on the rail).
+    static let pillFill = Color.dyn(0x2A302D, 0xFFFFFF, night: 0.62, paper: 0.82)
+    static let pillBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.13, paper: 0.12)
     // Sheets
     static let sheetTop = Color.dyn(0x2C3430, 0xFFFFFF, night: 0.97, paper: 0.98)
     static let sheetBottom = Color.dyn(0x0E1210, 0xF8F6EF, night: 0.99, paper: 0.99)
+    static let sheetBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.12)
+    /// The sheet's grab handle (".grab").
+    static let grab = Color.dyn(0xFFFFFF, 0x16201B, night: 0.25, paper: 0.2)
     // The primary (glow) button: dark glass lit from below, in both looks.
     static let primaryTop = Color.dyn(0x3C4440, 0x34403A)
     static let primaryMid = Color.dyn(0x1B201E, 0x16201B)
+    static let primaryBottom = Color.dyn(0x1E2624, 0x1A2521)
     static let primaryText = Color.dyn(0xF4FFF9, 0xFFFFFF)
     // People
     /// Person A's coin and marks: mint glass.
@@ -194,6 +223,13 @@ enum Tok {
     static var litGradient: LinearGradient { LinearGradient(colors: [litTop, litBottom], startPoint: .top, endPoint: .bottom) }
     static var glassGradient: LinearGradient { LinearGradient(colors: [glassTop, glassBottom], startPoint: .top, endPoint: .bottom) }
     static var cardGradient: LinearGradient { LinearGradient(colors: [cardTop, cardBottom], startPoint: .top, endPoint: .bottom) }
+
+    /// One of the boards' mint lights (glows, inset lifts), at an opacity. The boards are drawn
+    /// with the mint accent; with another accent the light takes that accent's glow instead.
+    static func mint(_ hex: UInt32, _ opacity: Double, paper: Bool = false) -> Color {
+        let a = Look.shared.accent
+        return Color(hex: a == .mint ? hex : (paper ? a.glow.paper : a.glow.night), opacity: opacity)
+    }
 
     /// Colour of a person's marks: A mint, B pink-purple, joint the soft grey.
     static func person(_ who: Who) -> Color {
