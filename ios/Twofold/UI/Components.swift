@@ -28,9 +28,13 @@ extension EnvironmentValues {
     }
 }
 
-/// Every page and tab: the glow background, a header (caption, title, optional trailing
-/// control), the chips for sibling pages, then the content in a scroll view.
-/// Folded: Back sits at the top left of pages. Open Duo: Back is at the top of the rail.
+/// Every page and tab: the glow background, a header (caption, 24pt title, optional trailing
+/// control), the chips for sibling pages, then the content in a scroll view. As on the boards
+/// (Duo5MoreSettings / Duo5MoreActivity): open Duo, the pane is padded 16 top, 12 right,
+/// 24 bottom, 20 left; the header row has 4pt sides and 12pt below; the chips (".navchip",
+/// 38pt glass, 8pt apart) 4pt sides and 16pt below. Folded (Up5 / Fold5 boards): 18pt all
+/// round and 20 below, Back is the 50pt nav-glass circle beside the title (12pt gap),
+/// and the chips have 2pt sides and 14pt below. Cards follow 14pt apart (`spacing`).
 @MainActor
 struct Page<Trailing: View, Content: View>: View {
     var title: String
@@ -44,16 +48,24 @@ struct Page<Trailing: View, Content: View>: View {
     @Environment(\.barInset) private var barInset
     @Environment(\.halfPane) private var halfPane
 
+    private var wide: Bool { router.isWide && !halfPane }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: spacing) {
+            VStack(alignment: .leading, spacing: 0) {
                 header
-                if let g = route?.group { chips(g) }
-                content
+                    .padding(.horizontal, wide ? 4 : 0)
+                    .padding(.bottom, 12)
+                if let g = route?.group {
+                    chips(g)
+                        .padding(.bottom, wide ? 16 : 14)
+                }
+                VStack(alignment: .leading, spacing: spacing) { content }
             }
-            .padding(.horizontal, router.isWide && !halfPane ? 20 : 16)
-            .padding(.top, 12)
-            .padding(.bottom, 24 + barInset)
+            .padding(.top, wide ? 16 : 18)
+            .padding(.leading, wide ? 20 : 18)
+            .padding(.trailing, wide ? 12 : 18)
+            .padding(.bottom, (wide ? 24 : 20) + barInset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.hidden)
@@ -66,29 +78,38 @@ struct Page<Trailing: View, Content: View>: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             if route != nil && !router.isWide && router.canGoBack {
-                RoundButton(icon: "chevron.left", label: "Back", size: 44) { withAnimation(Motion.spring) { router.back() } }
-                    .accessibilityHint("Back to \(router.backTitle)")
+                Button { withAnimation(Motion.spring) { router.back() } } label: {
+                    LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
+                        .foregroundStyle(Tok.text)
+                        .frame(width: 50, height: 50)
+                        .navGlass(radius: 25)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressStyle(scale: 0.94))
+                .accessibilityLabel("Back")
+                .accessibilityHint("Back to \(router.backTitle)")
             }
             PageTitle(cap: cap, title: title)
                 .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
-        .padding(.horizontal, 4)
     }
 
     private func chips(_ g: RouteGroup) -> some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(g.routes, id: \.self) { r in
-                    Chip(r.chip, on: sameKind(r), compact: true) {
+                    NavChip(label: r.chip, current: sameKind(r)) {
                         if !sameKind(r) { withAnimation(Motion.spring) { router.swap(r) } }
                     }
-                    .accessibilityAddTraits(sameKind(r) ? .isSelected : [])
                 }
             }
-            .padding(.horizontal, 4).padding(.vertical, 2)
+            .padding(.horizontal, wide ? 4 : 2)
         }
+        .padding(.top, wide ? 0 : 2)
         .scrollIndicators(.hidden)
+        // The chips' Paper drop shadow reaches below the row: don't cut it off.
+        .scrollClipDisabled()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(g.title) pages")
     }
@@ -107,10 +128,13 @@ extension Page where Trailing == EmptyView {
 }
 
 /// Two columns on the open Duo (or iPad), one above the other folded. The halves are equal,
-/// so on the Duo the split falls on the hinge.
+/// so on the Duo the split falls on the hinge. As on the boards (".cols"): the columns are
+/// 16pt apart and the cards in each 14pt apart.
 @MainActor
 struct TwoUp<Left: View, Right: View>: View {
-    var spacing: CGFloat = 16
+    var spacing: CGFloat = 14
+    /// The gap between the two columns.
+    var columnGap: CGFloat = 16
     @ViewBuilder var left: Left
     @ViewBuilder var right: Right
     @Environment(Router.self) private var router
@@ -118,7 +142,7 @@ struct TwoUp<Left: View, Right: View>: View {
 
     var body: some View {
         if router.isWide && !halfPane {
-            HStack(alignment: .top, spacing: spacing * 2) {
+            HStack(alignment: .top, spacing: columnGap) {
                 VStack(alignment: .leading, spacing: spacing) { left }.frame(maxWidth: .infinity, alignment: .topLeading)
                 VStack(alignment: .leading, spacing: spacing) { right }.frame(maxWidth: .infinity, alignment: .topLeading)
             }

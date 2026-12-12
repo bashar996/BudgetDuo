@@ -2,48 +2,50 @@ import SwiftUI
 
 // MARK: Plan ahead (tab)
 
-/// The Plan ahead tab: ways in to Bills & subscriptions and Debt & cards, goals and trips as
-/// picture cards, the 30-day cash forecast with the cushion, and planned buys with both votes.
-/// Open Duo: the cards and pictures on the left half, the forecast and planned buys on the right.
+/// Plan ahead (Duo5HomePlan): the ways in to Bills & subscriptions and Debt & cards, "For you
+/// two" (goals and trips as picture cards: Add money / Log spending on each), the next 30 days
+/// with the cushion dashed, and planned buys with each vote coloured.
+/// Open Duo: the right half beside the still scene, no title, scrolling on its own. Folded: the
+/// same column under the page title.
 @MainActor
 struct PlanAheadView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
+    @Environment(\.halfPane) private var halfPane
+    @Environment(\.barInset) private var barInset
 
     var body: some View {
-        Page(title: "Plan ahead", route: nil) {
-            addMenu
-        } content: {
-            if let L = store.ledger() {
-                TwoUp {
-                    entryCards(L).rise(0)
-                    pictures(L).rise(1)
-                } right: {
-                    PlanForecastCard(L: L).rise(2)
-                    plannedCard(L).rise(3)
+        if halfPane {
+            // The board's pane: 18 top, 16 left, 8 right (the rail strip is beside it), 24 bottom.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let L = store.ledger() { content(L) }
                 }
+                .padding(.leading, 16).padding(.trailing, 8)
+                .padding(.top, 18).padding(.bottom, 24 + barInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .pageBackground()
+            .foregroundStyle(Tok.text)
+            .toolbar(.hidden, for: .navigationBar)
+        } else {
+            Page(title: "Plan ahead", route: nil) {
+                if let L = store.ledger() { content(L) }
             }
         }
     }
 
-    private var addMenu: some View {
-        Menu {
-            Button { router.form = .pot(nil) } label: { Label("New goal", systemImage: "target") }
-            Button { router.form = .trip(nil) } label: { Label("New trip or event", systemImage: "airplane") }
-            Button { router.form = .planned(nil) } label: { Label("Planned buy", systemImage: "cart") }
-            Button { router.form = .bill(nil) } label: { Label("New bill", systemImage: "calendar") }
-        } label: {
-            Image(systemName: "plus").font(.system(size: 16, weight: .semibold)).foregroundStyle(Tok.text)
-                .frame(width: 44, height: 44)
-                .background(Circle().fill(Tok.glassGradient).overlay(Circle().strokeBorder(Tok.stroke, lineWidth: 1)))
-                .contentShape(Circle())
-        }
-        .accessibilityLabel("Add a goal, trip, planned buy or bill")
+    @ViewBuilder private func content(_ L: Ledger) -> some View {
+        waysIn(L).rise(0)
+        forYouTwo(L).rise(1)
+        PlanForecastCard(L: L).rise(2)
+        plannedCard(L).rise(3)
     }
 
     // MARK: Ways in
 
-    private func entryCards(_ L: Ledger) -> some View {
+    private func waysIn(_ L: Ledger) -> some View {
         let unpaid = L.unpaidBills
         let week: Double = unpaid.filter { L.daysUntil($0.due) <= 7 }.reduce(0.0) { $0 + $1.bill.amt }
         let billsSub: String
@@ -60,256 +62,464 @@ struct PlanAheadView: View {
         let debtSub: String = L.allDebts.isEmpty || free == "Not at this rate"
             ? "Loans, card plans, debt-free date" : "Debt-free by \(free)"
         return HStack(alignment: .top, spacing: 12) {
-            entry(icon: "📅", title: "Bills & subscriptions", sub: billsSub) { router.open(.bills) }
-            entry(icon: "💳", title: "Debt & cards", sub: debtSub) { router.open(.debt) }
+            wayIn(icon: "📅", title: "Bills & subscriptions", sub: billsSub) { router.open(.bills) }
+            wayIn(icon: "💳", title: "Debt & cards", sub: debtSub) { router.open(.debt) }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func entry(icon: String, title: String, sub: String, _ go: @escaping () -> Void) -> some View {
+    /// A ".card" link: 16 × 18 padding, radius 34, emoji 20, title 16/600, line 13 grey.
+    private func wayIn(icon: String, title: String, sub: String, _ go: @escaping () -> Void) -> some View {
         Button(action: go) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(icon).font(.system(size: 20)).accessibilityHidden(true)
-                Text(title).font(.geist(16, .semibold)).foregroundStyle(Tok.text).padding(.top, 8)
-                    .multilineTextAlignment(.leading)
-                Text(sub).font(.geist(13)).foregroundStyle(Tok.sub).padding(.top, 2)
+                Text(icon).font(.system(size: 20)).frame(height: 26).accessibilityHidden(true)
+                Text(title).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                Text(sub).font(.geist(13)).foregroundStyle(Tok.sub)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .glassCard(padding: 16, radius: 26)
-            .contentShape(Rectangle())
+            .padding(.horizontal, 2)
+            .glassCard(padding: 16, radius: 34)
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
         }
         .buttonStyle(.press)
         .accessibilityHint("Opens \(title)")
     }
 
-    // MARK: Goals and trips
+    // MARK: For you two
 
-    private func pictures(_ L: Ledger) -> some View {
-        let columns: [GridItem] = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("For you two").font(.geist(18, .semibold)).foregroundStyle(Tok.text)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                link("New goal") { router.form = .pot(nil) }
-                link("New trip") { router.form = .trip(nil) }
-            }
-            .padding(.horizontal, 4)
-            if L.goals.isEmpty && L.trips.isEmpty {
+    private func forYouTwo(_ L: Ledger) -> some View {
+        let items: [PlanPictureItem] = L.goals.map { PlanPictureItem.goal($0) } + L.trips.map { PlanPictureItem.trip($0) }
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("For you two").font(.geist(18, .semibold)).foregroundStyle(Tok.text)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, 4).padding(.top, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Not on the board: adding sits over the row's end, so it takes no room.
+                .overlay(alignment: .trailing) { addPictureMenu.padding(.top, 4) }
+            if items.isEmpty {
                 EmptyState(icon: "🎯", title: "Nothing planned yet",
                            text: "Add a goal you’re saving towards, or a trip or event with its own budget.",
                            action: (label: "New goal", run: { router.form = .pot(nil) }))
-                    .glassCard()
+                    .glassCard(padding: 22, radius: 34)
             } else {
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(L.goals) { g in PlanGoalCard(goal: g, ledger: L) }
-                    ForEach(L.trips) { t in PlanTripCard(trip: t, ledger: L) }
-                }
-                if L.trips.isEmpty {
-                    PlanSoftNote("No trips or events planned.").padding(.horizontal, 4)
+                pictureGrid(items, L)
+            }
+        }
+    }
+
+    private var addPictureMenu: some View {
+        Menu {
+            Button { router.form = .pot(nil) } label: { Label("New goal", systemImage: "target") }
+            Button { router.form = .trip(nil) } label: { Label("New trip or event", systemImage: "airplane") }
+        } label: {
+            Text("Add").font(.geist(14)).foregroundStyle(Tok.cap)
+                .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityLabel("Add a goal, trip or event")
+    }
+
+    /// Two columns, 12 apart. Plain stacks (not lazy) so each card keeps its Added state.
+    private func pictureGrid(_ items: [PlanPictureItem], _ L: Ledger) -> some View {
+        let starts: [Int] = Array(stride(from: 0, to: items.count, by: 2))
+        return VStack(spacing: 12) {
+            ForEach(starts, id: \.self) { k in
+                HStack(alignment: .top, spacing: 12) {
+                    picture(items[k], k, L)
+                    if k + 1 < items.count {
+                        picture(items[k + 1], k + 1, L)
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+                    }
                 }
             }
         }
     }
 
-    private func link(_ title: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Text(title).font(.geist(14, .medium)).foregroundStyle(Tok.cap)
-                .padding(.horizontal, 6).frame(minHeight: 44).contentShape(Rectangle())
+    @ViewBuilder private func picture(_ item: PlanPictureItem, _ k: Int, _ L: Ledger) -> some View {
+        let fill = PlanInk.cover(k)
+        switch item {
+        case .goal(let g):
+            PlanGoalCard(goal: g, ledger: L, fill: fill).id(item.id)
+        case .trip(let t):
+            PlanTripCard(trip: t, ledger: L, fill: fill).id(item.id)
         }
-        .buttonStyle(.press)
     }
 
     // MARK: Planned buys
 
     private func plannedCard(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            CardHeader(title: "Planned buys · you both vote", action: (label: "Add", run: { router.form = .planned(nil) }))
-            Text("Big buys wait until you’ve both said yes.").font(.geist(13)).foregroundStyle(Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 4)
-            ForEach(Array(L.planned.enumerated()), id: \.element.id) { k, p in
-                PlanBuyRow(item: p, ledger: L, first: k == 0)
+            Text("Planned buys · you both vote").font(.geist(16)).foregroundStyle(Tok.sub2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .trailing) {
+                    Button { router.form = .planned(nil) } label: {
+                        Text("Add").font(.geist(14)).foregroundStyle(Tok.cap)
+                            .padding(.leading, 8).frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel("Add a planned buy")
+                }
+            ForEach(L.planned) { p in PlanBuyRow(item: p, ledger: L) }
+            if L.planned.isEmpty {
+                PlanSoftNote("No planned purchases yet. Big buys wait until you’ve both said yes.").padding(.top, 4)
             }
-            if L.planned.isEmpty { PlanSoftNote("No planned purchases yet.") }
         }
-        .glassCard()
+        .glassCard(padding: 22, radius: 34)
+    }
+}
+
+// MARK: Colours from the board
+
+/// The board's values that have no shared token (Night first, Paper second).
+private enum PlanInk {
+    /// Picture card: the line under the name (--k33) and the name's shadow (--k32).
+    static let coverSub = Color.dyn(0xE6F0EB, 0x1E2A24)
+    static let nameShadow = Color.dyn(0x000000, 0x16201B, night: 0.5, paper: 0.14)
+    static let coverBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.156)
+    /// The ".gg" pill on a picture card.
+    static let pillText = Color.dyn(0xF4FFF9, 0x16201B)
+    static let pillTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.11, paper: 0.96)
+    static let pillBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.04, paper: 0.72)
+    static let pillBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.16)
+    static let pillHighlight = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 1)
+    /// Paper only: the mint lift inside the bottom of the pill and its soft drop shadow.
+    static let pillLift = Color.dyn(0x3CAA8C, 0x3CAA8C, night: 0, paper: 0.3)
+    static let pillShadow = Color.dyn(0x000000, 0x16201B, night: 0, paper: 0.2)
+    /// The burst (".burst" / ".paper .burst"): the ring and the glow.
+    static let burstRing = Color.dyn(0xE6FFF3, 0x3CBE96, night: 0.95, paper: 0.7)
+    static let burstGlow = Color.dyn(0x96F0C8, 0x46C8A0, night: 0.85, paper: 0.55)
+    /// Planned buys: the row line (--k34), both said yes (--k40), waiting (--k39).
+    static let rowLine = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.084)
+    static let yes = Color.dyn(0xADFFA6, 0x2B7428)
+    static let waiting = Color.dyn(0xF3E56B, 0x7A5F00)
+    /// The forecast's cushion line (the same in both looks).
+    static let cushion = Color(hex: 0xF5A0A4, opacity: 0.6)
+
+    /// The four picture covers, in turn (the same in both looks).
+    static func cover(_ k: Int) -> Gradient {
+        let stops: [(UInt32, CGFloat)]
+        switch k % 4 {
+        case 0: stops = [(0xF2B48C, 0), (0xC9708A, 0.45), (0x3B2A4A, 1)]
+        case 1: stops = [(0x9FE3D2, 0), (0x3E8C86, 0.5), (0x0E2A2A, 1)]
+        case 2: stops = [(0xD8F59A, 0), (0x6FA86A, 0.5), (0x14281A, 1)]
+        default: stops = [(0xD7C6FF, 0), (0x8F86C9, 0.45), (0x262338, 1)]
+        }
+        return Gradient(stops: stops.map { Gradient.Stop(color: Color(hex: $0.0), location: $0.1) })
     }
 }
 
 // MARK: Picture cards
 
-/// A gradient cover (from the name, so each card keeps its colours), fading into the page at
-/// the bottom where the name, a line and the progress sit, with room for a pill under them.
+private enum PlanPictureItem: Identifiable {
+    case goal(Goal)
+    case trip(Trip)
+    var id: String {
+        switch self {
+        case .goal(let g): return "goal-" + g.id
+        case .trip(let t): return "trip-" + t.id
+        }
+    }
+}
+
+/// The cover: the gradient with the darkening at the bottom, the name (19/600) and its line
+/// (12), with room under them for the pill laid over the card.
 private struct PlanCover: View {
-    var key: String
-    var tag: String?
     var title: String
     var sub: String
-    var ratio: Double
-    var hot = false
+    var fill: Gradient
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
         VStack(spacing: 0) {
             Spacer(minLength: 0)
             Text(title).font(.geist(19, .semibold)).foregroundStyle(Tok.text)
+                .shadow(color: PlanInk.nameShadow, radius: 6, y: 2)
                 .lineLimit(2).multilineTextAlignment(.center)
-            Text(sub).font(.geist(12)).foregroundStyle(Tok.sub2)
-                .lineLimit(2).multilineTextAlignment(.center).padding(.top, 4)
-            GlowBar(ratio: ratio, hot: hot, height: 4).frame(maxWidth: 120).padding(.top, 10)
-            // Room for the pill laid over the bottom of the card.
-            Color.clear.frame(height: 60)
+            Text(sub).font(.geist(12)).foregroundStyle(PlanInk.coverSub)
+                .lineLimit(2).multilineTextAlignment(.center)
+                .padding(.top, 4)
+            // The pill: 12 above it, 40 tall.
+            Color.clear.frame(height: 52)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 10).padding(.bottom, 16)
         .frame(maxWidth: .infinity)
         .frame(height: 214)
         .background {
             ZStack {
-                LinearGradient(colors: [Tok.pastel(key), Tok.pastel(key + " ·"), Tok.bg],
-                               startPoint: .top, endPoint: .bottom)
-                LinearGradient(stops: [.init(color: Tok.bg.opacity(0), location: 0.3), .init(color: Tok.bg.opacity(0.8), location: 1)],
+                LinearGradient(gradient: fill, startPoint: .top, endPoint: .bottom)
+                LinearGradient(stops: [.init(color: Color.black.opacity(0), location: 0.3),
+                                       .init(color: Color.black.opacity(0.45), location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
         }
-        .overlay(alignment: .topLeading) {
-            if let tag, !tag.isEmpty { Tag(tag).padding(12) }
-        }
-        .clipShape(shape)
-        .overlay(shape.strokeBorder(Tok.cardBorder, lineWidth: 1))
-        .contentShape(shape)
+        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
     }
 }
 
-/// The outline pill on a picture card, with the burst ring when tapped.
-private struct PlanPill: View {
+/// A picture card: tap the cover to edit; the pill sits over its bottom. Clipped like the
+/// board's card (overflow hidden), so the burst stays inside it.
+private struct PlanPicture<Pill: View>: View {
     var title: String
-    var action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var bursts = 0
-    @State private var burstOn = false
+    var sub: String
+    var fill: Gradient
+    var editHint: String
+    var onEdit: () -> Void
+    @ViewBuilder var pill: Pill
 
     var body: some View {
-        Button {
-            bursts += 1
-            burstOn = false
-            if !reduce { withAnimation(.easeOut(duration: 0.7)) { burstOn = true } }
-            action()
-        } label: {
-            Text(title)
-        }
-        .buttonStyle(GlowStyle(kind: .outline, compact: true))
-        .overlay {
-            if !reduce {
-                Capsule().stroke(Tok.glow, lineWidth: 2)
-                    .scaleEffect(burstOn ? 1.3 : 1)
-                    .opacity(bursts == 0 || burstOn ? 0 : 0.9)
-                    .allowsHitTesting(false)
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        ZStack(alignment: .bottom) {
+            Button(action: onEdit) {
+                PlanCover(title: title, sub: sub, fill: fill)
             }
+            .buttonStyle(.press)
+            .accessibilityLabel("\(title), \(sub)")
+            .accessibilityHint(editHint)
+            pill.padding(.bottom, 16)
         }
-        .sensoryFeedback(.impact(weight: .light), trigger: bursts)
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(PlanInk.coverBorder, lineWidth: 1).allowsHitTesting(false))
     }
 }
 
-/// A goal (a savings pot): tap to edit; the pill opens the keypad to move money in (its
-/// monthly amount filled in when it has one).
+/// The ".gg" pill on a picture card (40 tall, 16 across, 14/600), with the burst behind it.
+private struct PlanPill: View {
+    var title: String
+    var bursts: Int
+    var action: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.geist(14, .semibold)).foregroundStyle(PlanInk.pillText)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .padding(.horizontal, 16)
+                .frame(height: 40)
+                .background { PlanPillFill() }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.press)
+        .background { if !reduce { PlanBurst(trigger: bursts) } }
+        .animation(Motion.pick(reduce, Motion.quick), value: title)
+        .sensoryFeedback(.success, trigger: bursts)
+    }
+}
+
+private struct PlanPillFill: View {
+    var body: some View {
+        Capsule()
+            .fill(LinearGradient(colors: [PlanInk.pillTop, PlanInk.pillBottom], startPoint: .top, endPoint: .bottom))
+            .overlay {
+                Capsule().fill(LinearGradient(stops: [.init(color: PlanInk.pillLift.opacity(0), location: 0.55),
+                                                      .init(color: PlanInk.pillLift, location: 1)],
+                                              startPoint: .top, endPoint: .bottom))
+            }
+            .overlay(Capsule().strokeBorder(PlanInk.pillBorder, lineWidth: 1))
+            .overlay {
+                Capsule().strokeBorder(LinearGradient(colors: [PlanInk.pillHighlight, .clear], startPoint: .top, endPoint: .center),
+                                       lineWidth: 1)
+            }
+            .shadow(color: PlanInk.pillShadow, radius: 5, y: 6)
+    }
+}
+
+/// The board's burst: a ring that spreads 24pt out from the pill and a wide glow, both fading
+/// over 0.8s (ease-out), drawn only outside the pill as a box-shadow is.
+private struct PlanBurst: View {
+    var trigger: Int
+
+    var body: some View {
+        KeyframeAnimator(initialValue: 1.0, trigger: trigger) { (t: Double) in
+            let s = CGFloat(t)
+            ZStack {
+                Capsule().fill(PlanInk.burstGlow)
+                    .padding(-(8 + 14 * s))
+                    .blur(radius: 14 + 16 * s)
+                    .opacity(1 - t)
+                Capsule().fill(PlanInk.burstRing)
+                    .padding(-24 * s)
+                    .opacity(1 - t)
+            }
+            .mask {
+                ZStack {
+                    Rectangle().padding(-120)
+                    Capsule().blendMode(.destinationOut)
+                }
+                .compositingGroup()
+            }
+        } keyframes: { _ in
+            KeyframeTrack {
+                MoveKeyframe(0.0)
+                LinearKeyframe(1.0, duration: 0.8, timingCurve: .easeOut)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A goal (a savings pot). The cover edits it; the pill opens the keypad to move money in (its
+/// monthly amount filled in). Once that deposit lands the pill bursts and reads "Added 500"
+/// until you leave; tapping it then opens that deposit (change or delete it).
 @MainActor
 private struct PlanGoalCard: View {
     var goal: Goal
     var ledger: Ledger
+    var fill: Gradient
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
+    /// The deposit made from this card.
+    @State private var addedId: String?
+    /// The pot's deposits when the keypad opened (nil when not waiting for one).
+    @State private var before: Set<String>?
+    /// Counts keypad openings, so a late "stop waiting" never cancels a newer one.
+    @State private var asks = 0
+    @State private var bursts = 0
 
     var body: some View {
         let L = ledger
         let g = goal
-        let saved = L.saved(g)
-        let ratio: Double = g.target > 0 ? saved / g.target : 0
-        let pct = Int((min(1, ratio) * 100).rounded())
-        let rem = max(0, g.target - saved)
-        let n = g.monthly > 0 ? Int((rem / g.monthly).rounded(.up)) : 0
-        let status: String = rem <= 0 ? "Reached" : (n > 0 ? "By \(DateKit.monthLabel(DateKit.addMonths(L.calendarYm, n), short: true))" : "Paused")
-        let sub: String = (g.auto ?? false) && g.monthly > 0
-            ? "\(pct)% · auto-saves \(L.money.num(g.monthly))"
-            : "\(L.money.f(saved)) of \(L.money.num(g.target))"
+        let deposits: [Tx] = L.tx.filter { $0.pot == g.id && $0.potDir == .into }
+        let ids: Set<String> = Set(deposits.map(\.id))
+        let added: Tx? = addedId.flatMap { id in deposits.first { $0.id == id } }
         let addTitle: String = g.monthly > 0 ? "Add \(L.money.num(g.monthly))" : "Add money"
-        ZStack(alignment: .bottom) {
-            Button { router.form = .pot(g) } label: {
-                PlanCover(key: g.name, tag: status, title: g.name, sub: sub, ratio: ratio)
+        let pillTitle: String = added.map { "Added \(L.money.num($0.amt))" } ?? addTitle
+        let a11y: String = added.map { "Added \(L.money.f($0.amt)) to \(g.name)" } ?? "\(addTitle) to \(g.name)"
+        let hint: String = added == nil ? "Opens the keypad to move money into this goal" : "Opens the deposit to change or delete it"
+        PlanPicture(title: g.name, sub: sub(L), fill: fill, editHint: "Edits the goal", onEdit: { router.form = .pot(g) }) {
+            PlanPill(title: pillTitle, bursts: bursts) {
+                if let added { router.edit(added) } else { deposit(L, ids) }
             }
-            .buttonStyle(.press)
-            .accessibilityHint("Edits the goal")
-            PlanPill(title: addTitle) { deposit(L) }
-                .accessibilityLabel("\(addTitle) to \(g.name)")
-                .accessibilityHint("Opens the keypad to move money into this goal")
-                .padding(.bottom, 14)
+            .accessibilityLabel(a11y)
+            .accessibilityHint(hint)
+        }
+        .onChange(of: ids) { _, new in
+            guard let b = before, let id = new.subtracting(b).first else { return }
+            before = nil
+            addedId = id
+            celebrate()
+        }
+        .onChange(of: router.entry == nil) { _, closed in
+            // Keypad closed without saving: stop waiting (a save lands well within this).
+            guard closed, before != nil else { return }
+            let ask = asks
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                if asks == ask { before = nil }
+            }
         }
     }
 
-    /// As Savings › Deposit: a move into the pot's account, tagged with the pot.
-    private func deposit(_ L: Ledger) {
+    /// "62% · auto-saves 3,000", "Mar 2027 · 3,200 of 9,000" (when it'll be reached at the
+    /// monthly amount) or "AED 7,500 of 18,000".
+    private func sub(_ L: Ledger) -> String {
         let g = goal
-        let go = {
-            router.add(store, L) { d in
-                d.type = .transfer
-                d.to = g.acct
-                d.pot = g.id
-                d.potDir = .into
-                d.name = "Deposit · \(g.name)"
-                if g.monthly > 0 { d.amt = EntryDraft.keypadAmount(g.monthly) }
-            }
+        let saved = L.saved(g)
+        let rem = max(0, g.target - saved)
+        let ratio: Double = g.target > 0 ? min(1, saved / g.target) : 0
+        let pct = Int((ratio * 100).rounded())
+        if g.target > 0 && rem <= 0 { return "Reached · \(L.money.f(saved))" }
+        if (g.auto ?? false) && g.monthly > 0 { return "\(pct)% · auto-saves \(L.money.num(g.monthly))" }
+        if g.monthly > 0 && g.target > 0 {
+            let n = Int((rem / g.monthly).rounded(.up))
+            let by = DateKit.monthLabel(DateKit.addMonths(L.calendarYm, n), short: true)
+            return "\(by) · \(L.money.num(saved)) of \(L.money.num(g.target))"
         }
-        if reduce {
-            go()
-        } else {
-            // Let the burst show before the keypad covers the screen.
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 280_000_000)
-                go()
-            }
+        return "\(L.money.f(saved)) of \(L.money.num(g.target))"
+    }
+
+    /// As Savings › Deposit: a move into the pot's account, tagged with the pot.
+    private func deposit(_ L: Ledger, _ ids: Set<String>) {
+        let g = goal
+        before = ids
+        asks += 1
+        router.add(store, L) { d in
+            d.type = .transfer
+            d.to = g.acct
+            d.pot = g.id
+            d.potDir = .into
+            d.name = "Deposit · \(g.name)"
+            if g.monthly > 0 { d.amt = EntryDraft.keypadAmount(g.monthly) }
+        }
+    }
+
+    /// The burst waits for the keypad to slide away so it's seen.
+    private func celebrate() {
+        Task { @MainActor in
+            if !reduce { try? await Task.sleep(for: .milliseconds(350)) }
+            bursts += 1
         }
     }
 }
 
-/// A trip or event with its own budget: tap to edit; the pill logs spending on it.
+/// A trip or event with its own budget. The cover edits it; the pill logs spending on it and
+/// bursts once the spending lands.
 @MainActor
 private struct PlanTripCard: View {
     var trip: Trip
     var ledger: Ledger
+    var fill: Gradient
     @Environment(Router.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var waiting = false
+    @State private var bursts = 0
 
     var body: some View {
         let L = ledger
         let t = trip
-        let left = t.budget - t.spent
-        let leftText: String = left < 0 ? "\(L.money.f(-left)) over" : "\(L.money.f(left)) to go"
-        let sub: String = "\(L.money.f(t.spent)) of \(L.money.num(t.budget)) · \(leftText)"
-        ZStack(alignment: .bottom) {
-            Button { router.form = .trip(t) } label: {
-                PlanCover(key: t.name, tag: t.when, title: t.name, sub: sub,
-                          ratio: t.spent / max(t.budget, 1), hot: left < 0)
+        PlanPicture(title: t.name, sub: sub(L), fill: fill, editHint: "Edits the trip", onEdit: { router.form = .trip(t) }) {
+            PlanPill(title: "Log spending", bursts: bursts) {
+                waiting = true
+                router.form = .tripSpend(t)
             }
-            .buttonStyle(.press)
-            .accessibilityHint("Edits the trip")
-            PlanPill(title: "Log spending") { router.form = .tripSpend(t) }
-                .accessibilityLabel("Log spending on \(t.name)")
-                .padding(.bottom, 14)
+            .accessibilityLabel("Log spending on \(t.name)")
         }
+        .onChange(of: t.spent) { old, new in
+            guard waiting, new > old else { return }
+            waiting = false
+            Task { @MainActor in
+                if !reduce { try? await Task.sleep(for: .milliseconds(350)) }
+                bursts += 1
+            }
+        }
+        .onChange(of: router.form == nil) { _, closed in
+            guard closed, waiting else { return }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(2))
+                waiting = false
+            }
+        }
+    }
+
+    /// "Mar 2027 · 3,200 of 9,000", or what it's over by.
+    private func sub(_ L: Ledger) -> String {
+        let t = trip
+        let left = t.budget - t.spent
+        let amounts: String = left < 0
+            ? "\(L.money.f(-left)) over"
+            : (t.when.isEmpty ? "\(L.money.f(t.spent)) of \(L.money.num(t.budget))" : "\(L.money.num(t.spent)) of \(L.money.num(t.budget))")
+        return t.when.isEmpty ? amounts : "\(t.when) · \(amounts)"
     }
 }
 
 // MARK: Forecast
 
-/// Cash in current and cash accounts over the next 30 days: the line, the cushion dashed, the
-/// lowest point, and what's coming in and out.
+/// Cash in current and cash accounts over the next 30 days: the line, the cushion dashed and
+/// the lowest point. "See what's coming" opens today's cash, the cash in 30 days and what's
+/// coming in and out.
 @MainActor
 private struct PlanForecastCard: View {
     var L: Ledger
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var drawn = false
+    @State private var showEvents = false
 
     var body: some View {
         let fc = L.forecast()
@@ -318,71 +528,69 @@ private struct PlanForecastCard: View {
         let minV = series.min() ?? 0
         let minIdx = series.firstIndex(of: minV) ?? 0
         let low = minV < cushion
-        let end = series.last ?? 0
         let noAccounts = L.accounts.isEmpty
-        let lowest: String = "Lowest \(L.money.f(minV)) on \(dayLabel(minIdx)). Your cushion is \(L.money.f(cushion))."
-        let headline: String = noAccounts ? "Add an account and your bills, and the next 30 days appear here."
-            : (low ? "Dips to \(L.money.f(minV)) around \(dayLabel(minIdx)), below your \(L.money.f(cushion)) cushion."
-               : "Stays above your \(L.money.f(cushion)) cushion all month.")
-        let a11y: String = "Cash forecast: lowest point \(L.money.f(minV)) on \(dayLabel(minIdx)), "
+        let lowest: String = "Lowest \(L.money.f(minV)) on \(shortDay(minIdx)). Your cushion is \(L.money.f(cushion))."
+        let line: String = noAccounts ? "Add an account and your bills, and the next 30 days appear here."
+            : (low ? lowest + " That’s below your cushion." : lowest)
+        let a11y: String = "Cash forecast: lowest point \(L.money.f(minV)) on \(shortDay(minIdx)), "
             + (low ? "below" : "above") + " your \(L.money.f(cushion)) cushion"
-        return VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("Next 30 days").font(.geist(16)).foregroundStyle(Tok.sub2)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                BigAmount(currency: L.money.currency, value: L.money.num(end), size: 28,
-                          color: low && !noAccounts ? Tok.hot : Tok.text)
-                Text("cash in 30 days").font(.geist(12)).foregroundStyle(Tok.sub)
-            }
-            .padding(.top, 4)
-            chart(series, cushion: cushion, minIdx: minIdx, low: low)
+            chart(series, cushion: cushion)
                 .frame(height: 96)
-                .padding(.top, 12)
+                .padding(.top, 10)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(a11y)
-            HStack {
-                Text("Today · \(L.money.f(fc.cash))")
-                Spacer(minLength: 8)
-                Text(dayLabel(30))
-            }
-            .font(.geist(11)).foregroundStyle(Tok.sub).padding(.top, 6)
-            Text(noAccounts ? headline : lowest + " " + headline)
-                .font(.geist(13)).foregroundStyle(low && !noAccounts ? Tok.hot : Tok.sub)
+            Text(line).font(.geist(13)).foregroundStyle(low && !noAccounts ? Tok.hot : Tok.sub)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-            events(fc.events).padding(.top, 14)
+                .padding(.top, 6)
+            if !noAccounts {
+                if showEvents {
+                    events(fc).padding(.top, 12).transition(.opacity)
+                }
+                // The board's card link (14, the caption green, 44 tall, centred).
+                Button {
+                    withAnimation(Motion.pick(reduce, Motion.quick)) { showEvents.toggle() }
+                } label: {
+                    Text(showEvents ? "Hide what’s coming" : "See what’s coming")
+                        .font(.geist(14)).foregroundStyle(Tok.cap)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+                .padding(.top, 6)
+            }
         }
-        .glassCard()
+        .glassCard(padding: 22, radius: 34)
         .onAppear {
             guard !drawn else { return }
             withAnimation(reduce ? nil : .easeOut(duration: 1.0)) { drawn = true }
         }
     }
 
-    private func chart(_ series: [Double], cushion: Double, minIdx: Int, low: Bool) -> some View {
-        let lo0: Double = min(series.min() ?? 0, cushion)
-        let hi0: Double = max(series.max() ?? 0, cushion)
-        let pad: Double = max((hi0 - lo0) * 0.12, 1)
-        let lo = lo0 - pad
-        let hi = hi0 + pad
+    /// As the board's 300 × 96 chart: the line between 20 and 78 down, the cushion on 78 when
+    /// it's the lowest value.
+    private func chart(_ series: [Double], cushion: Double) -> some View {
+        let lo: Double = min(series.min() ?? 0, cushion)
+        let hi: Double = max(series.max() ?? 0, cushion)
         return ZStack {
             PlanLevelLine(value: cushion, lo: lo, hi: hi)
-                .stroke(Tok.hot.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 5]))
+                .stroke(PlanInk.cushion, style: StrokeStyle(lineWidth: 1, dash: [4, 5]))
             PlanSeriesLine(values: series, lo: lo, hi: hi)
                 .trim(from: 0, to: drawn || reduce ? 1 : 0)
                 .stroke(Tok.accentGradient, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-            GeometryReader { g in
-                let p = PlanSeriesLine.point(minIdx, of: series, lo: lo, hi: hi, in: g.size)
-                Circle().fill(low ? Tok.hot : Tok.cap).frame(width: 8, height: 8)
-                    .position(x: p.x, y: p.y)
-                    .opacity(drawn || reduce ? 1 : 0)
-            }
         }
     }
 
     @ViewBuilder
-    private func events(_ list: [ForecastEvent]) -> some View {
-        let shown = Array(list.prefix(6))
+    private func events(_ fc: Ledger.Forecast) -> some View {
+        let shown = Array(fc.events.prefix(6))
+        let end = fc.series.last ?? fc.cash
         VStack(alignment: .leading, spacing: 0) {
+            Text("Today \(L.money.f(fc.cash)) · in 30 days \(L.money.f(end))")
+                .font(.geist(13)).foregroundStyle(Tok.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.bottom, 10)
             Cap("Coming in and out").padding(.bottom, 4)
             ForEach(Array(shown.enumerated()), id: \.element.id) { k, e in
                 ListRow(title: e.name, sub: DateKit.dayLabel(DateKit.iso(e.date)), first: k == 0) {
@@ -395,8 +603,21 @@ private struct PlanForecastCard: View {
         }
     }
 
-    private func dayLabel(_ offset: Int) -> String {
-        DateKit.dayLabel(DateKit.iso(DateKit.cal.date(byAdding: .day, value: offset, to: L.today) ?? L.today))
+    /// "Jan 2", as on the board.
+    private func shortDay(_ offset: Int) -> String {
+        let d = DateKit.cal.date(byAdding: .day, value: offset, to: L.today) ?? L.today
+        return "\(DateKit.monthName(DateKit.ym(d), short: true)) \(DateKit.day(d))"
+    }
+}
+
+/// Where a value sits on the chart: between 20/96 (the highest) and 78/96 (the lowest).
+private enum PlanPlot {
+    static func y(_ v: Double, lo: Double, hi: Double, height h: CGFloat) -> CGFloat {
+        let top = h * 20 / 96
+        let bottom = h * 78 / 96
+        let span = hi - lo
+        guard span > 0 else { return (top + bottom) / 2 }
+        return top + CGFloat((hi - v) / span) * (bottom - top)
     }
 }
 
@@ -406,19 +627,12 @@ private struct PlanSeriesLine: Shape {
     var lo: Double
     var hi: Double
 
-    static func point(_ k: Int, of values: [Double], lo: Double, hi: Double, in size: CGSize) -> CGPoint {
-        let n = max(values.count - 1, 1)
-        let v = k < values.count ? values[k] : 0
-        let span = max(hi - lo, 1)
-        let x = size.width * CGFloat(k) / CGFloat(n)
-        let y = size.height - CGFloat((v - lo) / span) * size.height
-        return CGPoint(x: x, y: y)
-    }
-
     func path(in rect: CGRect) -> Path {
         var p = Path()
+        let n = max(values.count - 1, 1)
         for k in values.indices {
-            let pt = PlanSeriesLine.point(k, of: values, lo: lo, hi: hi, in: rect.size)
+            let x = rect.width * CGFloat(k) / CGFloat(n)
+            let pt = CGPoint(x: x, y: PlanPlot.y(values[k], lo: lo, hi: hi, height: rect.height))
             if k == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
         }
         return p
@@ -432,8 +646,7 @@ private struct PlanLevelLine: Shape {
     var hi: Double
 
     func path(in rect: CGRect) -> Path {
-        let span = max(hi - lo, 1)
-        let y = rect.height - CGFloat((value - lo) / span) * rect.height
+        let y = PlanPlot.y(value, lo: lo, hi: hi, height: rect.height)
         var p = Path()
         p.move(to: CGPoint(x: 0, y: y))
         p.addLine(to: CGPoint(x: rect.width, y: y))
@@ -443,58 +656,75 @@ private struct PlanLevelLine: Shape {
 
 // MARK: Planned buy row
 
-/// A planned purchase: what it costs, whether it fits, each partner's yes, and Mark bought
-/// once you've both agreed (logs a Shopping expense and takes it off).
+/// A planned purchase as the board's row: "name · cost" on the left, the vote on the right in
+/// green (both said yes) or yellow (waiting). Tap the name to edit. Tap the vote to give or take
+/// back your yes; once you've both said yes, to mark it bought (logs a Shopping expense and
+/// takes it off). Touch and hold for both votes, Mark bought, Edit, and whether it fits.
 @MainActor
 private struct PlanBuyRow: View {
     var item: Planned
     var ledger: Ledger
-    var first: Bool
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
+    @State private var confirmBuy = false
 
     var body: some View {
         let L = ledger
         let p = item
         let a = L.household.nameA
         let b = L.household.nameB
-        let status: String = p.A && p.B ? "Both said yes"
+        let both = p.A && p.B
+        let status: String = both ? "Both said yes"
             : p.A ? "Waiting on \(b)" : p.B ? "Waiting on \(a)" : "Waiting on you both"
-        VStack(alignment: .leading, spacing: 8) {
+        let me = store.me
+        let mine: Bool = me == .a ? p.A : p.B
+        let hint: String = both ? "Marks it bought" : (mine ? "Takes back your yes" : "Says yes from you")
+        HStack(alignment: .center, spacing: 10) {
             Button { router.form = .planned(p) } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(p.name).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(2)
-                        Text(L.verdict(p)).font(.geist(12)).foregroundStyle(Tok.sub)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                (Text(p.name).font(.geist(15)).foregroundStyle(Tok.text)
+                    + Text(" · \(L.money.num(p.cost))").font(.geist(13)).foregroundStyle(Tok.sub))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    AmountText(text: L.money.f(p.cost))
-                }
-                .contentShape(Rectangle())
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.press)
+            .accessibilityLabel("\(p.name), \(L.money.f(p.cost))")
             .accessibilityHint("Edits the planned purchase")
-            FlowRow(spacing: 8) {
-                vote(a, on: p.A) { store.vote(p, who: .a) }
-                vote(b, on: p.B) { store.vote(p, who: .b) }
-                if p.A && p.B {
-                    GlowButton("Mark bought", kind: .primary, compact: true) {
-                        store.buyPlanned(p, account: L.mainAccountId ?? "")
-                    }
-                    .accessibilityHint("Logs it as a Shopping expense and takes it off the plan")
-                } else {
-                    Tag(status).padding(.vertical, 10)
+            Button {
+                if both { confirmBuy = true } else if me != .joint { store.vote(p, who: me) }
+            } label: {
+                Text(status).font(.geist(13)).foregroundStyle(both ? PlanInk.yes : PlanInk.waiting)
+                    .lineLimit(1)
+                    .padding(.vertical, 10)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .accessibilityLabel(status)
+            .accessibilityHint(hint)
+        }
+        .padding(.bottom, 1)
+        .overlay(alignment: .bottom) { Rectangle().fill(PlanInk.rowLine).frame(height: 1) }
+        .contextMenu {
+            Section(L.verdict(p)) {
+                Button { store.vote(p, who: .a) } label: {
+                    Label(p.A ? "\(a) takes back yes" : "\(a) says yes", systemImage: p.A ? "xmark" : "checkmark")
                 }
+                Button { store.vote(p, who: .b) } label: {
+                    Label(p.B ? "\(b) takes back yes" : "\(b) says yes", systemImage: p.B ? "xmark" : "checkmark")
+                }
+                if both {
+                    Button { confirmBuy = true } label: { Label("Mark bought", systemImage: "bag") }
+                }
+                Button { router.form = .planned(p) } label: { Label("Edit", systemImage: "pencil") }
             }
         }
-        .padding(.vertical, 10)
-        .overlay(alignment: .top) { if !first { Hairline() } }
-    }
-
-    private func vote(_ name: String, on: Bool, _ action: @escaping () -> Void) -> some View {
-        Chip((on ? "✓ " : "") + name, on: on, compact: true, action: action)
-            .accessibilityLabel("\(name) is in")
+        .confirmationDialog("Mark \(p.name) bought?", isPresented: $confirmBuy, titleVisibility: .visible) {
+            Button("Mark bought") { store.buyPlanned(p, account: L.mainAccountId ?? "") }
+        } message: {
+            Text("Logs \(L.money.f(p.cost)) as a Shopping expense today and takes it off the plan.")
+        }
     }
 }
 

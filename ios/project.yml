@@ -45,6 +45,8 @@ targets:
           - Geist-Regular.ttf
           - Geist-Medium.ttf
           - Geist-SemiBold.ttf
+          - GeistMono-Regular.ttf
+          - GeistMono-Medium.ttf
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         # iPad: every orientation, so Split View and Stage Manager work.
@@ -77,6 +79,10 @@ targets:
       - path: Twofold/Resources/Fonts/Geist-Medium.ttf
         buildPhase: resources
       - path: Twofold/Resources/Fonts/Geist-SemiBold.ttf
+        buildPhase: resources
+      - path: Twofold/Resources/Fonts/GeistMono-Regular.ttf
+        buildPhase: resources
+      - path: Twofold/Resources/Fonts/GeistMono-Medium.ttf
         buildPhase: resources
       # The same Firebase config as the iPhone (same bundle ID). Git-ignored, so optional.
       - path: Twofold/Resources/GoogleService-Info.plist

@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// The app's frame. Open Duo, iPad and wide windows (700pt and up): the pages fill the width
-/// and the glass rail sits on the right edge. Folded, upright and ordinary iPhones: the pages
-/// fill the screen with the glass bottom bar. Each tab keeps its own stack of pages (in the
+/// The app's frame. Open Duo, iPad and wide windows (700pt and up): a tab's first page sits in
+/// the right half beside the still Overview scene (left half), pages opened on top span the
+/// width, and the rail sits in the phone's side strip. Folded, upright and ordinary iPhones:
+/// the pages fill the screen with the glass bottom bar. Each tab keeps its own stack of pages (in the
 /// router), so switching tabs and back returns to where you were.
 @MainActor
 struct MainView: View {
@@ -86,11 +87,13 @@ struct MainView: View {
                 .environment(\.barInset, 0)
                 .overlay(alignment: .trailing) {
                     // In the phone's strip the clock and battery sit at the top (about 104pt), so
-                    // the rail starts under them; the days ring (also on Today) only shows when
-                    // there's room to spare below.
-                    let clear: CGFloat = strip > 0 ? 104 : 0
-                    ShellRail(offline: offlineShown, showRing: height - clear >= 680)
+                    // the rail starts under them (elsewhere 14pt down, as on the board) and ends
+                    // 14pt above the bottom. When the strip is short the rail drops the days
+                    // ring, then the streak (ShellRail decides).
+                    let clear: CGFloat = strip > 0 ? 104 : 14
+                    ShellRail(offline: offlineShown)
                         .padding(.top, clear)
+                        .padding(.bottom, 14)
                         .frame(width: max(strip, railWidth))
                         .frame(maxHeight: .infinity)
                         .ignoresSafeArea(.container, edges: .trailing)
