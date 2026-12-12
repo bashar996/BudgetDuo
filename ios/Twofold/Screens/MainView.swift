@@ -231,7 +231,6 @@ struct RouteView: View {
         case .loan(let id): LoanPage(id: id)
         case .pots: PotsView()
         case .worth: NetWorthView()
-        case .debtJars: DebtView(jars: true)
         }
     }
 }

@@ -20,8 +20,6 @@ enum Route: Hashable {
     /// One loan or card plan, by id (on the wide layout Debt shows it beside the list instead).
     case loan(String)
     case pots, worth
-    /// The debt jars (Debt5Blend): the payoff plan as jars, opened from Plan ahead's Debt tile.
-    case debtJars
 
     /// The page's title.
     var title: String {
@@ -34,11 +32,10 @@ enum Route: Hashable {
         case .settle: return "Settle up"
         case .settings: return "Settings"
         case .bills: return "Bills & subscriptions"
-        case .debt: return "Debt & cards"
+        case .debt: return "Debts"
         case .loan: return "Loan"
         case .pots: return "Savings pots"
         case .worth: return "Net worth"
-        case .debtJars: return "Debt jars"
         }
     }
 
@@ -46,35 +43,29 @@ enum Route: Hashable {
     /// pages, Savings pages). Nil: a focused page with no chips (Settle up, a loan, Import).
     var group: RouteGroup? {
         switch self {
-        case .activity, .accounts, .reports, .us, .settings: return .more
-        case .bills, .debt: return .plan
+        case .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
-        case .importStatement, .settle, .loan, .debtJars: return nil
+        // Bills is a page of its own (from Plan ahead and Budget); Debts moved to More.
+        case .bills, .importStatement, .settle, .loan: return nil
         }
     }
 
     /// The chip's name (shorter than the title).
-    var chip: String {
-        switch self {
-        case .debt: return "Debt & cards"
-        default: return title
-        }
-    }
+    var chip: String { title }
 }
 
 enum RouteGroup {
-    case more, plan, savings
+    case more, savings
     var title: String {
         switch self {
         case .more: return "More"
-        case .plan: return "Plan ahead"
         case .savings: return "Savings"
         }
     }
     var routes: [Route] {
         switch self {
-        case .more: return [.activity(account: nil), .accounts, .reports, .us, .settings]
-        case .plan: return [.bills, .debt]
+        // Debts is the first chip on every More page (Debt7*).
+        case .more: return [.debt, .activity(account: nil), .accounts, .reports, .us, .settings]
         case .savings: return [.pots, .worth]
         }
     }
@@ -202,6 +193,12 @@ final class Router {
     func go(_ t: AppTab, _ r: Route? = nil) {
         tab = t
         if let r { paths[t] = [r] }
+    }
+
+    /// Debts lives under More (Debt7*): Plan ahead's debt line, Budget's debt payments, the More
+    /// row and the Debts chip all open it there, so Back always returns to More.
+    func openDebts() {
+        go(.more, .debt)
     }
 
     /// The chips at the top of a page: switch to a sibling page in place (Back still goes

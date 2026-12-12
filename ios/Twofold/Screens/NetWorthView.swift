@@ -203,7 +203,7 @@ struct NetWorthView: View {
         MSChartCard(title: "Over time", history: hist, range: $range, money: L.money)
             .rise(1)
         if hasOwe(L) {
-            MSLink(title: "See what you owe in Debt & cards") { router.open(.debt) }
+            MSLink(title: "See what you owe in Debts") { router.openDebts() }
                 .accessibilityHint("Opens Debt & cards: loans, card plans and the payoff plan")
         }
     }
@@ -274,7 +274,7 @@ struct NetWorthView: View {
                      big: L.money.f(L.liabilities), bigColor: L.liabilities > 0.5 ? Tok.hot : Tok.text,
                      facts: [("Debt-free by", L.debtFreeLabel), ("Loans", "\(loans)")])
             .rise(0)
-        MSLink(title: "Open Debt & cards") { router.open(.debt) }
+        MSLink(title: "Open Debts") { router.openDebts() }
             .accessibilityHint("Loans, card plans and the payoff plan")
     }
 
