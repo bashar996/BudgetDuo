@@ -38,6 +38,9 @@ struct MainView: View {
                 }
                 .onChange(of: geo.safeAreaInsets.trailing) { _, t in router.railReserve = wide ? max(t, 72) : 0 }
         }
+        // Sync shows only when something is wrong, as a small line under each page's title
+        // (SyncIssueLine), inside the safe area; nothing sits over the status bar.
+        .environment(\.syncOffline, offlineShown)
         .background(PageBackground())
         // ⌘1…⌘5, ⌘N, ⌘[ (behind everything, so they never take a tap).
         .background(ShellKeyCommands())
@@ -54,7 +57,7 @@ struct MainView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { store.dayTick(force: true) }
         }
-        // The offline banner and mark wait 2 seconds, then stay until the connection is back.
+        // The offline line waits 2 seconds, then stays until the connection is back.
         .task(id: store.offline) {
             guard store.offline else { offlineShown = false; return }
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
@@ -98,7 +101,6 @@ struct MainView: View {
                 .frame(maxWidth: .infinity)
         }
         .animation(Motion.pick(reduce), value: scene)
-            .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
             .safeAreaPadding(.trailing, extra)
             .overlay(alignment: .bottomTrailing) { ShellToasts(wide: true).padding(.trailing, extra) }
             .environment(\.barInset, 0)
@@ -131,7 +133,6 @@ struct MainView: View {
                 ShellFoldedBottom(homeIndicator: homeIndicator)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
             }
-            .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
             .safeAreaPadding(.trailing, ShellRail.foldedReserve)
             .overlay(alignment: .trailing) {
                 ShellRail(offline: offlineShown, folded: true)
@@ -151,7 +152,6 @@ struct MainView: View {
     @ViewBuilder
     private func uprightShell(homeIndicator: Bool) -> some View {
         ShellTabContent()
-            .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
             .environment(\.barInset, ShellBottom.inset(homeIndicator: homeIndicator))
             .overlay(alignment: .bottom) {
                 ShellBottom(homeIndicator: homeIndicator)

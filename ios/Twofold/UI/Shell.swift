@@ -378,13 +378,14 @@ private struct ShellPickHighlight: View {
 // MARK: Rail (open Duo in the side strip; folded on the right of the screen)
 
 /// The slim rail (Duo5Home's and Cover5's `<nav>`, 64pt wide). Top, 14pt apart: Back (inner
-/// pages), the two of you with the synced mark (opens Us two), the days-left ring and, on the
+/// pages), the days-left ring and, on the
 /// open Duo beside a tab's first page, the streak (folded, the streak is in Today's header
 /// instead, as on Cover5). Bottom, at the thumb end: Log spending (the round glowing plus,
 /// Round 21), 12pt above the tab pill and apart from it, on every tab.
 @MainActor
 struct ShellRail: View {
-    /// Offline for more than a moment (the synced mark says so).
+    /// Offline for more than a moment. (The rail no longer shows sync: SyncIssueLine does, under
+    /// the page title, only when something is wrong.)
     var offline: Bool
     /// Folded (Cover5, Fold5*): no streak on the rail.
     var folded = false
@@ -429,7 +430,6 @@ struct ShellRail: View {
                 ShellRailBack()
                     .transition(reduce ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6).combined(with: .opacity))
             }
-            ShellPartners(offline: offline)
             if ring { ShellDaysRing() }
             // The streak shows beside a tab's first page only (as on the tab boards), and only
             // on the open Duo.
@@ -505,65 +505,6 @@ private struct ShellRailTab: View {
         .help(tab.rawValue)
         .accessibilityLabel(tab.rawValue)
         .accessibilityAddTraits(picked ? .isSelected : [])
-    }
-}
-
-/// "Us two" on the rail (`.pill`, 56 wide, 8 above and below): the two of you as 34pt coins
-/// (mint and peach, ink initials), the second 8pt over the first and ringed in the pill's
-/// colour, then "synced" (or "syncing", "offline") 6pt under them. Opens More › Us two.
-@MainActor
-private struct ShellPartners: View {
-    var offline: Bool
-    @Environment(HouseholdStore.self) private var store
-    @Environment(Router.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduce
-
-    private var nameA: String { store.household?.nameA ?? "" }
-    private var nameB: String { store.household?.nameB ?? "" }
-
-    var body: some View {
-        Button {
-            withAnimation(Motion.pick(reduce)) { router.go(.more, .us) }
-        } label: {
-            VStack(spacing: 0) {
-                coin(nameA, fallback: "A", color: ShellTok.coinA)
-                coin(nameB, fallback: "B", color: ShellTok.coinB)
-                    .overlay(Circle().strokeBorder(ShellTok.coinRing, lineWidth: 2))
-                    .padding(.top, -8)
-                Text(syncState.text)
-                    .font(shellFont(10, .regular))
-                    .foregroundStyle(syncState.color)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .contentTransition(.opacity)
-                    .padding(.top, 6)
-            }
-            .padding(.vertical, 8)
-            .frame(width: 56)
-            .shellPill(radius: 28)
-            .fixedSize()
-            .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        }
-        .buttonStyle(.press)
-        .hoverEffect(.highlight)
-        .help("Us two")
-        .accessibilityLabel("Us two, \(nameA) and \(nameB)")
-        .accessibilityValue(syncState.label)
-    }
-
-    private func coin(_ name: String, fallback: String, color: Color) -> some View {
-        let first = name.trimmingCharacters(in: .whitespaces).prefix(1).uppercased()
-        return Text(first.isEmpty ? fallback : first)
-            .font(shellFont(12, .semibold))
-            .foregroundStyle(ShellTok.coinInk)
-            .frame(width: 34, height: 34)
-            .background(Circle().fill(color))
-    }
-
-    private var syncState: (text: String, label: String, color: Color) {
-        if offline { return ("offline", "Offline", Tok.hot) }
-        if store.syncing { return ("syncing", "Syncing", Tok.cap) }
-        return ("synced", "Synced", Tok.sub)
     }
 }
 
@@ -883,54 +824,6 @@ private struct ShellToastChrome: ViewModifier {
 }
 
 // MARK: Banners
-
-/// One-line notices at the top of the content (inset, so they never sit on a page's title):
-/// offline (after 2 seconds of it), and two edits to one limit (except on Budget itself,
-/// which shows the choice).
-@MainActor
-struct ShellBanners: View {
-    var offline: Bool
-    @Environment(HouseholdStore.self) private var store
-    @Environment(Router.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduce
-
-    private var conflict: Bool {
-        !store.limitConflicts.isEmpty && !(router.tab == .budget && router.path.isEmpty)
-    }
-
-    var body: some View {
-        let shown = offline || conflict
-        VStack(spacing: 8) {
-            if offline {
-                Banner(icon: "icloud.slash", text: "You're offline. Everything still works and syncs when you're back.")
-                    .background(Capsule().fill(.ultraThinMaterial))
-                    .transition(bannerTransition)
-            }
-            if conflict {
-                Banner(icon: "exclamationmark.triangle", text: "Two changes to one limit.", kind: .warn,
-                       action: (label: "Pick one", run: { openBudget() }))
-                    .background(Capsule().fill(.ultraThinMaterial))
-                    .transition(bannerTransition)
-            }
-        }
-        .padding(.horizontal, router.isWide ? 20 : 16)
-        .padding(.top, shown ? 6 : 0)
-        .padding(.bottom, shown ? 6 : 0)
-        .animation(Motion.pick(reduce), value: offline)
-        .animation(Motion.pick(reduce), value: conflict)
-    }
-
-    private var bannerTransition: AnyTransition {
-        reduce ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity)
-    }
-
-    private func openBudget() {
-        withAnimation(Motion.pick(reduce)) {
-            router.paths[.budget] = []
-            router.select(.budget)
-        }
-    }
-}
 
 // MARK: Keyboard
 

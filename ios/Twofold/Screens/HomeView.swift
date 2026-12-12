@@ -750,8 +750,8 @@ private struct TodayCover: View {
     }
 
     private var header: some View {
-        let sync: String = store.syncing ? " · syncing" : ""
-        let line: String = "Today · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left" + sync
+        // Sync shows only when something is wrong (SyncIssueLine), never "syncing".
+        let line: String = "Today · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left"
         let n = ShellActions.streak(L)
         return HStack(spacing: 10) {
             TwofoldMark(width: 28)
@@ -761,6 +761,7 @@ private struct TodayCover: View {
                     .lineBox(1, size: 20)
                     .accessibilityAddTraits(.isHeader)
                 Text(line).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(2)
+                SyncIssueLine()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if n > 0 {
@@ -876,6 +877,7 @@ struct OverviewScene: View {
                     .lineBox(1, size: 24)
                     .accessibilityAddTraits(.isHeader)
                 Text(cap).font(.geist(12)).foregroundStyle(Tok.sub)
+                SyncIssueLine()
             }
         }
     }
