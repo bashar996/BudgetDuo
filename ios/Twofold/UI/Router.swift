@@ -20,6 +20,8 @@ enum Route: Hashable {
     /// One loan or card plan, by id (on the wide layout Debt shows it beside the list instead).
     case loan(String)
     case pots, worth
+    /// The debt jars (Debt5Blend): the payoff plan as jars, opened from Plan ahead's Debt tile.
+    case debtJars
 
     /// The page's title.
     var title: String {
@@ -36,6 +38,7 @@ enum Route: Hashable {
         case .loan: return "Loan"
         case .pots: return "Savings pots"
         case .worth: return "Net worth"
+        case .debtJars: return "Debt jars"
         }
     }
 
@@ -46,16 +49,14 @@ enum Route: Hashable {
         case .activity, .accounts, .reports, .us, .settings: return .more
         case .bills, .debt: return .plan
         case .pots, .worth: return .savings
-        case .importStatement, .settle, .loan: return nil
+        case .importStatement, .settle, .loan, .debtJars: return nil
         }
     }
 
     /// The chip's name (shorter than the title).
     var chip: String {
         switch self {
-        case .bills: return "Bills"
         case .debt: return "Debt & cards"
-        case .pots: return "Pots"
         default: return title
         }
     }

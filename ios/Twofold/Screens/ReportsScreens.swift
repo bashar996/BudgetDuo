@@ -19,34 +19,118 @@ struct ReportsView: View {
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var full = true
+    /// Folded and upright: the weeks, months and who spent what, opened from the footnote.
+    @State private var more = false
 
     var body: some View {
         if let L = store.ledger() {
-            Page(title: "Reports · \(L.monthName)", cap: "More", route: .reports, focused: true) {
-                headerButtons(L)
-            } content: {
-                if L.tx.isEmpty {
-                    emptyCard(L).rise(0)
-                } else if router.isWide && full {
-                    fullLayout(L)
-                } else if router.isWide {
-                    TwoUp {
-                        weekCard(L, wide: false).rise(0)
-                        whoCard(L).rise(1)
-                    } right: {
-                        whereCard(L, twoCol: false, downloads: true).rise(2)
-                        placesCard(L).rise(3)
-                        trendCard(L).rise(4)
+            if router.isWide {
+                Page(title: "Reports · \(L.monthName)", cap: "More", route: .reports, focused: true) {
+                    headerButtons(L)
+                } content: {
+                    if L.tx.isEmpty {
+                        emptyCard(L).rise(0)
+                    } else if full {
+                        fullLayout(L)
+                    } else {
+                        TwoUp {
+                            weekCard(L, wide: false).rise(0)
+                            whoCard(L).rise(1)
+                        } right: {
+                            whereCard(L, twoCol: false, downloads: true).rise(2)
+                            placesCard(L).rise(3)
+                            trendCard(L).rise(4)
+                        }
                     }
-                } else {
-                    weekCard(L, wide: false).rise(0)
-                    whoCard(L).rise(1)
-                    whereCard(L, twoCol: false, downloads: true).rise(2)
-                    placesCard(L).rise(3)
-                    trendCard(L).rise(4)
+                }
+            } else {
+                // Fold5MoreReports / Up5MoreReports: the month's total, where it went, and the
+                // footnote that opens the rest.
+                Page(title: "Reports", cap: "More", route: .reports, spacing: 0) {
+                    if L.tx.isEmpty {
+                        emptyCard(L).rise(0)
+                    } else {
+                        foldedLayout(L)
+                    }
                 }
             }
         }
+    }
+
+    // MARK: Folded and upright
+
+    private func foldedLayout(_ L: Ledger) -> some View {
+        let spent: Double = L.monthExpenses.reduce(0) { $0 + $1.amt }
+        return VStack(alignment: .leading, spacing: 0) {
+            foldTopCard(L, spent: spent).rise(0)
+            foldListCard(L, spent: spent)
+                .padding(.top, 12)
+                .rise(1)
+            Button {
+                withAnimation(Motion.pick(reduce)) { more.toggle() }
+            } label: {
+                Text(more ? "Hide the weeks, months and who spent what." : "Open the full view for weeks, months and who spent what.")
+                    .font(.geist(12)).foregroundStyle(Tok.sub)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .padding(.top, 12).padding(.horizontal, 6)
+            .accessibilityHint(more ? "Hides the other report cards" : "Shows the last 7 days, who spent, top places, the six-month trend and the downloads")
+            if more {
+                VStack(alignment: .leading, spacing: 12) {
+                    weekCard(L, wide: false)
+                    whoCard(L)
+                    placesCard(L)
+                    trendCard(L)
+                    HStack(spacing: 8) {
+                        downloadButton(L)
+                        csvButton(L)
+                    }
+                }
+                .padding(.top, 12)
+                .transition(.opacity.combined(with: .offset(y: 10)))
+            }
+        }
+    }
+
+    /// "Spent in December" (caption), the total (22pt 600, 6 below) and how it compares
+    /// (14pt soft, line height 1.45, 4 below); 18pt padding.
+    private func foldTopCard(_ L: Ledger, spent: Double) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Cap("Spent in \(L.monthName)")
+            Text(L.money.f(spent)).font(.geist(22, .semibold)).foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .padding(.top, 6)
+            if let note = repCompare(L, spent: spent) {
+                Text(note).font(.geist(14)).foregroundStyle(Tok.sub2).lineSpacing(3.5)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
+        }
+        .glassCard(padding: 18)
+    }
+
+    /// The four biggest categories (".card" 6 × 18 of ".lrow"s, each with a hairline above):
+    /// name, share of spending, amount.
+    private func foldListCard(_ L: Ledger, spent: Double) -> some View {
+        let top: [BudgetRow] = Array(L.rows.filter { $0.spent > 0 }.sorted { $0.spent > $1.spent }.prefix(4))
+        let total: Double = max(spent, L.totalSpent, 1)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(top) { r in
+                ListRow(title: r.name, sub: "\(Int((r.spent / total * 100).rounded()))%", first: false, trailing: {
+                    AmountText(text: L.money.f(r.spent))
+                })
+                .accessibilityLabel("\(r.name): \(L.money.f(r.spent)), \(Int((r.spent / total * 100).rounded()))% of spending")
+            }
+            if top.isEmpty {
+                Text("No spending recorded this month yet.").font(.geist(13)).foregroundStyle(Tok.sub)
+                    .padding(.vertical, 12)
+            }
+        }
+        .glassCard(vertical: 6, horizontal: 18)
     }
 
     // MARK: Header
@@ -574,4 +658,17 @@ private func repSummary(_ L: Ledger) -> String? {
         }
     }
     return parts.isEmpty ? nil : parts.joined(separator: " ")
+}
+
+/// "AED 1,180 less than November so far." (this budget month against the same point of the
+/// last one; nil before there's a month to compare with).
+private func repCompare(_ L: Ledger, spent: Double) -> String? {
+    guard !L.prevExpenses.isEmpty else { return nil }
+    let prev = L.period.previous
+    let idx = L.dayIndex
+    let soFar: Double = L.prevExpenses.filter { prev.dayIndex($0.date) <= idx }.reduce(0) { $0 + $1.amt }
+    let diff = soFar - spent
+    let name = DateKit.monthName(prev.key)
+    if abs(diff) < 1 { return "About the same as \(name) so far." }
+    return "\(L.money.f(abs(diff))) \(diff > 0 ? "less" : "more") than \(name) so far."
 }

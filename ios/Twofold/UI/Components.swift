@@ -10,6 +10,12 @@ private struct BarInsetKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
+/// Folded (and ordinary iPhones): the slim rail is on the right, with Back at its top on inner
+/// pages, so a page shows no Back of its own and pads 16 left, 8 before the rail (Fold5*).
+private struct RailShownKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 /// True for a tab's first page on the open Duo: it sits in the right half, beside the still
 /// scene, so it lays out as one column (like a phone) and scrolls on its own.
 private struct HalfPaneKey: EnvironmentKey {
@@ -26,6 +32,12 @@ extension EnvironmentValues {
         get { self[BarInsetKey.self] }
         set { self[BarInsetKey.self] = newValue }
     }
+
+    /// The folded rail is showing (set by MainView): Back lives on the rail, not on the page.
+    var railShown: Bool {
+        get { self[RailShownKey.self] }
+        set { self[RailShownKey.self] = newValue }
+    }
 }
 
 /// Every page and tab: the glow background, a header (caption, 24pt title, optional trailing
@@ -34,7 +46,9 @@ extension EnvironmentValues {
 /// 24 bottom, 20 left; the header row has 4pt sides and 12pt below; the chips (".navchip",
 /// 38pt glass, 8pt apart) 4pt sides and 16pt below. Folded (Up5 / Fold5 boards): 18pt all
 /// round and 20 below, Back is the 50pt nav-glass circle beside the title (12pt gap),
-/// and the chips have 2pt sides and 14pt below. Cards follow 14pt apart (`spacing`).
+/// and the chips have 2pt sides and 14pt below. Folded with the rail (Fold5MoreReports): 18 top,
+/// 16 left, 8 before the rail, 24 below, and no Back (it's at the top of the rail). Cards
+/// follow 14pt apart (`spacing`).
 @MainActor
 struct Page<Trailing: View, Content: View>: View {
     var title: String
@@ -50,9 +64,12 @@ struct Page<Trailing: View, Content: View>: View {
     @Environment(Router.self) private var router
     @Environment(\.barInset) private var barInset
     @Environment(\.halfPane) private var halfPane
+    @Environment(\.railShown) private var railShown
 
     private var wide: Bool { router.isWide && !halfPane }
     private var focusedWide: Bool { focused && wide }
+    /// Back beside the title: upright only (open and folded have it on the rail).
+    private var showsBack: Bool { route != nil && !router.isWide && !railShown && router.canGoBack }
 
     var body: some View {
         ScrollView {
@@ -67,9 +84,9 @@ struct Page<Trailing: View, Content: View>: View {
                 VStack(alignment: .leading, spacing: spacing) { content }
             }
             .padding(.top, focusedWide ? 18 : (wide ? 16 : 18))
-            .padding(.leading, focusedWide ? 16 : (wide ? 20 : 18))
-            .padding(.trailing, focusedWide ? 8 : (wide ? 12 : 18))
-            .padding(.bottom, (wide ? 24 : 20) + barInset)
+            .padding(.leading, focusedWide ? 16 : (wide ? 20 : (railShown ? 16 : 18)))
+            .padding(.trailing, focusedWide ? 8 : (wide ? 12 : (railShown ? 8 : 18)))
+            .padding(.bottom, (wide || railShown ? 24 : 20) + barInset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.hidden)
@@ -81,7 +98,7 @@ struct Page<Trailing: View, Content: View>: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
-            if route != nil && !router.isWide && router.canGoBack {
+            if showsBack {
                 Button { withAnimation(Motion.spring) { router.back() } } label: {
                     LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
                         .foregroundStyle(Tok.text)
@@ -301,5 +318,157 @@ struct BalancedColumns: Layout {
             subviews[i].place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: cw, height: hs[i]))
             y += hs[i] + spacing
         }
+    }
+}
+
+/// The list-and-details pages (Duo5Split*: Accounts, Debt & cards and every More page).
+/// Open Duo: the header (caption, title, a short note on the right, the sibling chips) stays put;
+/// under it the list fills the left half up to the hinge and the details fill the rest, and each
+/// side scrolls on its own. Folded and upright (Fold5Split*, Up5Split*): one scroll — header,
+/// list, then details. Each item in the list is its own glass card (the page draws them).
+@MainActor
+struct SplitPage<Trailing: View, ListPart: View, DetailPart: View>: View {
+    var title: String
+    var cap: String? = nil
+    var route: Route? = nil
+    /// The grey note at the right of the title ("4 accounts").
+    var note: String? = nil
+    var spacing: CGFloat = 14
+    @ViewBuilder var trailing: Trailing
+    @ViewBuilder var list: ListPart
+    @ViewBuilder var detail: DetailPart
+    @Environment(Router.self) private var router
+    @Environment(\.barInset) private var barInset
+    @Environment(\.halfPane) private var halfPane
+    @Environment(\.railShown) private var railShown
+
+    private var wide: Bool { router.isWide && !halfPane }
+    /// Back beside the title: upright only (open and folded have it on the rail).
+    private var showsBack: Bool { route != nil && !router.isWide && !railShown && router.canGoBack }
+
+    var body: some View {
+        Group {
+            if wide { wideBody } else { narrowBody }
+        }
+        .pageBackground()
+        .foregroundStyle(Tok.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    // Open Duo: fixed header; two panes, each scrolling on its own, split on the hinge.
+    private var wideBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                header.padding(.horizontal, 4).padding(.bottom, 12)
+                if let g = route?.group { chips(g) }
+            }
+            .padding(.top, 16).padding(.leading, 20).padding(.trailing, 12).padding(.bottom, 12)
+            GeometryReader { g in
+                // The left pane ends on the hinge: half the whole screen, minus the leading inset.
+                let total: CGFloat = g.size.width + router.railReserve + g.safeAreaInsets.leading
+                let left: CGFloat = max(280, min(g.size.width - 280, total / 2 - g.safeAreaInsets.leading))
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: spacing) { list }
+                            .padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 24)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(width: left)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: spacing) { detail }
+                            .padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 24)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    // Folded and upright (Fold5SplitDebt, Up5SplitDebt): list, then details, in one column.
+    // The header has 12 below it, the chips 12 below them. Folded: 16 left, 8 before the rail.
+    private var narrowBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header.padding(.bottom, 12)
+                if let g = route?.group { chips(g).padding(.bottom, 12) }
+                VStack(alignment: .leading, spacing: spacing) {
+                    list
+                    detail
+                }
+            }
+            .padding(.top, 18)
+            .padding(.leading, railShown ? 16 : 18)
+            .padding(.trailing, railShown ? 8 : 18)
+            .padding(.bottom, (railShown ? 24 : 20) + barInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    /// Open Duo: the note (13pt) sits on the title's baseline side, 4 up from the bottom.
+    /// Folded and upright: the note is 12pt, level with the top of the title.
+    private var header: some View {
+        HStack(alignment: wide ? .bottom : .top, spacing: 12) {
+            if showsBack {
+                Button { withAnimation(Motion.spring) { router.back() } } label: {
+                    LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
+                        .foregroundStyle(Tok.text)
+                        .frame(width: 50, height: 50)
+                        .navGlass(radius: 25)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressStyle(scale: 0.94))
+                .accessibilityLabel("Back")
+                .accessibilityHint("Back to \(router.backTitle)")
+            }
+            PageTitle(cap: cap, title: title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Upright, the title sits beside the 50pt Back, centred on it.
+                .frame(minHeight: showsBack ? 50 : 0)
+            if let note {
+                if wide {
+                    Text(note).font(.geist(13)).foregroundStyle(Tok.sub).padding(.bottom, 4)
+                } else {
+                    Text(note).font(.geist(12)).foregroundStyle(Tok.sub)
+                        .multilineTextAlignment(.trailing)
+                        .padding(.top, (cap == nil ? 0 : 14) + (showsBack ? 2.5 : 0))
+                }
+            }
+            trailing
+        }
+    }
+
+    private func chips(_ g: RouteGroup) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(g.routes, id: \.self) { r in
+                    NavChip(label: r.chip, current: sameKind(r)) {
+                        if !sameKind(r) { withAnimation(Motion.spring) { router.swap(r) } }
+                    }
+                }
+            }
+            .padding(.horizontal, wide ? 4 : 2)
+        }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(g.title) pages")
+    }
+
+    private func sameKind(_ r: Route) -> Bool {
+        if case .activity = r, case .activity = route { return true }
+        return r == route
+    }
+}
+
+extension SplitPage where Trailing == EmptyView {
+    init(title: String, cap: String? = nil, route: Route? = nil, note: String? = nil, spacing: CGFloat = 14,
+         @ViewBuilder list: () -> ListPart, @ViewBuilder detail: () -> DetailPart) {
+        self.init(title: title, cap: cap, route: route, note: note, spacing: spacing,
+                  trailing: { EmptyView() }, list: list, detail: detail)
     }
 }

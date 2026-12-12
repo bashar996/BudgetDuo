@@ -4,15 +4,16 @@ import UIKit
 /// Today. Open Duo (Duo5Home): the coins, numbers and Log spending are the still scene on the
 /// left half (OverviewScene, below); this view is the right half's cards, scrolling on their
 /// own: settle up (hold to settle), Spent today, Coming up (hold to pay), This month and
-/// Insights, with Start here and the invite on top until they're done. Folded, upright and
-/// ordinary iPhones (Cover5): the room with the coins, Safe to spend / Spent and Log spending,
-/// the next bill (hold to pay), then the same cards in one column.
+/// Insights, with Start here and the invite on top until they're done. Folded and ordinary
+/// iPhones (Cover5, the slim rail on the right) and upright: the room with the coins, Safe to
+/// spend / Spent and Log spending, the next bill (hold to pay), then the same cards in one column.
 @MainActor
 struct TodayView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
     @Environment(\.barInset) private var barInset
+    @Environment(\.railShown) private var railShown
     /// Bills paid from this screen, kept in the list (as "Paid", tap to undo) until you leave.
     @State private var justPaid: Set<String> = []
     /// The settle-up recorded from this screen (tap the done button to undo).
@@ -47,31 +48,40 @@ struct TodayView: View {
 
     // MARK: Folded (Cover5)
 
-    /// The cover's 466×678 board, scaled to the phone's width (vertical positions follow the
-    /// same scale, kept between 0.8 and 1.1 so nothing crowds or drifts apart).
+    /// The cover's 466×678 board (the whole screen, the rail's strip included), scaled to the
+    /// screen's width; vertical positions follow the same scale, kept between 0.8 and 1.1 so
+    /// nothing crowds or drifts apart. With the rail (Cover5) the page is the screen less the
+    /// rail's 72pt, and the room runs on behind the rail. Upright (no rail) the room is the
+    /// earlier, symmetric cover across the full width.
     private func folded(_ L: Ledger) -> some View {
         GeometryReader { g in
             let w: CGFloat = g.size.width
+            let screen: CGFloat = w + (railShown ? ShellRail.foldedReserve : 0)
             let top: CGFloat = g.safeAreaInsets.top
-            let sy: CGFloat = min(1.1, max(0.8, w / 466))
+            let sx: CGFloat = screen / 466
+            let sy: CGFloat = min(1.1, max(0.8, sx))
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    TodayCover(L: L, width: w, sy: sy)
+                    TodayCover(L: L, width: w, sx: sx, sy: sy, rail: railShown)
                     VStack(alignment: .leading, spacing: 14) {
                         nextBill(L)
                         setupCards(L)
                         cards(L, folded: true)
                     }
-                    .padding(.horizontal, 16)
+                    // Cover5: the card from 16 to 80 off the right edge (8 before the rail).
+                    .padding(.leading, 16)
+                    .padding(.trailing, railShown ? 8 : 16)
                 }
                 .padding(.bottom, 24 + barInset)
-                .background(alignment: .top) {
-                    TodayBackdrop(kind: .cover, lead: top)
-                        .frame(width: w, height: 678 * sy + top)
+                .background(alignment: .topLeading) {
+                    TodayBackdrop(kind: railShown ? .coverRail : .cover, lead: top)
+                        .frame(width: screen, height: 678 * sy + top)
                         .offset(y: -top)
                 }
             }
             .scrollIndicators(.hidden)
+            // The room carries on behind the rail (the scroll view would cut it at the page's edge).
+            .scrollClipDisabled(railShown)
             .background(Tok.bg.ignoresSafeArea())
         }
         // The scroll view reaches up under the status bar (it still insets its content by it),
@@ -695,39 +705,52 @@ private struct TodayStartHere: View {
 
 // MARK: - Folded: the cover
 
-/// The top of folded Today (Cover5, 466 wide; positions scaled by `sy`): the two-ring mark,
-/// "Twofold" 20 semibold, "Today · 19 days left", the streak in a glass pill; the coins on
-/// their pedestal; Safe to spend and Spent at 330; Log spending at 410. 482 tall: the next
-/// bill's card follows. The room itself is drawn behind the scroll content (TodayBackdrop).
+/// The top of folded Today (Cover5, 466 wide; positions scaled by `sx` across and `sy` down):
+/// the two-ring mark, "Twofold" 20 semibold, "Today · 19 days left", the streak in a glass
+/// pill; the coins on their pedestal; Safe to spend and Spent at 330; Log spending at 410. 482
+/// tall: the next bill's card follows. The room itself is drawn behind the scroll content
+/// (TodayBackdrop). With the rail the room is 400 of the 466 (coins centred at 200), the
+/// numbers and Log spending are centred in the 394 left of the rail and the header ends 84 from
+/// the right; without it (upright) everything is centred in the page.
 @MainActor
 private struct TodayCover: View {
     var L: Ledger
+    /// The page's width (the screen less the rail's strip, when it shows).
     var width: CGFloat
+    var sx: CGFloat
     var sy: CGFloat
+    var rail: Bool
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
 
     var body: some View {
         let w = width
-        let k = min(w / 466, sy)
-        ZStack(alignment: .top) {
+        let k = min(sx, sy)
+        // Where the coins stand, and the band the numbers and Log spending centre in.
+        let coinX: CGFloat = rail ? 200 * sx : w / 2
+        let band: CGFloat = rail ? 394 * sx : w
+        ZStack(alignment: .topLeading) {
             TodayCoinGlow()
                 .frame(width: 192 * k, height: 58 * k)
-                .position(x: w / 2, y: 289 * sy)
+                .position(x: coinX, y: 289 * sy)
             TodayCoinShadow()
                 .frame(width: 134 * k, height: 13 * k)
-                .position(x: w / 2, y: 300.5 * sy)
+                .position(x: coinX, y: 300.5 * sy)
             CoinPair(width: 230 * k)
-                .position(x: w / 2, y: 250.5 * sy)
+                .position(x: coinX, y: 250.5 * sy)
             header
-                .padding(.horizontal, 22)
+                .padding(.leading, 22)
+                .padding(.trailing, rail ? 12 : 22)
                 .padding(.top, 20)
+                .frame(width: w, alignment: .leading)
             numbers
+                .frame(width: band)
                 .padding(.top, 330 * sy)
             TodayLogButton(L: L, large: false)
+                .frame(width: band)
                 .padding(.top, 410 * sy)
         }
-        .frame(width: w, height: 482 * sy, alignment: .top)
+        .frame(width: w, height: 482 * sy, alignment: .topLeading)
     }
 
     private var header: some View {
@@ -736,10 +759,12 @@ private struct TodayCover: View {
         let n = ShellActions.streak(L)
         return HStack(spacing: 10) {
             TwofoldMark(width: 28)
+            // "Twofold" 20/600 on a 20pt line, the note 3pt under it.
             VStack(alignment: .leading, spacing: 3) {
                 Text("Twofold").font(.geist(20, .semibold)).foregroundStyle(Tok.text)
+                    .lineBox(1, size: 20)
                     .accessibilityAddTraits(.isHeader)
-                Text(line).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
+                Text(line).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(2)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if n > 0 {
@@ -849,8 +874,10 @@ struct OverviewScene: View {
         let cap: String = "\(L.monthName) · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left"
         return HStack(alignment: .center, spacing: 10) {
             TwofoldMark()
+            // "Twofold" 24/600 on a 24pt line (Duo5Home), the note 4pt under it.
             VStack(alignment: .leading, spacing: 4) {
                 Text("Twofold").font(.geist(24, .semibold)).tracking(em: -0.02, size: 24).foregroundStyle(Tok.text)
+                    .lineBox(1, size: 24)
                     .accessibilityAddTraits(.isHeader)
                 Text(cap).font(.geist(12)).foregroundStyle(Tok.sub)
             }

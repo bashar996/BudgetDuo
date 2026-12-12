@@ -4,11 +4,14 @@ import UniformTypeIdentifiers
 
 // MARK: - Settings
 
-/// As on Duo5MoreSettings (+Paper): the household card (names and currency, budget style,
-/// rollover, month start day, the default split) and the Look card (look and accent, this phone
-/// only; coach tips, the invite code, first-time setup), in the boards' two balanced columns,
-/// then the footnote. Not on the board, in its row patterns: the cash cushion (last row of the
-/// household card) and a small card with Sign out and Leave this budget (before the footnote).
+/// Settings as the list-and-details page (Duo5SplitSettings, Fold5Split, Up5Split). The list:
+/// who's signed in, then Looks (look and accent, budget style), Money (month start, split,
+/// currency, cash cushion), Together (invite code, names, first-time setup) and This phone
+/// (sign out, leave this budget). The details: for the summary, who and the currency with the
+/// Roll over and Coach tips switches; for each item its value and the chips, stepper, editor or
+/// buttons that change it. Look and accent are this phone's; the rest is shared. Shown as a
+/// sheet (`showBack == false`) it lays out in one column with no sibling chips, and links close
+/// it first.
 @MainActor
 struct SettingsView: View {
     /// False when shown as a sheet (the `.settings` form): no sibling chips, and links close it first.
@@ -17,26 +20,34 @@ struct SettingsView: View {
     @Environment(Session.self) private var session
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.halfPane) private var halfPane
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var nameA = ""
     @State private var nameB = ""
-    @State private var currency = "AED"
     @State private var loaded = false
-    @State private var editingNames = false
-    @State private var showSetup = false
     @State private var confirmLeave = false
+    @State private var copied = false
+    @State private var sel: SetItem?
+    @State private var jump = 0
+
+    private var wide: Bool { router.isWide && !halfPane && showBack }
 
     var body: some View {
-        let L = store.ledger()
-        Page(title: "Settings", cap: "More", route: showBack ? Route.settings : nil) {
-            ColumnFlow {
-                if let L { householdCard(L).rise(0) }
-                lookCard(L).rise(1)
-                accountCard.rise(2)
-                Text("The same settings show on iPad and on Tandem for desktop.")
-                    .font(.geist(12)).foregroundStyle(Tok.sub).padding(.horizontal, 4)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        Group {
+            if let L = store.ledger() {
+                ScrollViewReader { proxy in
+                    SplitPage(title: "Settings", cap: "More", route: showBack ? Route.settings : nil,
+                              note: "Names, currency, Night or Paper", spacing: 0) {
+                        listPane(L)
+                    } detail: {
+                        detailPane(L)
+                    }
+                    .onChange(of: jump) { _, _ in
+                        withAnimation(Motion.pick(reduce)) { proxy.scrollTo(MpAnchor.detail, anchor: .top) }
+                    }
+                }
+                // As a sheet: one column, whatever the width.
+                .environment(\.halfPane, showBack ? halfPane : true)
             }
         }
         .confirmationDialog("Leave this budget on this phone?", isPresented: $confirmLeave, titleVisibility: .visible) {
@@ -47,118 +58,166 @@ struct SettingsView: View {
         .onAppear { loadNames() }
     }
 
+    private func pick(_ item: SetItem?) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            sel = (item != nil && sel == item) ? nil : item
+        }
+        if !wide { jump += 1 }
+        if item == .names { loaded = false; loadNames() }
+    }
+
     private func loadNames() {
         guard !loaded, let h = store.household else { return }
-        nameA = h.nameA; nameB = h.nameB; currency = h.currency; loaded = true
+        nameA = h.nameA; nameB = h.nameB; loaded = true
     }
 
     private var namesValid: Bool {
         !nameA.trimmingCharacters(in: .whitespaces).isEmpty && !nameB.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    /// The board's row arrow ("›", 15pt, soft).
-    private var arrow: some View {
-        Text("›").font(.geist(15)).foregroundStyle(Tok.sub).accessibilityHidden(true)
+    // MARK: List
+
+    private func listPane(_ L: Ledger) -> some View {
+        let h = L.household
+        let steps = L.setupSteps
+        let done = steps.filter(\.done).count
+        let partner: String = store.me == .b ? h.nameA : h.nameB
+        let note: String = store.partnerJoined ? "Shared with \(partner) · \(syncWord)" : "Waiting for \(partner) to join"
+        return VStack(alignment: .leading, spacing: 0) {
+            MpOverviewCard(cap: "Signed in as", big: L.name(store.me), note: note, selected: sel == nil) { pick(nil) }
+                .rise(0)
+            MpGroupHead(title: "Looks")
+            item(.look, "🌗", "Look", Look.shared.mode.title + " · " + Look.shared.accent.title, 1)
+            item(.style, "🧮", "Budget style", h.budgetStyle ?? "Zero-based", 2)
+            MpGroupHead(title: "Money")
+            item(.month, "📆", "Month starts on", setOrdinal(Period.clamp(h.cycleStart)), 3)
+            item(.split, "➗", "Split", splitLabel(h), 4)
+            item(.currency, "💱", "Currency", h.currency, 5)
+            item(.cushion, "🛟", "Cash cushion", Money(currency: h.currency).f(h.cushion ?? 5000), 5)
+            MpGroupHead(title: "Together")
+            item(.invite, "🔗", "Invite code", store.householdId, 5)
+            item(.names, "👥", "Names", "\(h.nameA) and \(h.nameB)", 5)
+            item(.setup, "🧭", "First-time setup", "\(done) of \(steps.count) done", 5)
+            MpGroupHead(title: "This phone")
+            item(.signOut, "🚪", "Sign out", "Your budget stays as it is", 5)
+            item(.leave, "👋", "Leave this budget", "Asks first. Nothing is deleted.", 5)
+            Text("The same settings show on iPad and on Tandem for desktop.")
+                .font(.geist(12)).foregroundStyle(Tok.sub).padding(.horizontal, 4).padding(.top, 4)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
-    // MARK: Household (shared)
+    private func item(_ id: SetItem, _ icon: String, _ title: String, _ sub: String, _ k: Int) -> some View {
+        MpItemCard(icon: icon, title: title, sub: sub, selected: sel == id) { pick(id) }
+            .rise(k)
+    }
 
-    private func householdCard(_ L: Ledger) -> some View {
-        let h = L.household
-        return VStack(alignment: .leading, spacing: 0) {
-            namesRows(h)
-            styleRow(h)
-            SwitchRow(title: "Roll over what’s left", sub: "Unspent budget moves to next month",
-                      isOn: Binding(get: { h.rollover ?? false }, set: { store.updateHousehold(["rollover": $0]) }))
-            cycleRow(Period.clamp(h.cycleStart))
-            Button { goUsTwo() } label: {
-                ListRow(title: "Default split", sub: "Set in Us two", trailing: {
-                    Text("\(splitLabel(h)) ›").font(.geist(15)).foregroundStyle(Tok.sub).lineLimit(1)
-                })
+    private var syncWord: String {
+        store.offline ? "offline" : store.syncing ? "syncing" : "synced"
+    }
+
+    // MARK: Details
+
+    private func detailPane(_ L: Ledger) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !wide {
+                MpDetailTitle(cap: "Settings", title: sel?.title ?? "Overview")
             }
-            .buttonStyle(.press)
-            .accessibilityHint("Opens Us two")
-            cushionRow(h)
+            switch sel {
+            case .none: overviewDetail(L)
+            case .look?: lookDetail
+            case .style?: styleDetail(L)
+            case .month?: monthDetail(L)
+            case .split?: splitDetail(L)
+            case .currency?: currencyDetail(L)
+            case .cushion?: cushionDetail(L)
+            case .invite?: inviteDetail(L)
+            case .names?: namesDetail(L)
+            case .setup?: setupDetail(L)
+            case .signOut?: signOutDetail
+            case .leave?: leaveDetail
+            }
         }
-        .glassCard(vertical: 8, horizontal: 18)
+        .id(MpAnchor.detail)
     }
 
     @ViewBuilder
-    private func namesRows(_ h: Household) -> some View {
-        Button { toggleNames(h) } label: {
-            ListRow(title: "Names", sub: "\(h.nameA) and \(h.nameB)", first: true, trailing: {
-                Text(editingNames ? "Close" : "Edit").font(.geist(15)).foregroundStyle(Tok.sub)
-            })
+    private func overviewDetail(_ L: Ledger) -> some View {
+        let h = L.household
+        let partner: String = store.me == .b ? h.nameA : h.nameB
+        MpHeadCard(icon: "⚙️", title: "Settings", sub: "The same on Tandem for desktop",
+                   bigCap: "Signed in as", big: L.name(store.me),
+                   facts: [MpFact(label: store.partnerJoined ? "Shared with" : "Waiting for", value: partner),
+                           MpFact(label: "Currency", value: h.currency)])
+            .rise(0)
+        MpRowsCard(title: "Small things") {
+            SwitchRow(title: "Roll over what’s left", sub: "Unspent budget moves to next month",
+                      isOn: Binding(get: { h.rollover ?? false }, set: { store.updateHousehold(["rollover": $0]) }), first: true)
+            SwitchRow(title: "Coach tips", sub: "Short tips on Today",
+                      isOn: Binding(get: { h.coachTips ?? true }, set: { store.updateHousehold(["coachTips": $0]) }))
         }
-        .buttonStyle(.press)
-        .accessibilityHint(editingNames ? "Closes without saving" : "Edits your names and the currency")
-        Button { if !editingNames { toggleNames(h) } } label: {
-            ListRow(title: "Currency", trailing: {
-                Text(h.currency).font(.geist(15)).foregroundStyle(Tok.text)
-            })
-        }
-        .buttonStyle(.press)
-        if editingNames { namesEditor }
+        .rise(1)
     }
 
-    private func toggleNames(_ h: Household) {
-        if !editingNames { nameA = h.nameA; nameB = h.nameB; currency = h.currency; loaded = true }
-        withAnimation(Motion.pick(reduce, Motion.quick)) { editingNames.toggle() }
-    }
-
-    private var namesEditor: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            GlassField(placeholder: "Partner who started the budget", text: $nameA)
-                .accessibilityLabel("Partner who started the budget")
-            GlassField(placeholder: "Partner who joined", text: $nameB)
-                .accessibilityLabel("Partner who joined")
-            Cap("Currency").padding(.top, 6)
-            FlowRow(spacing: 6) {
-                ForEach(Catalog.currencies, id: \.self) { c in
-                    Chip(c, on: currency == c, height: 34, fontSize: 13, hPad: 12) { currency = c }
+    /// Look and accent: this phone only.
+    @ViewBuilder
+    private var lookDetail: some View {
+        let look = Look.shared
+        MpHeadCard(icon: "🌗", title: "Look", sub: "Night, Paper or match my iPhone · this phone only",
+                   bigCap: "Now", big: look.mode.title)
+            .rise(0)
+        VStack(alignment: .leading, spacing: 0) {
+            Cap("Look")
+            FlowRow(spacing: 8) {
+                ForEach(LookMode.allCases) { m in
+                    Chip(m.title, on: look.mode == m, compact: true) {
+                        withAnimation(Motion.fade) { look.setMode(m) }
+                    }
                 }
             }
-            GlowButton("Save names and currency", kind: .primary, full: true) {
-                store.updateSettings(nameA: nameA.trimmingCharacters(in: .whitespaces),
-                                     nameB: nameB.trimmingCharacters(in: .whitespaces), currency: currency)
-                withAnimation(Motion.pick(reduce, Motion.quick)) { editingNames = false }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Look")
+            Text(look.mode.note).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 10)
+                .fixedSize(horizontal: false, vertical: true)
+            Cap("Accent").padding(.top, 16)
+            FlowRow(spacing: 8) {
+                ForEach(Accent.allCases) { a in
+                    Chip(a.title, on: look.accent == a, compact: true) {
+                        withAnimation(Motion.fade) { look.setAccent(a) }
+                    }
+                }
             }
-            .disabled(!namesValid)
-            .padding(.top, 6)
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Accent colour")
         }
-        .padding(.vertical, 10)
-        .overlay(alignment: .top) { Hairline() }
-    }
-
-    /// Budget style with its chips (34pt, 13pt, 12pt sides) on the row's right, as on the board;
-    /// when the three don't fit beside the title they wrap under it.
-    private func styleRow(_ h: Household) -> some View {
-        let style = h.budgetStyle ?? "Zero-based"
-        let title = Text("Budget style").font(.geist(15)).foregroundStyle(Tok.text)
-        return ViewThatFits(in: .horizontal) {
-            HStack(spacing: 12) {
-                title.frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 6) { styleChips(style) }
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                title
-                FlowRow(spacing: 6) { styleChips(style) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 7)
-        .frame(minHeight: 50)
-        .overlay(alignment: .top) { Hairline() }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Budget style")
+        .glassCard()
+        .rise(1)
     }
 
     @ViewBuilder
-    private func styleChips(_ style: String) -> some View {
-        ForEach(Household.budgetStyles, id: \.self) { v in
-            Chip(v, on: style == v, height: 34, fontSize: 13, hPad: 12) { store.updateHousehold(["budgetStyle": v]) }
-                .accessibilityHint(styleNote(v))
+    private func styleDetail(_ L: Ledger) -> some View {
+        let style = L.household.budgetStyle ?? "Zero-based"
+        MpHeadCard(icon: "🧮", title: "Budget style", sub: "How the month is planned", bigCap: "Now", big: style)
+            .rise(0)
+        VStack(alignment: .leading, spacing: 0) {
+            Cap("Style")
+            FlowRow(spacing: 8) {
+                ForEach(Household.budgetStyles, id: \.self) { v in
+                    Chip(v, on: style == v, compact: true) { store.updateHousehold(["budgetStyle": v]) }
+                        .accessibilityHint(styleNote(v))
+                }
+            }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Budget style")
+            Text(styleNote(style) + " The blend on Budget works with any of them.")
+                .font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 10)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .glassCard()
+        .rise(1)
     }
 
     private func styleNote(_ style: String) -> String {
@@ -168,20 +227,29 @@ struct SettingsView: View {
     }
 
     /// Month starts on the 1st…28th (shared through the household document as the integer
-    /// `cycleStart`, 1–28). The budget month it gives is read out to VoiceOver.
-    private func cycleRow(_ cycle: Int) -> some View {
+    /// `cycleStart`, 1–28).
+    @ViewBuilder
+    private func monthDetail(_ L: Ledger) -> some View {
+        let cycle = Period.clamp(L.household.cycleStart)
         let current = Period(containing: DateKit.iso(Date()), start: cycle)
-        let hint: String = "This budget month: " + current.rangeLabel
-        return ListRow(title: "Month starts on the", trailing: {
-            MoStepper(value: setOrdinal(cycle), less: "Earlier day", more: "Later day",
+        MpHeadCard(icon: "📆", title: "Month starts on", sub: "Your payday", bigCap: "Now", big: setOrdinal(cycle))
+            .rise(0)
+        VStack(alignment: .leading, spacing: 0) {
+            MpStepper(label: "Payday", value: setOrdinal(cycle), less: "Earlier day", more: "Later day",
                       canLess: cycle > 1, canMore: cycle < 28,
                       onLess: { setCycle(cycle - 1) }, onMore: { setCycle(cycle + 1) })
-        })
-        .accessibilityLabel("Budget month starts on the")
-        .accessibilityValue("\(setOrdinal(cycle)). \(hint)")
-        .accessibilityAdjustableAction { dir in
-            if dir == .increment { setCycle(cycle + 1) } else if dir == .decrement { setCycle(cycle - 1) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Budget month starts on the")
+                .accessibilityValue("\(setOrdinal(cycle)). This budget month: \(current.rangeLabel)")
+                .accessibilityAdjustableAction { dir in
+                    if dir == .increment { setCycle(cycle + 1) } else if dir == .decrement { setCycle(cycle - 1) }
+                }
+            Text("Budgets and reports follow this day. This month runs \(current.rangeLabel).")
+                .font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .glassCard()
+        .rise(1)
     }
 
     private func setCycle(_ day: Int) {
@@ -190,121 +258,137 @@ struct SettingsView: View {
         store.updateHousehold(["cycleStart": d])
     }
 
-    private func cushionRow(_ h: Household) -> some View {
-        let cushion = h.cushion ?? 5000
-        let money = Money(currency: h.currency)
-        return ListRow(title: "Cash cushion", sub: "Plan ahead warns below this", trailing: {
-            MoStepper(value: money.num(cushion), less: "Less", more: "More",
-                      canLess: cushion > 0, canMore: true,
-                      onLess: { store.updateHousehold(["cushion": max(0, cushion - 500)]) },
-                      onMore: { store.updateHousehold(["cushion": cushion + 500]) })
-        })
-        .accessibilityLabel("Cash cushion")
-        .accessibilityValue(money.f(cushion))
-        .accessibilityAdjustableAction { dir in
-            if dir == .increment { store.updateHousehold(["cushion": cushion + 500]) }
-            else if dir == .decrement { store.updateHousehold(["cushion": max(0, cushion - 500)]) }
-        }
-    }
-
-    private func splitLabel(_ h: Household) -> String {
-        if (h.splitMode ?? "One joint pot") == "One joint pot" { return "Joint pot" }
-        let rule = h.splitRule ?? "50/50"
-        if rule == "Custom" {
-            let a = Int(min(100, max(0, h.splitPct ?? 50)).rounded())
-            return "\(a)/\(100 - a)"
-        }
-        return rule
-    }
-
-    // MARK: Look (this phone), tips, invite, setup
-
-    private func lookNote(_ m: LookMode) -> String {
-        m == .match ? "Follows the iPhone’s Light and Dark setting, so it switches at sunset if you use Automatic" : m.note
-    }
-
-    private func lookCard(_ L: Ledger?) -> some View {
-        let look = Look.shared
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Look").font(.geist(15)).foregroundStyle(Tok.text)
-                Text(lookNote(look.mode)).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 3)
-                    .fixedSize(horizontal: false, vertical: true)
-                FlowRow(spacing: 6) {
-                    ForEach(LookMode.allCases) { m in
-                        Chip(m.title, on: look.mode == m, height: 36, fontSize: 13, hPad: 14) {
-                            withAnimation(Motion.fade) { look.setMode(m) }
-                        }
-                    }
-                }
-                .padding(.top, 10)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Look")
-            }
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 12) {
-                Text("Accent").font(.geist(15)).foregroundStyle(Tok.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    ForEach(Accent.allCases) { a in
-                        Swatch(colors: [Color(hex: a.night.0), Color(hex: a.night.1)], on: look.accent == a,
-                               label: a.title, size: 28) {
-                            withAnimation(Motion.fade) { look.setAccent(a) }
-                        }
-                    }
-                }
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Accent colour")
-            }
-            .padding(.vertical, 7)
-            .frame(minHeight: 50)
-            .overlay(alignment: .top) { Hairline() }
-            if let L { tipsInviteSetup(L) }
-        }
-        .glassCard(vertical: 8, horizontal: 18)
+    @ViewBuilder
+    private func splitDetail(_ L: Ledger) -> some View {
+        MpHeadCard(icon: "➗", title: "Split", sub: "How shared costs divide", bigCap: "Now",
+                   big: L.settleUp.split ? L.settleUp.rule : "One pot")
+            .rise(0)
+        Button("Change it in Us two") { goUsTwo() }
+            .buttonStyle(FlowPillStyle(height: 40, fontSize: 14, hPad: 16))
+            .accessibilityHint("Opens Us two")
+            .rise(1)
     }
 
     @ViewBuilder
-    private func tipsInviteSetup(_ L: Ledger) -> some View {
-        let tips = L.household.coachTips ?? true
-        let steps = L.setupSteps
-        let done = steps.filter(\.done).count
-        SwitchRow(title: "Coach tips", sub: "Short tips on Today",
-                  isOn: Binding(get: { tips }, set: { store.updateHousehold(["coachTips": $0]) }))
-        Button { goUsTwo() } label: {
-            ListRow(title: "Invite code", sub: store.householdId, trailing: { arrow })
+    private func currencyDetail(_ L: Ledger) -> some View {
+        let h = L.household
+        MpHeadCard(icon: "💱", title: "Currency", sub: "Shown everywhere", bigCap: "Now", big: h.currency)
+            .rise(0)
+        VStack(alignment: .leading, spacing: 0) {
+            Cap("Currency")
+            FlowRow(spacing: 8) {
+                ForEach(Catalog.currencies, id: \.self) { c in
+                    Chip(c, on: h.currency == c, compact: true) {
+                        store.updateSettings(nameA: h.nameA, nameB: h.nameB, currency: c)
+                    }
+                }
+            }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Currency")
         }
-        .buttonStyle(.press)
-        .accessibilityHint(store.partnerJoined ? "You’re both in. Opens Us two, with Copy and Share"
-                                               : "Your partner joins with this code. Opens Us two, with Copy and Share")
-        Button { withAnimation(Motion.pick(reduce, Motion.quick)) { showSetup.toggle() } } label: {
-            ListRow(title: "Run first-time setup again", trailing: {
-                arrow.rotationEffect(.degrees(showSetup ? 90 : 0))
-            })
-        }
-        .buttonStyle(.press)
-        .accessibilityValue("Start here steps, \(done) of \(steps.count) done. " + (showSetup ? "Open" : "Closed"))
-        if showSetup { setupSteps(L) }
+        .glassCard()
+        .rise(1)
     }
 
-    /// The Start here steps (the Joining board's rows: ✓ or ○, then the step), each opening
-    /// what it needs.
-    private func setupSteps(_ L: Ledger) -> some View {
+    @ViewBuilder
+    private func cushionDetail(_ L: Ledger) -> some View {
+        let cushion = L.household.cushion ?? 5000
+        let money = Money(currency: L.household.currency)
+        MpHeadCard(icon: "🛟", title: "Cash cushion", sub: "Plan ahead warns below this", bigCap: "Now", big: money.f(cushion))
+            .rise(0)
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(L.setupSteps.enumerated()), id: \.offset) { k, st in
+            MpStepper(label: "Cushion", value: money.num(cushion), less: "Less", more: "More",
+                      canLess: cushion > 0, canMore: true,
+                      onLess: { setCushion(cushion - 500) }, onMore: { setCushion(cushion + 500) })
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Cash cushion")
+                .accessibilityValue(money.f(cushion))
+                .accessibilityAdjustableAction { dir in
+                    if dir == .increment { setCushion(cushion + 500) } else if dir == .decrement { setCushion(cushion - 500) }
+                }
+            Text("Plan ahead shows a warning when the next 30 days would take your money below this.")
+                .font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .glassCard()
+        .rise(1)
+    }
+
+    private func setCushion(_ v: Double) {
+        store.updateHousehold(["cushion": max(0, v)])
+    }
+
+    @ViewBuilder
+    private func inviteDetail(_ L: Ledger) -> some View {
+        MpHeadCard(icon: "🔗", title: "Invite code", sub: "For a new phone or partner",
+                   bigCap: "Code", big: copied ? "Copied" : store.householdId)
+            .rise(0)
+        FlowRow(spacing: 8) {
+            Button(copied ? "Copied" : "Copy code") { copyCode() }
+                .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                .accessibilityLabel(copied ? "Invite code copied" : "Copy the invite code")
+            // The code is the household's id and can't be changed: Share instead of New code.
+            ShareLink(item: "Join our budget on Twofold with this code: \(store.householdId)") { Text("Share") }
+                .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                .accessibilityLabel("Share the invite")
+        }
+        .rise(1)
+    }
+
+    private func copyCode() {
+        UIPasteboard.general.string = store.householdId
+        copied = true
+        Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            copied = false
+        }
+    }
+
+    @ViewBuilder
+    private func namesDetail(_ L: Ledger) -> some View {
+        let h = L.household
+        MpHeadCard(icon: "👥", title: "Names", sub: "How you show to each other", bigCap: "Now", big: "\(h.nameA) and \(h.nameB)")
+            .rise(0)
+        VStack(alignment: .leading, spacing: 8) {
+            Cap("Names").padding(.bottom, 4)
+            GlassField(placeholder: "Partner who started the budget", text: $nameA)
+                .accessibilityLabel("Partner who started the budget")
+            GlassField(placeholder: "Partner who joined", text: $nameB)
+                .accessibilityLabel("Partner who joined")
+            GlowButton("Save names", kind: .primary, full: true) {
+                store.updateSettings(nameA: nameA.trimmingCharacters(in: .whitespaces),
+                                     nameB: nameB.trimmingCharacters(in: .whitespaces), currency: h.currency)
+            }
+            .disabled(!namesValid)
+            .padding(.top, 6)
+        }
+        .glassCard()
+        .rise(1)
+    }
+
+    /// The Start here steps (✓ or ○, then the step), each opening what it needs.
+    @ViewBuilder
+    private func setupDetail(_ L: Ledger) -> some View {
+        let steps = L.setupSteps
+        let done = steps.filter(\.done).count
+        MpHeadCard(icon: "🧭", title: "First-time setup", sub: "Run the Start here steps again",
+                   bigCap: "Done", big: "\(done) of \(steps.count)", bigColor: done == steps.count ? Tok.cap : Tok.text)
+            .rise(0)
+        MpRowsCard(title: "Start here") {
+            ForEach(Array(steps.enumerated()), id: \.offset) { k, st in
                 Button { runStep(k, L) } label: {
-                    ListRow(title: st.title, sub: st.done ? "Done" : nil) {
+                    ListRow(title: st.title, sub: st.done ? "Done" : nil, first: k == 0) {
                         Text(st.done ? "✓" : "○").font(.geist(15)).foregroundStyle(Tok.text)
                             .frame(width: 22, alignment: .leading)
                     } trailing: {
-                        arrow
+                        Text("›").font(.geist(15)).foregroundStyle(Tok.sub).accessibilityHidden(true)
                     }
                 }
-                .buttonStyle(.press)
+                .buttonStyle(PressStyle(scale: 0.98))
             }
         }
-        .padding(.leading, 10)
+        .rise(1)
     }
 
     /// Opens what each Start here step needs.
@@ -321,6 +405,37 @@ struct SettingsView: View {
         }
     }
 
+    @ViewBuilder
+    private var signOutDetail: some View {
+        MpHeadCard(icon: "🚪", title: "Sign out", sub: "This phone only", bigCap: "Signed in as",
+                   big: store.ledger().map { $0.name(store.me) } ?? "")
+            .rise(0)
+        Button("Sign out") { session.signOut() }
+            .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+            .rise(1)
+    }
+
+    @ViewBuilder
+    private var leaveDetail: some View {
+        MpHeadCard(icon: "👋", title: "Leave this budget", sub: "This phone stops showing it",
+                   bigCap: "Nothing is deleted", big: "Join again any time")
+            .rise(0)
+        Button("Leave this budget") { confirmLeave = true }
+            .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+            .accessibilityHint("Asks first. You can join again with the invite code.")
+            .rise(1)
+    }
+
+    private func splitLabel(_ h: Household) -> String {
+        if (h.splitMode ?? "One joint pot") == "One joint pot" { return "Joint pot" }
+        let rule = h.splitRule ?? "50/50"
+        if rule == "Custom" {
+            let a = Int(min(100, max(0, h.splitPct ?? 50)).rounded())
+            return "\(a)/\(100 - a)"
+        }
+        return rule
+    }
+
     /// Us two holds the split and the invite code with Copy and Share.
     private func goUsTwo() {
         if showBack {
@@ -330,21 +445,26 @@ struct SettingsView: View {
             router.go(.more, .us)
         }
     }
+}
 
-    // MARK: Sign out, leave (not on the board: its list-card rows)
+/// The items in Settings' list.
+private enum SetItem: Hashable {
+    case look, style, month, split, currency, cushion, invite, names, setup, signOut, leave
 
-    private var accountCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button { session.signOut() } label: {
-                ListRow(title: "Sign out", first: true, trailing: { arrow })
-            }
-            .buttonStyle(.press)
-            Button { confirmLeave = true } label: {
-                ListRow(title: "Leave this budget", sub: "Asks first. Nothing is deleted.", trailing: { arrow })
-            }
-            .buttonStyle(.press)
+    var title: String {
+        switch self {
+        case .look: return "Look"
+        case .style: return "Budget style"
+        case .month: return "Month starts on"
+        case .split: return "Split"
+        case .currency: return "Currency"
+        case .cushion: return "Cash cushion"
+        case .invite: return "Invite code"
+        case .names: return "Names"
+        case .setup: return "First-time setup"
+        case .signOut: return "Sign out"
+        case .leave: return "Leave this budget"
         }
-        .glassCard(vertical: 8, horizontal: 18)
     }
 }
 
@@ -365,9 +485,9 @@ private func setOrdinal(_ n: Int) -> String {
     return "\(n)\(suffix)"
 }
 
-/// Round − and + with the value between (Settings steppers, Us two's custom split), as the
-/// board's month-start row: 36pt glass circles (".gg.rb", the − and + in 16pt 600), 8pt apart
-/// from the value (15pt 600, at least 34pt wide).
+/// Round − and + with the value between (kept for other screens), as the old month-start
+/// row: 36pt glass circles (".gg.rb", the − and + in 16pt 600), 8pt apart from the value
+/// (15pt 600, at least 34pt wide).
 struct MoStepper: View {
     var value: String
     var less: String

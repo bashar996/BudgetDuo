@@ -2,23 +2,60 @@ import SwiftUI
 import CoreGraphics
 
 /// Which board the Today backdrop copies: the open Duo's left half (Duo5Home "Overview",
-/// 445×626) or the folded cover screen (Cover5, 466×678). Same room, slightly different walls.
+/// 445×626), the folded cover with the slim rail (Cover5, 466×678: the room drawn 400 wide,
+/// the rail's strip on its right) or the cover without a rail (upright: the earlier Cover5,
+/// 466×678, the room the full width). Same room, slightly different walls.
 enum TodaySceneKind {
-    case duo, cover
+    case duo, cover, coverRail
 
     /// The board's frame, in points.
     var box: CGSize { self == .duo ? CGSize(width: 445, height: 626) : CGSize(width: 466, height: 678) }
     /// Where the green glow sits (fraction of the height): `radial-gradient(55% 40% at 50% 40%)`.
     var glowY: CGFloat { self == .duo ? 0.40 : 0.31 }
     /// The stars' box (`.stars`).
-    var stars: CGRect { self == .duo ? CGRect(x: 111, y: 0, width: 222, height: 280) : CGRect(x: 116, y: 0, width: 233, height: 234) }
+    var stars: CGRect {
+        switch self {
+        case .duo: return CGRect(x: 111, y: 0, width: 222, height: 280)
+        case .cover: return CGRect(x: 116, y: 0, width: 233, height: 234)
+        case .coverRail: return CGRect(x: 100, y: 0, width: 200, height: 234)
+        }
+    }
     /// The fade to the page colour at the bottom: its height.
     var fade: CGFloat { self == .duo ? 256 : 366 }
     /// The pedestal's top edge light (`<ellipse>`): centre and radii.
-    var rim: (cx: CGFloat, cy: CGFloat, rx: CGFloat) { self == .duo ? (222.5, 351, 131) : (233, 293, 137) }
+    var rim: (cx: CGFloat, cy: CGFloat, rx: CGFloat) {
+        switch self {
+        case .duo: return (222.5, 351, 131)
+        case .cover: return (233, 293, 137)
+        case .coverRail: return (200, 293, 118)
+        }
+    }
     /// The walls' gradient width and the pedestal's gradient top / bottom (objectBoundingBox).
-    var wallW: CGFloat { self == .duo ? 151 : 158 }
-    var pedY: (CGFloat, CGFloat) { self == .duo ? (345, 475) : (287, 428) }
+    var wallW: CGFloat {
+        switch self {
+        case .duo: return 151
+        case .cover: return 158
+        case .coverRail: return 136
+        }
+    }
+    /// Where the right wall's top edge starts (it carries on up into `lead`).
+    var rightWallX: CGFloat {
+        switch self {
+        case .duo: return 298
+        case .cover: return 312
+        case .coverRail: return 268
+        }
+    }
+    /// The right wall's right edge: the room's edge (400 with the rail; the rail's strip shows
+    /// the plain room behind it).
+    var roomRight: CGFloat { self == .coverRail ? 400 : box.width }
+    var pedY: (CGFloat, CGFloat) {
+        switch self {
+        case .duo: return (345, 475)
+        case .cover: return (287, 428)
+        case .coverRail: return (286, 428)
+        }
+    }
 
     func leftWall(_ pt: (CGFloat, CGFloat) -> CGPoint) -> Path {
         var p = Path()
@@ -27,6 +64,12 @@ enum TodaySceneKind {
             p.addCurve(to: pt(136, 193), control1: pt(118, 63), control2: pt(169, 126))
             p.addCurve(to: pt(121, 378), control1: pt(106, 262), control2: pt(159, 315))
             p.addLine(to: pt(0, 420))
+        } else if self == .coverRail {
+            // M0 0 H136 C106 53 152 105 122 161 C95 219 143 263 109 315 L0 350 Z
+            p.move(to: pt(0, 0)); p.addLine(to: pt(136, 0))
+            p.addCurve(to: pt(122, 161), control1: pt(106, 53), control2: pt(152, 105))
+            p.addCurve(to: pt(109, 315), control1: pt(95, 219), control2: pt(143, 263))
+            p.addLine(to: pt(0, 350))
         } else {
             p.move(to: pt(0, 0)); p.addLine(to: pt(158, 0))
             p.addCurve(to: pt(143, 161), control1: pt(124, 53), control2: pt(177, 105))
@@ -44,6 +87,12 @@ enum TodaySceneKind {
             p.addCurve(to: pt(320, 210), control1: pt(329, 70), control2: pt(280, 140))
             p.addCurve(to: pt(343, 392), control1: pt(352, 273), control2: pt(307, 332))
             p.addLine(to: pt(445, 438))
+        } else if self == .coverRail {
+            // M400 0 H268 C296 58 252 117 288 175 C316 228 276 277 308 327 L400 365 Z
+            p.move(to: pt(400, 0)); p.addLine(to: pt(268, 0))
+            p.addCurve(to: pt(288, 175), control1: pt(296, 58), control2: pt(252, 117))
+            p.addCurve(to: pt(308, 327), control1: pt(316, 228), control2: pt(276, 277))
+            p.addLine(to: pt(400, 365))
         } else {
             p.move(to: pt(466, 0)); p.addLine(to: pt(312, 0))
             p.addCurve(to: pt(336, 175), control1: pt(345, 58), control2: pt(294, 117))
@@ -60,6 +109,11 @@ enum TodaySceneKind {
             p.move(to: pt(67, 358))
             p.addCurve(to: pt(378, 356), control1: pt(129, 340), control2: pt(316, 340))
             p.addLine(to: pt(400, 475)); p.addLine(to: pt(44, 475))
+        } else if self == .coverRail {
+            // M60 300 C116 282 284 282 340 298 L360 428 L40 428 Z
+            p.move(to: pt(60, 300))
+            p.addCurve(to: pt(340, 298), control1: pt(116, 282), control2: pt(284, 282))
+            p.addLine(to: pt(360, 428)); p.addLine(to: pt(40, 428))
         } else {
             p.move(to: pt(70, 300))
             p.addCurve(to: pt(396, 298), control1: pt(135, 282), control2: pt(331, 282))
@@ -70,7 +124,8 @@ enum TodaySceneKind {
     }
 }
 
-/// The still scene behind Today (Duo5Home's "Overview" half, and Cover5 folded): a dark green
+/// The still scene behind Today (Duo5Home's "Overview" half, and Cover5 folded, where the room's
+/// light runs on behind the rail but the walls stop at 400 of the 466): a dark green
 /// room (light sage and cream in Paper) with a soft green glow, a few stars (Night only), two
 /// curved walls and the pedestal the coins stand on, all three with the board's fine grain
 /// (an feTurbulence noise there, a tiled noise texture here), fading into the page colour at
@@ -120,8 +175,8 @@ struct TodayBackdrop: View {
             if lead > 0 {
                 // The walls' top edges (x 0…wallW and from the right wall's top corner) carry on up.
                 left.addRect(CGRect(x: 0, y: 0, width: kind.wallW * sx, height: lead + 0.5))
-                let rx = (kind == .duo ? 298 : 312) * sx
-                right.addRect(CGRect(x: rx, y: 0, width: size.width - rx, height: lead + 0.5))
+                let rx = kind.rightWallX * sx
+                right.addRect(CGRect(x: rx, y: 0, width: kind.roomRight * sx - rx, height: lead + 0.5))
             }
             ctx.fill(left, with: .linearGradient(Gradient(colors: [.dyn(0x0A0E0C, 0xCBD3C7), .dyn(0x1A231F, 0xE3E7DE)]),
                                                  startPoint: pt(0, 0), endPoint: pt(kind.wallW, 0)))

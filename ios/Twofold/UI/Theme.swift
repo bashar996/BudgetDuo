@@ -263,7 +263,35 @@ extension Font {
     }
 }
 
+enum GeistMonoWeight: String { case regular = "GeistMono-Regular", medium = "GeistMono-Medium" }
+
+extension Font {
+    /// Geist Mono (bundled), the Add entry amount's face. Always a fixed size: it's a display
+    /// figure that has to fit its screen.
+    static func geistMono(_ size: CGFloat, _ weight: GeistMonoWeight = .medium) -> Font {
+        .custom(weight.rawValue, fixedSize: size)
+    }
+}
+
 extension View {
     /// CSS-style letter-spacing in em.
     func tracking(em: CGFloat, size: CGFloat) -> some View { tracking(em * size) }
+
+    /// A CSS `line-height` for one line of Geist. SwiftUI sets a line 1.3em tall (Geist's own
+    /// ascent and descent); the boards often set `font: 600 24px/1` and the like, so the box is
+    /// 1em. This trims (or adds) the difference evenly above and below, so the next element
+    /// lands where the board puts it. Only for single lines.
+    func lineBox(_ multiple: CGFloat, size: CGFloat) -> some View {
+        padding(.vertical, (multiple - 1.3) * size / 2)
+    }
 }
+
+/// The type scale the boards use (Geist; px = pt), for reference:
+/// - page title 24/600 −0.02em (the folded More title and Debt-free figure 28/600 −0.02em)
+/// - caption (`Cap`) 12/500 +0.1em, uppercase, line-height 1
+/// - card heading 16/400 or 16/500 in `sub2`; card title 18/600; list title 15–16/400
+/// - body 15/400 (settle text 1.4 line-height), notes 12–14/400 in `sub`
+/// - buttons 16/600 (`.gb`), 14–16/500 (`.gg`, hold), chips 14/500, nav chips 13/600,
+///   tiles 11/500, rail labels 10.5/500
+/// - big figures 32/400 −0.02em (Safe to spend, Spent), 40/600 −0.02em (Spent today),
+///   22–34/600 for card amounts; the Add entry amount Geist Mono 66/500 −0.02em

@@ -1,8 +1,30 @@
 import SwiftUI
 
-// The app shell around the pages (MainView): the glass rail on the open Duo, the glass
-// bottom bar folded, the tab glyphs, the toasts, the state banners and the keyboard
+// The app shell around the pages (MainView): the slim glass rail (open Duo and folded), the
+// glass bottom bar (upright), the tab glyphs, the toasts, the state banners and the keyboard
 // shortcuts. Everything here checks Reduce Motion (quick fades only).
+
+// MARK: Postures
+
+/// How the window is held, from its width (the boards' three postures).
+/// - open: 700pt and wider (the open Duo, iPad, wide windows). Duo5*: a tab's first page sits
+///   beside the still scene, the slim rail lives in the phone's side strip.
+/// - folded: under 560pt (the folded Duo's cover screen and every ordinary iPhone, 320–440pt
+///   wide in portrait). Cover5 / Fold5*: the same slim rail on the right, icons only, with the
+///   avatars, the days ring and Back (inner pages) at its top; pages fill the rest.
+/// - upright: 560 to 700pt (the Duo held upright, ~626pt; iPad split views of that width).
+///   Up5*: the glass bottom bar with names, Back at the top left of each page.
+enum ShellPosture: Equatable {
+    case open, folded, upright
+
+    static let openWidth: CGFloat = 700
+    static let uprightWidth: CGFloat = 560
+
+    static func of(width: CGFloat) -> ShellPosture {
+        if width >= openWidth { return .open }
+        return width < uprightWidth ? .folded : .upright
+    }
+}
 
 // MARK: Shared bits
 
@@ -347,16 +369,23 @@ private struct ShellPickHighlight: View {
     }
 }
 
-// MARK: Rail (open Duo, iPad, wide windows)
+// MARK: Rail (open Duo in the side strip; folded on the right of the screen)
 
-/// The rail in the phone's side strip (Duo5Home's `<nav>`, 64pt wide). Top, 14pt apart: Back
-/// (inner pages), the two of you with the synced mark (opens Us two), the days-left ring and,
-/// on a tab's first page, the streak. Bottom: the tab pill. No Log spending here: on the open
-/// Duo it sits in the still scene on the left half, as on the board.
+/// The slim rail (Duo5Home's and Cover5's `<nav>`, 64pt wide). Top, 14pt apart: Back (inner
+/// pages), the two of you with the synced mark (opens Us two), the days-left ring and, on the
+/// open Duo beside a tab's first page, the streak (folded, the streak is in Today's header
+/// instead, as on Cover5). Bottom: the tab pill. No Log spending here: on the open Duo it sits
+/// in the still scene on the left half, folded it floats over the page (ShellFoldedBottom).
 @MainActor
 struct ShellRail: View {
     /// Offline for more than a moment (the synced mark says so).
     var offline: Bool
+    /// Folded (Cover5, Fold5*): no streak on the rail.
+    var folded = false
+
+    /// What the folded rail takes from the right of the screen: 64pt rail, 8 to the edge
+    /// (Cover5: the rail at 394…458 of 466; pages end 8pt before it).
+    static let foldedReserve: CGFloat = 72
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -393,8 +422,9 @@ struct ShellRail: View {
             }
             ShellPartners(offline: offline)
             if ring { ShellDaysRing() }
-            // The streak shows beside a tab's first page only (as on the tab boards).
-            if streak, router.path.isEmpty, let L = store.ledger() {
+            // The streak shows beside a tab's first page only (as on the tab boards), and only
+            // on the open Duo.
+            if streak, !folded, router.path.isEmpty, let L = store.ledger() {
                 let n = ShellActions.streak(L)
                 if n > 0 { TodayStreak(days: n) }
             }
@@ -559,11 +589,52 @@ private struct ShellDaysRing: View {
     }
 }
 
-// MARK: Bottom bar (folded, upright, ordinary iPhones)
+// MARK: Folded: what floats over the bottom of the page
+
+/// Folded, left of the rail: toasts, then Log spending (every tab but Today's first page, which
+/// has its own button under the numbers). The Fold5 boards draw no Log spending on the other
+/// tabs; the handoff wants it on every tab, so it floats at the bottom right of the page, as
+/// it does over the upright bar.
+@MainActor
+struct ShellFoldedBottom: View {
+    var showPill: Bool
+    var homeIndicator: Bool
+    @Environment(HouseholdStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    /// The gap under the pill (none over a home indicator: the safe area is room enough).
+    static func bottomGap(homeIndicator: Bool) -> CGFloat { homeIndicator ? 0 : 12 }
+
+    /// What a page pads at its bottom so its last card scrolls clear of the pill.
+    static func inset(pill: Bool, homeIndicator: Bool) -> CGFloat {
+        pill ? 44 + 10 + bottomGap(homeIndicator: homeIndicator) : 0
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ShellToasts(wide: false)
+            if showPill {
+                GlowButton("Log spending", icon: "plus", kind: .primary, compact: true,
+                           pulse: ShellActions.nothingLoggedToday(store)) {
+                    ShellActions.logSpending(store, router)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                // Level with the pages' cards: 16 in on the left, 8 before the rail.
+                .padding(.leading, 16).padding(.trailing, 8)
+                .transition(reduce ? AnyTransition.opacity : AnyTransition.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
+            }
+        }
+        .padding(.bottom, ShellFoldedBottom.bottomGap(homeIndicator: homeIndicator))
+        .animation(Motion.pick(reduce, Motion.quick), value: showPill)
+    }
+}
+
+// MARK: Bottom bar (upright)
 
 /// Toasts, then Log spending (every tab but Today's first page, which has its own button
-/// under the numbers), then the glass bar (Cover5 / Fold5More: 74pt, 14 from the sides,
-/// 12 from the bottom, five 70×60 tabs with icon and label).
+/// under the numbers), then the glass bar (Up5*: 74pt, 14 from the sides, 12 from the
+/// bottom, five 70×60 tabs with icon and label; 598 wide on the 626pt upright screen).
 @MainActor
 struct ShellBottom: View {
     var showPill: Bool
@@ -599,7 +670,9 @@ struct ShellBottom: View {
             }
             ShellTabBar()
         }
-        .frame(maxWidth: 588)
+        // The bar is 598 wide on the 626pt upright boards (14 from each side): wider windows
+        // keep it at that.
+        .frame(maxWidth: 626)
         .padding(.bottom, ShellBottom.bottomGap(homeIndicator: homeIndicator))
         .animation(Motion.pick(reduce, Motion.quick), value: showPill)
     }
@@ -671,7 +744,8 @@ private struct ShellBarTab: View {
 
 // MARK: Toasts
 
-/// One glass pill at a time, above the bar (folded) or bottom right, left of the rail (open):
+/// One glass pill at a time, above the bar (upright), over the bottom of the page left of the
+/// rail (folded) or bottom right, left of the rail (open):
 /// "Settled AED … · Undo" (6s), "Imported n entries · Undo" (8s), "Deleted … · Undo" (5s),
 /// then any error (5s, tap to put away). Swipe one down to put it away early.
 @MainActor

@@ -1,16 +1,21 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// More › Activity › Import a statement (Duo5MoreImport). The boards' two flowing columns:
-/// the dashed drop card (drop a file on it, or Choose a statement), the last import (what it
-/// added, the duplicates it skipped, the lines still waiting for a category with a pick for
-/// each, then Add, Undo import or See in Activity), and the Auto-sort / Skip duplicates
-/// switches. Picking a file opens the import full screen (`ImportFlowView`): which account
-/// (unless Activity was showing one), the PDF password, the column check and the review.
+/// Activity › Import a statement, as the list-and-details page (Duo5SplitImport). The list:
+/// the statement's summary card ("2 to check"), the lines still waiting for a category, each
+/// its own card ("Pick a category"), and + Choose another file; before any import, the dashed
+/// drop card instead. The details: for the statement, what was read, sorted and skipped, the
+/// Auto-sort / Skip duplicates switches, then Add (dimmed until each line has a category),
+/// Undo import or See in Activity; for a line, its amount and the categories to pick from.
+/// A file can be dropped anywhere on the list. Picking a file opens the import full screen
+/// (`ImportFlowView`): which account (unless Activity was showing one), the PDF password, the
+/// column check and the review.
 @MainActor
 struct ImportPage: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
+    @Environment(\.halfPane) private var halfPane
+    @Environment(\.accessibilityReduceMotion) private var reduce
     /// The account the statement is for, when Import was opened from one account's Activity.
     @State private var acct = ""
     @State private var seeded = false
@@ -18,11 +23,15 @@ struct ImportPage: View {
     @State private var dropping = false
     @State private var job: ImportJob?
     @State private var addedTick = 0
+    /// The line whose details show (its index in the waiting lines; nil: the statement).
+    @State private var sel: Int?
+    @State private var jump = 0
     /// Kept on this phone between imports.
     @AppStorage("twofold.import.autoSort") private var autoSort = true
     @AppStorage("twofold.import.skipDuplicates") private var skipDuplicates = true
 
     private var recap: ImportRecap { ImportRecap.shared }
+    private var wide: Bool { router.isWide && !halfPane }
 
     /// CSV, Excel and PDF (types the system doesn't know are left out).
     static let statementTypes: [UTType] = {
@@ -32,12 +41,20 @@ struct ImportPage: View {
     }()
 
     var body: some View {
-        Page(title: "Import a statement", cap: "More", route: .importStatement) {
+        Group {
             if let L = store.ledger() {
-                ColumnFlow {
-                    dropCard.rise(0)
-                    lastImportCard(L).rise(1)
-                    optionsCard.rise(2)
+                let last = recap.last
+                ScrollViewReader { proxy in
+                    SplitPage(title: "Import a statement", cap: "Activity", route: .importStatement,
+                              note: last.map { "\(importAccountLabel($0.acctId, L.accounts)) · \(DateKit.monthName($0.month))" },
+                              spacing: 0) {
+                        listPane(L, last)
+                    } detail: {
+                        detailPane(L, last)
+                    }
+                    .onChange(of: jump) { _, _ in
+                        withAnimation(Motion.pick(reduce)) { proxy.scrollTo(MpAnchor.detail, anchor: .top) }
+                    }
                 }
             }
         }
@@ -45,8 +62,9 @@ struct ImportPage: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: ImportPage.statementTypes) { picked($0) }
         .fullScreenCover(item: $job, onDismiss: reopenPicker) { j in
             ImportFlowView(job: j) { acctId, _ in
+                sel = nil
                 // Show what was just imported (Activity for that account), unless some lines
-                // still wait for a category: they're picked in Last import, here.
+                // still wait for a category: they're picked here.
                 if ImportRecap.shared.last?.left.isEmpty ?? true {
                     router.swap(.activity(account: acctId))
                 }
@@ -55,11 +73,79 @@ struct ImportPage: View {
         .sensoryFeedback(.success, trigger: addedTick)
     }
 
-    // MARK: Cards
+    private func pick(_ k: Int?) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            sel = (k != nil && sel == k) ? nil : k
+        }
+        if !wide { jump += 1 }
+    }
 
-    /// The drop card (".card" 22 × 18, dashed edge, centred): 📥 at 26pt, the 16pt title 6pt
-    /// below, the CSV / PDF / Excel tags 10pt below (6pt apart) and Choose a statement (".gb"
-    /// 46pt, 15pt, 22pt sides) 14pt below. A file dropped on it is imported like a picked one.
+    // MARK: List
+
+    private func listPane(_ L: Ledger, _ last: ImportRecap.Last?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            siblingChips.padding(.bottom, 12)
+            if let last {
+                let missing = last.left.filter { $0.cat == nil }.count
+                let big: String = missing > 0 ? "\(missing) to check"
+                    : last.left.isEmpty ? "\(last.added) added" : "\(last.left.count) ready"
+                MpOverviewCard(cap: "\(importAccountLabel(last.acctId, L.accounts)) statement", big: big,
+                               note: summaryNote(last), selected: sel == nil) { pick(nil) }
+                    .rise(0)
+                if !last.left.isEmpty {
+                    MpGroupHead(title: "Pick a category", sum: missing > 0 ? "\(missing) left" : "done")
+                    ForEach(Array(last.left.enumerated()), id: \.offset) { k, r in
+                        MpItemCard(icon: r.cat.map { Catalog.emoji($0) } ?? "❓", title: r.name,
+                                   sub: r.cat.map { L.categoryName($0) } ?? "Pick a category",
+                                   amount: L.money.f(abs(r.row.amount)),
+                                   amountColor: r.cat == nil ? Tok.text : Tok.cap,
+                                   selected: sel == k) { pick(k) }
+                            .rise(min(k + 1, 5))
+                    }
+                }
+                Button("+ Choose another file") { picking = true }
+                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                    .padding(.top, 4)
+                    .accessibilityHint("Adds entries from a bank statement: CSV, Excel or PDF")
+            } else {
+                dropCard.rise(0)
+            }
+        }
+        .onDrop(of: ImportPage.statementTypes, isTargeted: $dropping) { dropped($0) }
+    }
+
+    /// "79 sorted on their own · 2 duplicates skipped"
+    private func summaryNote(_ last: ImportRecap.Last) -> String {
+        var parts = ["\(last.added) sorted on \(last.added == 1 ? "its" : "their") own"]
+        if last.dupes > 0 { parts.append("\(last.dupes) \(last.dupes == 1 ? "duplicate" : "duplicates") skipped") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The board's chips for Activity and Import (".gg.navchip"; Import is the open one).
+    /// The router gives this page no sibling group, so they sit at the top of the list.
+    private var siblingChips: some View {
+        HStack(spacing: 8) {
+            NavChip(label: "Activity", current: false) { backToActivity(nil) }
+            NavChip(label: "Import", current: true) {}
+        }
+        .padding(.horizontal, wide ? 4 : 2)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Activity pages")
+    }
+
+    /// Back to Activity when that's where Import was opened from, else Activity in its place.
+    private func backToActivity(_ account: String?) {
+        let p = router.path
+        if account == nil, p.count >= 2, case .activity = p[p.count - 2] {
+            withAnimation(Motion.spring) { router.back() }
+        } else {
+            withAnimation(Motion.spring) { router.swap(.activity(account: account)) }
+        }
+    }
+
+    /// Before any import: the dashed drop card (22 × 18, centred): 📥 at 26pt, the 16pt title,
+    /// the CSV / PDF / Excel tags and Choose a statement. A file dropped on it is imported like
+    /// a picked one.
     private var dropCard: some View {
         VStack(spacing: 0) {
             Text("📥").font(.system(size: 26)).frame(height: 34).accessibilityHidden(true)
@@ -83,89 +169,114 @@ struct ImportPage: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 22).padding(.horizontal, 18)
         .background { ImpDashedCard(lit: dropping) }
-        .onDrop(of: ImportPage.statementTypes, isTargeted: $dropping) { dropped($0) }
+        .padding(.bottom, 10)
     }
 
-    /// "Last import · Joint ··4821 · November · 86 rows" (".card" 12 × 18): the tags, the lines
-    /// still waiting for a category (".chip" 36pt, 13pt, 12pt sides), then the 48pt buttons.
+    // MARK: Details
+
+    private func detailPane(_ L: Ledger, _ last: ImportRecap.Last?) -> some View {
+        let line: ImportRow? = {
+            guard let k = sel, let left = last?.left, k < left.count else { return nil }
+            return left[k]
+        }()
+        return VStack(alignment: .leading, spacing: 12) {
+            if !wide {
+                MpDetailTitle(cap: "Import a statement", title: line?.name ?? "Overview")
+            }
+            if let last, let k = sel, let r = line {
+                lineDetail(L, last, k, r)
+            } else if let last {
+                statementDetail(L, last)
+            } else {
+                startDetail(L)
+            }
+        }
+        .id(MpAnchor.detail)
+    }
+
     @ViewBuilder
-    private func lastImportCard(_ L: Ledger) -> some View {
-        if let last = recap.last {
-            let undoable = router.importUndo != nil && router.importUndo == last.undo
-            let missing = last.left.filter { $0.cat == nil }.count
-            let rowsWord = last.rows == 1 ? "row" : "rows"
-            VStack(alignment: .leading, spacing: 0) {
-                Cap("Last import · \(importAccountLabel(last.acctId, L.accounts)) · \(DateKit.monthName(last.month)) · \(last.rows) \(rowsWord)")
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 4)
-                FlowRow(spacing: 6) {
-                    Tag("\(last.added) sorted", .ok)
-                    if last.dupes > 0 {
-                        Tag("\(last.dupes) \(last.dupes == 1 ? "duplicate" : "duplicates") skipped")
-                    }
-                    if missing > 0 {
-                        Tag("\(missing) \(missing == 1 ? "needs" : "need") a category", .warn)
-                    }
-                }
-                .padding(.top, 6).padding(.bottom, 10)
-                ForEach(Array(last.left.enumerated()), id: \.offset) { k, r in
-                    ListRow(title: r.name, sub: L.money.f(abs(r.row.amount)), first: k == 0, trailing: {
-                        leftMenu(L, k, r)
-                    })
-                }
-                buttons(last, undoable: undoable, missing: missing)
-                    .padding(.top, 10).padding(.bottom, 6)
-            }
-            .glassCard(vertical: 12, horizontal: 18)
-            .transition(.opacity)
-        }
-    }
-
-    private func leftMenu(_ L: Ledger, _ k: Int, _ r: ImportRow) -> some View {
-        let label = r.cat.map { L.categoryName($0) } ?? "Pick a category"
-        return Menu {
-            ForEach(L.rows) { c in Button(c.name) { setLeft(k, c.id) } }
-            Button("Other") { setLeft(k, "other") }
-        } label: {
-            ImportChipFace(text: label, on: r.cat != nil, chip: true)
-        }
-        .accessibilityLabel("Category for \(r.name)")
-        .accessibilityValue(r.cat == nil ? "None" : label)
-    }
-
-    /// With lines waiting: "Add 2 entries" once each has a category ("Pick 2 categories
-    /// first", dimmed to .55, until then). Otherwise See in Activity. Undo import sits
-    /// beside either while the import can still be undone.
-    private func buttons(_ last: ImportRecap.Last, undoable: Bool, missing: Int) -> some View {
-        HStack(spacing: 8) {
-            if undoable {
-                Button("Undo import") { undo(last.undo) }
-                    .buttonStyle(FlowPillStyle(height: 48, fontSize: 15, hPad: 20))
-                    .accessibilityHint("Takes out every entry this import added")
-            }
+    private func statementDetail(_ L: Ledger, _ last: ImportRecap.Last) -> some View {
+        let missing = last.left.filter { $0.cat == nil }.count
+        let ready = missing == 0
+        let undoable = router.importUndo != nil && router.importUndo == last.undo
+        let rowsWord = last.rows == 1 ? "entry" : "entries"
+        let big: String = !ready ? "\(missing) to check"
+            : last.left.isEmpty ? "\(last.added) added" : "\(last.left.count) \(last.left.count == 1 ? "entry" : "entries")"
+        MpHeadCard(icon: "📥", title: "\(importAccountLabel(last.acctId, L.accounts)) statement",
+                   sub: "\(DateKit.monthName(last.month)), \(last.rows) \(rowsWord) found",
+                   bigCap: !ready ? "Almost ready" : last.left.isEmpty ? "Added to Activity" : "Ready to add",
+                   big: big, bigColor: ready ? Tok.cap : Tok.text,
+                   facts: [MpFact(label: "Sorted on its own", value: "\(last.added)"),
+                           MpFact(label: "Skipped as duplicates", value: "\(last.dupes)")])
+            .rise(0)
+        switchesCard.rise(1)
+        FlowRow(spacing: 8) {
             if last.left.isEmpty {
-                Button("See in Activity") { router.swap(.activity(account: last.acctId)) }
-                    .buttonStyle(FlowPillStyle(height: 48, fontSize: 15, hPad: 26, kind: .primary, full: true))
+                Button("See in Activity") { backToActivity(last.acctId) }
+                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
             } else {
                 let n = last.left.count
                 let title = missing > 0
                     ? "Pick \(missing) \(missing == 1 ? "category" : "categories") first"
                     : "Add \(n) \(n == 1 ? "entry" : "entries")"
                 Button(title) { if missing == 0 { addLeft() } }
-                    .buttonStyle(FlowPillStyle(height: 48, fontSize: 15, hPad: 26, kind: .primary, full: true))
+                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18, kind: missing == 0 ? .primary : .glass))
                     .opacity(missing > 0 ? 0.55 : 1)
                     .accessibilityAddTraits(missing > 0 ? .isStaticText : [])
             }
+            if undoable {
+                Button("Undo import") { undo(last.undo) }
+                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                    .accessibilityHint("Takes out every entry this import added")
+            }
         }
+        .rise(2)
     }
 
-    /// The switches (".card" 8 × 18).
-    private var optionsCard: some View {
+    /// One waiting line: its amount, and the categories to pick from (lit once picked).
+    @ViewBuilder
+    private func lineDetail(_ L: Ledger, _ last: ImportRecap.Last, _ k: Int, _ r: ImportRow) -> some View {
+        let date: String = r.row.date.isEmpty ? "" : DateKit.dayLabel(r.row.date) + " · "
+        MpHeadCard(icon: r.cat.map { Catalog.emoji($0) } ?? "❓", title: r.name,
+                   sub: date + importAccountLabel(last.acctId, L.accounts),
+                   bigCap: "Amount", big: L.money.f(abs(r.row.amount)))
+            .rise(0)
         VStack(alignment: .leading, spacing: 0) {
+            Cap("Which category?")
+            FlowRow(spacing: 8) {
+                ForEach(L.rows) { c in
+                    Chip(c.name, on: r.cat == c.id, compact: true) { setLeft(k, c.id) }
+                }
+                Chip("Other", on: r.cat == "other", compact: true) { setLeft(k, "other") }
+            }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Category for \(r.name)")
+            Text(r.cat == nil ? "Pick one and Twofold learns it." : "Next time, Twofold sorts this one on its own.")
+                .font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 10)
+        }
+        .glassCard()
+        .rise(1)
+    }
+
+    /// Before any import: what Import does, the switches, and Choose a statement.
+    @ViewBuilder
+    private func startDetail(_ L: Ledger) -> some View {
+        MpHeadCard(icon: "📥", title: "Bank statements", sub: "CSV, PDF or Excel, from any bank",
+                   bigCap: "For", big: acct.isEmpty ? "Any account" : importAccountLabel(acct, L.accounts))
+            .rise(0)
+        switchesCard.rise(1)
+        Button("Choose a statement") { picking = true }
+            .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18, kind: .primary))
+            .rise(2)
+    }
+
+    /// "While importing": the two switches (".card" 12 × 18).
+    private var switchesCard: some View {
+        MpRowsCard(title: "While importing") {
             SwitchRow(title: "Auto-sort into categories", sub: "Learns from what you fix", isOn: $autoSort, first: true)
             SwitchRow(title: "Skip duplicates", sub: "Same amount, date and place", isOn: $skipDuplicates)
         }
-        .glassCard(vertical: 8, horizontal: 18)
     }
 
     // MARK: Last import actions
@@ -179,7 +290,7 @@ struct ImportPage: View {
             last.left[k].status = .new
             last.left[k].note = ""
         }
-        recap.last = last
+        withAnimation(Motion.fade) { recap.last = last }
     }
 
     /// Adds the waiting lines; Undo import then takes back the whole import with them.
@@ -192,6 +303,7 @@ struct ImportPage: View {
         last.undo = merged
         last.added += entries.count
         last.left = []
+        sel = nil
         withAnimation(Motion.spring) { recap.last = last }
         addedTick += 1
     }
@@ -199,6 +311,7 @@ struct ImportPage: View {
     private func undo(_ u: ImportUndo) {
         store.undoImport(u)
         router.importUndo = nil
+        sel = nil
         withAnimation(Motion.spring) { recap.last = nil }
     }
 
@@ -244,7 +357,7 @@ struct ImportPage: View {
         }
     }
 
-    /// A statement dropped on the drop card.
+    /// A statement dropped on the list.
     private func dropped(_ providers: [NSItemProvider]) -> Bool {
         let types = ImportPage.statementTypes
         guard let p = providers.first,

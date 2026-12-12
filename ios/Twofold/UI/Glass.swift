@@ -349,13 +349,18 @@ struct SheetGrab: View {
 
 // MARK: Type
 
-/// Small uppercase caption (".cap"): 12pt medium, tracked .1em, in the caption colour.
+/// Small uppercase caption (".cap"): 12pt medium, tracked .1em, in the caption colour. Its box
+/// is 12pt tall like the board's (`font: 500 12px/1`), not Geist's natural 15.6, so the gaps
+/// above and below it are the board's own numbers (e.g. cap, then 2pt, then the 24pt title).
 struct Cap: View {
     var text: String
     var color: Color = Tok.cap
+    /// Half of the 3.6pt Geist adds to a 12pt line, scaled with Dynamic Type like the text.
+    @ScaledMetric(relativeTo: .body) private var trim: CGFloat = 1.8
     init(_ text: String, color: Color = Tok.cap) { self.text = text; self.color = color }
     var body: some View {
         Text(text.uppercased()).font(.geist(12, .medium)).tracking(em: 0.1, size: 12).foregroundStyle(color)
+            .padding(.vertical, -trim)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -935,6 +940,14 @@ private struct HoldBurstRun: ViewModifier {
                 LinearKeyframe(CGFloat(1), duration: 0.8, timingCurve: .easeOut)
             }
         }
+    }
+}
+
+extension View {
+    /// The board's `.burst` around a pill (Save on Add entry, after a hold): plays once each time
+    /// `trigger` changes. Nothing with Reduce Motion.
+    func glowBurst(trigger: Int, paper: Bool, reduceMotion: Bool) -> some View {
+        modifier(HoldBurstRun(trigger: trigger, paper: paper, still: reduceMotion))
     }
 }
 
