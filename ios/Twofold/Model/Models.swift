@@ -72,8 +72,15 @@ struct Household: Codable, Equatable {
     var coachTips: Bool?
     /// "One joint pot" (default) or "Split shared costs".
     var splitMode: String?
-    /// "50/50" (default) or "By income".
+    /// "50/50" (default), "By income" or "Custom" (then `splitPct`).
     var splitRule: String?
+    /// A's share of shared costs in percent when `splitRule` is "Custom" (missing = 50).
+    var splitPct: Double?
+    /// Settle-up history: record id → who settled, how much, when and who marked it.
+    var settleLog: [String: SettleRecord]?
+    /// The last change to each budget limit (category id → edit), so two edits made at
+    /// the same time (one of you offline) can be spotted and one picked.
+    var limitEdits: [String: LimitEdit]?
     /// "yyyy-MM" → amount already settled between you (A owes B is negative).
     var settled: [String: Double]?
     /// Round-ups switched on (default off).
@@ -86,13 +93,41 @@ struct Household: Codable, Equatable {
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]
-    static let splitRules = ["50/50", "By income"]
+    static let splitRules = ["50/50", "By income", "Custom"]
 
     static func new(uid: String, nameA: String, nameB: String, currency: String) -> Household {
         Household(nameA: nameA, nameB: nameB, currency: currency, members: [uid], memberWho: [uid: Who.a.rawValue],
                   budgets: [:], incomes: [Income(who: .a, amt: 0, day: 1), Income(who: .b, amt: 0, day: 1)],
                   checks: [:], roundSwept: [:], roundUpPot: nil, custom: [], strat: "avalanche", extra: 0)
     }
+}
+
+/// One settle-up: `amount` is what was owed (> 0: B paid A; < 0: A paid B), for budget
+/// month `ym`; `by` is who marked it (A or B), `at` when.
+struct SettleRecord: Codable, Equatable, Identifiable {
+    var id: String
+    var ym: String
+    var amount: Double
+    var by: Who
+    var at: Date
+    /// Who paid the other: B when B owed A.
+    var payer: Who { amount > 0 ? .b : .a }
+}
+
+/// A budget limit change: the new value, the value it was changed from, who and when.
+struct LimitEdit: Codable, Equatable {
+    var v: Double
+    var from: Double
+    var by: Who
+    var at: Date
+}
+
+/// Two changes to one limit at the same time: pick one (Budget shows both).
+struct LimitConflict: Identifiable, Equatable {
+    var cat: String
+    var mine: LimitEdit
+    var theirs: LimitEdit
+    var id: String { cat }
 }
 
 /// `households/{code}/tx/{id}`

@@ -15,7 +15,6 @@ struct TwofoldApp: App {
         WindowGroup {
             RootView()
                 .environment(session)
-                .preferredColorScheme(.dark)
         }
     }
 }
@@ -37,17 +36,21 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: session.phase)
-        // Read in a view body (not the scene), so it follows Settings → Look.
-        .tint(Palette.lavender)
+        // Read in a view body (not the scene), so it follows Settings → Look:
+        // Night, Paper, or nil to match the phone.
+        .preferredColorScheme(Look.shared.scheme)
+        .tint(Tok.cap)
     }
 }
 
 struct Splash: View {
     var body: some View {
-        ZStack {
-            Palette.black.ignoresSafeArea()
-            Text("Twofold").font(.geist(34, .medium)).tracking(em: -0.03, size: 34).foregroundStyle(Palette.lavender)
+        VStack(spacing: 18) {
+            CoinPair(width: 200)
+            Text("Twofold").font(.geist(30, .semibold)).tracking(em: -0.02, size: 30).foregroundStyle(Tok.text)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(PageBackground())
     }
 }
 
@@ -85,18 +88,18 @@ private struct MissingHousehold: View {
             ScrollView {
                 VStack(spacing: 16) {
                     Text("We couldn’t open your shared budget.").font(.geist(20, .medium)).multilineTextAlignment(.center)
-                    if let e = store.error { Text(e).font(.geist(13)).foregroundStyle(Palette.mute).multilineTextAlignment(.center) }
-                    BlockButton(title: "Start or join another", fill: Palette.lavender, text: Palette.black) {
+                    if let e = store.error { Text(e).font(.geist(13)).foregroundStyle(Tok.sub).multilineTextAlignment(.center) }
+                    GlowButton("Start or join another", kind: .primary, full: true) {
                         Task { await session.leaveHousehold(uid: store.uid) }
                     }
-                    BlockButton(title: "Sign out", fill: Palette.white, outline: true) { session.signOut() }
+                    GlowButton("Sign out", full: true) { session.signOut() }
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .background(Palette.black.ignoresSafeArea())
-        .foregroundStyle(Palette.white)
+        .background(PageBackground())
+        .foregroundStyle(Tok.text)
     }
 }

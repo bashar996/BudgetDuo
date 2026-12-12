@@ -33,6 +33,30 @@ enum Catalog {
         Category(id: "allowB", name: "", group: .personal, owner: .b, variable: true),
     ]
 
+    /// The emoji on a category's tile (Add entry, Budget, Activity). Your own categories get a tag.
+    static func emoji(_ id: String) -> String {
+        switch id {
+        case "housing": return "🏠"
+        case "groceries": return "🛒"
+        case "utilities": return "💡"
+        case "transport": return "🚕"
+        case "insurance": return "🛡️"
+        case "health": return "🩺"
+        case "kids": return "🧸"
+        case "debt": return "💳"
+        case "dining": return "🍽️"
+        case "fun": return "🎬"
+        case "shopping": return "🛍️"
+        case "subs": return "🔁"
+        case "travel": return "✈️"
+        case "gifts": return "🎁"
+        case "allowA", "allowB": return "👛"
+        case "income": return "💰"
+        case "transfer": return "🔀"
+        default: return "🏷️"
+        }
+    }
+
     /// Built-in categories followed by the ones you added.
     static func all(custom: [CustomCategory]?) -> [Category] {
         categories + (custom ?? []).map { Category(id: $0.id, name: $0.name, group: CatGroup(rawValue: $0.g) ?? .wants, custom: true, variable: true) }
