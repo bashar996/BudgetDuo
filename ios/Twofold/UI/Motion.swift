@@ -66,7 +66,8 @@ extension ButtonStyle where Self == PressStyle {
 
 // MARK: Glow pulse
 
-/// The slow glow pulse (about every 2.6s) on Log spending and the hold buttons.
+/// The slow glow pulse (about every 2.6s) on Log spending and the hold buttons. For pills and
+/// round buttons (the light is drawn in a capsule the size of the view). `radius` is unused now.
 private struct GlowPulse: ViewModifier {
     var active: Bool
     var radius: CGFloat
@@ -75,8 +76,18 @@ private struct GlowPulse: ViewModifier {
 
     func body(content: Content) -> some View {
         let on = active && !reduce
+        // The pulse lights the pill from inside, along its bottom edge (as the boards' inset
+        // glow does), so the light stays within the rounded edge instead of haloing around it.
         content
-            .shadow(color: Tok.glow.opacity(on && lit ? 0.4 : 0), radius: on && lit ? radius : 0)
+            .overlay {
+                Capsule()
+                    .fill(LinearGradient(stops: [.init(color: Tok.glow.opacity(0), location: 0.35),
+                                                 .init(color: Tok.glow.opacity(0.42), location: 1)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .opacity(on && lit ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             .onAppear { if on { startPulse() } }
             .onChange(of: on) { _, v in if v { startPulse() } else { lit = false } }
     }

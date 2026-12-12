@@ -9,6 +9,7 @@ struct MainView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduce
     /// Offline for 2 seconds or more (a moment's blip at launch doesn't show a banner).
     @State private var offlineShown = false
 
@@ -17,7 +18,8 @@ struct MainView: View {
         GeometryReader { geo in
             let wide = geo.size.width >= 700
             shell(wide: wide, height: geo.size.height, homeIndicator: geo.safeAreaInsets.bottom > 0,
-                  strip: geo.safeAreaInsets.trailing)
+                  strip: geo.safeAreaInsets.trailing,
+                  half: (geo.size.width + max(geo.safeAreaInsets.trailing, 72) + geo.safeAreaInsets.leading) / 2 - geo.safeAreaInsets.leading)
                 .onAppear {
                     if router.isWide != wide { router.isWide = wide }
                     router.railReserve = wide ? max(geo.safeAreaInsets.trailing, 72) : 0
@@ -56,7 +58,7 @@ struct MainView: View {
     private var showsLogPill: Bool { !(router.tab == .today && router.path.isEmpty) }
 
     @ViewBuilder
-    private func shell(wide: Bool, height: CGFloat, homeIndicator: Bool, strip: CGFloat) -> some View {
+    private func shell(wide: Bool, height: CGFloat, homeIndicator: Bool, strip: CGFloat, half: CGFloat) -> some View {
         if wide {
             // The rail lives in the phone's own side strip (on the open Duo, the column under
             // the clock and status icons, where the system tab bar used to sit), not on top of
@@ -64,7 +66,20 @@ struct MainView: View {
             // with no strip, the rail's full width).
             let railWidth: CGFloat = 72
             let extra = max(0, railWidth - strip)
-            ShellTabContent()
+            // A tab's first page: the still scene on the left half (the same on every tab, so it
+            // stays put when you switch), the tab in the right half, each scrolling on its own.
+            // Pages opened on top span the width.
+            let scene = router.path.isEmpty
+            HStack(spacing: 0) {
+                if scene {
+                    OverviewScene()
+                        .frame(width: max(300, half))
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                ShellTabContent()
+                    .frame(maxWidth: .infinity)
+            }
+            .animation(Motion.pick(reduce), value: scene)
                 .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
                 .safeAreaPadding(.trailing, extra)
                 .overlay(alignment: .bottomTrailing) { ShellToasts(wide: true).padding(.trailing, extra) }
@@ -118,7 +133,10 @@ private struct ShellTabStack: View {
 
     var body: some View {
         NavigationStack(path: Binding(get: { router.paths[tab] ?? [] }, set: { router.paths[tab] = $0 })) {
+            // On the open Duo a tab's first page sits in the right half beside the still scene,
+            // so it lays out as one column; pages opened on top of it span the width.
             root
+                .environment(\.halfPane, router.isWide)
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
     }

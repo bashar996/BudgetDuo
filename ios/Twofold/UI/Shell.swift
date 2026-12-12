@@ -338,11 +338,10 @@ private struct ShellPartners: View {
 
     private var syncMark: some View {
         let s = syncState
-        return HStack(spacing: 3) {
-            Image(systemName: s.icon).font(.system(size: 9, weight: .semibold))
-            Text(s.text).font(shellFont(10)).lineLimit(1).minimumScaleFactor(0.8)
-        }
-        .foregroundStyle(s.color)
+        // Just the word, as on the board (an icon as well didn't fit the 56pt pill).
+        return Text(s.text).font(shellFont(10)).lineLimit(1).minimumScaleFactor(0.7)
+            .frame(maxWidth: 52)
+            .foregroundStyle(s.color)
         .contentTransition(.opacity)
     }
 

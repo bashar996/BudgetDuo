@@ -16,19 +16,39 @@ struct BudgetView: View {
     @State private var filter: BudgetFilter = .all
     @State private var open: Set<String> = ["needs", "wants"]
     @State private var showStyle = false
+    @Environment(\.halfPane) private var halfPane
 
     /// Above this many categories the groups fold and search and filters show.
     private static let foldAt = 12
 
     var body: some View {
-        if let L = store.ledger() { page(L) }
+        if let L = store.ledger() {
+            ScrollViewReader { proxy in
+                page(L)
+                    .onChange(of: sel) { _, _ in
+                        // Open Duo: the limit card sits at the top of this half; show it.
+                        if halfPane { withAnimation(Motion.spring) { proxy.scrollTo("budget-limit", anchor: .top) } }
+                    }
+            }
+        }
     }
 
     private func page(_ L: Ledger) -> some View {
         Page(title: "Budget", cap: L.periodName, route: nil) {
             GlowButton("Reports", compact: true) { router.open(.reports) }
         } content: {
-            if router.isWide {
+            if halfPane {
+                // Open Duo, right half (Duo5HomeBudget): the picked category's limit card on
+                // top, then the list.
+                conflicts(L)
+                Color.clear.frame(height: 0).id("budget-limit")
+                if let row = selectedRow(L) {
+                    BudgetLimitCard(L: L, row: row)
+                        .id(row.id)
+                        .rise(0)
+                }
+                listColumn(L)
+            } else if router.isWide {
                 HStack(alignment: .top, spacing: 32) {
                     VStack(alignment: .leading, spacing: 14) { listColumn(L) }
                         .frame(maxWidth: .infinity, alignment: .topLeading)

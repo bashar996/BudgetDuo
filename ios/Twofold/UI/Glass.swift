@@ -102,11 +102,11 @@ private struct NavGlass: ViewModifier {
                 } else {
                     Frost(shape: shape)
                         .overlay(shape.fill(LinearGradient(colors: [Tok.navTop, Tok.navBottom], startPoint: .top, endPoint: .bottom)))
-                        .overlay(alignment: .bottom) {
-                            // Lit from below.
-                            LinearGradient(colors: [Tok.glow.opacity(0), Tok.glow.opacity(0.22)], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 28).clipShape(shape)
-                        }
+                        // Lit from below: a soft glow in the bottom of the same shape (not a
+                        // separate band, which showed as a second layer under the last icon).
+                        .overlay(shape.fill(LinearGradient(stops: [.init(color: Tok.glow.opacity(0), location: 0.72),
+                                                                   .init(color: Tok.glow.opacity(0.2), location: 1)],
+                                                           startPoint: .top, endPoint: .bottom)))
                 }
             }
             .overlay(shape.strokeBorder(Tok.navBorder, lineWidth: 1))
@@ -270,7 +270,9 @@ struct GlowFill: View {
                 .overlay(alignment: .top) {
                     Capsule().strokeBorder(LinearGradient(colors: [Color.white.opacity(0.18), .clear], startPoint: .top, endPoint: .center), lineWidth: 1)
                 }
-                .shadow(color: Tok.glow.opacity(0.5), radius: 15, y: 12)
+                // The board's glow is mostly tucked under the pill (a negative spread): keep the
+                // light close so it never spreads out past the rounded edge.
+                .shadow(color: Tok.glow.opacity(0.22), radius: 5, y: 4)
         case .glass, .danger:
             Capsule().fill(Tok.glassGradient)
                 .overlay(Capsule().strokeBorder(Tok.stroke, lineWidth: 1))
