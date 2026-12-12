@@ -10,7 +10,7 @@ private struct BarInsetKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
-/// Folded (and ordinary iPhones): the slim rail is on the right, with Back at its top on inner
+/// Folded Duo: the slim rail is on the right, with Back at its top on inner
 /// pages, so a page shows no Back of its own and pads 16 left, 8 before the rail (Fold5*).
 private struct RailShownKey: EnvironmentKey {
     static let defaultValue = false
@@ -321,7 +321,7 @@ struct BalancedColumns: Layout {
     }
 }
 
-/// The list-and-details pages (Duo5Split*: Accounts, Debt & cards and every More page).
+/// The list-and-details pages (Duo5Split*: Accounts, Debts and every More page).
 /// Open Duo: the header (caption, title, a short note on the right, the sibling chips) stays put;
 /// under it the list fills the left half up to the hinge and the details fill the rest, and each
 /// side scrolls on its own. Folded and upright (Fold5Split*, Up5Split*): one scroll — header,

@@ -4,11 +4,11 @@ import SwiftUI
 /// - open (700pt and up: the open Duo, iPad, wide windows): a tab's first page sits in the
 ///   right half beside the still Overview scene (left half), pages opened on top span the
 ///   width, and the slim rail sits in the phone's side strip.
-/// - folded (under 560pt: the folded Duo and every ordinary iPhone in portrait): the same slim
-///   rail on the right of the screen (Cover5, Fold5*), pages fill the rest, Back is at the top
-///   of the rail, Log spending floats over the bottom of the page.
-/// - upright (560–700pt: the Duo held upright, Up5*): pages fill the screen over the glass
-///   bottom bar with names; Back is at the top left of the page.
+/// - folded (450–560pt: the folded Duo's cover screen): the same slim rail on the right of the
+///   screen (Cover5, Fold5*), pages fill the rest, Back is at the top of the rail, Log spending
+///   floats over the bottom of the page.
+/// - upright (the Duo held upright, Up5*, and every ordinary iPhone): pages fill the screen
+///   over the glass bottom bar with names; Back is at the top left of the page.
 /// Each tab keeps its own stack of pages (in the router), so switching tabs and back returns to
 /// where you were.
 @MainActor
@@ -88,8 +88,8 @@ struct MainView: View {
         let extra = max(0, railWidth - strip)
         // A tab's first page: the still scene on the left half (the same on every tab, so it
         // stays put when you switch), the tab in the right half, each scrolling on its own.
-        // Pages opened on top span the width, and so does Budget's first page (Bud5Blend: its
-        // own header across both halves, the plan up to the hinge, the details on the right).
+        // Pages opened on top span the width, and so do Budget's and Plan ahead's first pages
+        // (Bud6Duo, Plan7Duo: two columns, the left one ending on the hinge).
         let scene = router.path.isEmpty && ShellTabStack.besideScene(router.tab)
         HStack(spacing: 0) {
             if scene {
@@ -120,7 +120,7 @@ struct MainView: View {
             }
     }
 
-    /// Folded (Cover5, Fold5*) and ordinary iPhones: the pages give up the rail's 72pt on the
+    /// Folded (Cover5, Fold5*): the pages give up the rail's 72pt on the
     /// right (64pt rail, 8pt to the edge) as safe area, so their backgrounds still run on behind
     /// the rail. The rail runs from 14pt under the top of the safe area to 14pt above its bottom
     /// (2pt over a home indicator). Pages have no Back of their own (`railShown`); Log spending
@@ -150,7 +150,7 @@ struct MainView: View {
             }
     }
 
-    /// Upright (Up5*): the page over the glass bottom bar with names.
+    /// Upright (Up5*) and ordinary iPhones: the page over the glass bottom bar with names.
     @ViewBuilder
     private func uprightShell(homeIndicator: Bool) -> some View {
         let pill = showsLogPill
@@ -188,8 +188,9 @@ private struct ShellTabStack: View {
     @Environment(Router.self) private var router
 
     /// On the open Duo, this tab's first page sits in the right half beside the still scene.
-    /// Every tab but Budget, whose blend (Bud5Blend) takes the whole width beside the rail.
-    static func besideScene(_ tab: AppTab) -> Bool { tab != .budget }
+    /// Every tab but Budget (Bud6Duo) and Plan ahead (Plan7Duo), whose two columns take the
+    /// whole width beside the rail.
+    static func besideScene(_ tab: AppTab) -> Bool { tab != .budget && tab != .plan }
 
     var body: some View {
         NavigationStack(path: Binding(get: { router.paths[tab] ?? [] }, set: { router.paths[tab] = $0 })) {
@@ -231,7 +232,6 @@ struct RouteView: View {
         case .loan(let id): LoanPage(id: id)
         case .pots: PotsView()
         case .worth: NetWorthView()
-        case .debtJars: DebtView(jars: true)
         }
     }
 }

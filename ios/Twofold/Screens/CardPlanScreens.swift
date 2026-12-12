@@ -137,7 +137,7 @@ struct PlanDetailView: View {
                 cards(d, ps, L, card)
             }
         } else {
-            Page(title: DebtText.planTitle(d), cap: "Debt & cards", route: .loan(d.id)) {
+            Page(title: DebtText.planTitle(d), cap: "Debts", route: .loan(d.id)) {
                 ColumnFlow { cards(d, ps, L, card) }
             }
         }

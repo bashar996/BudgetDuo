@@ -39,8 +39,9 @@ one shared budget for two people, synced between both phones.
   rail on the right with icons only, Back at the top of the rail on inner pages, Log spending, the
   two of you and the sync mark. The screen counts as one: pages span the width and split into
   halves where it helps (list and detail, bills calendar and list, Reports with a Full view).
-  Folded, upright and on ordinary iPhones there's a glass bottom bar with labels and Back sits at
-  the top left of each page.
+  The folded Duo's cover screen keeps the same slim rail on the right. Held upright, and on
+  ordinary iPhones, there's a glass bottom bar with labels and Back sits at the top left of each
+  page.
 - **States:** empty pages say what to do next; partner not joined shows the invite code; offline
   shows a banner and marks entries "waiting to sync"; two edits to one budget limit at the same
   time ask which to keep; a statement that only partly reads lists the rows to fix.
