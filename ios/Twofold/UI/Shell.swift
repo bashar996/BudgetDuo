@@ -188,9 +188,9 @@ struct ShellRail: View {
             Spacer(minLength: 14)
             bottom
         }
-        .frame(width: 64)
-        .padding(.vertical, 14)
-        .padding(.horizontal, 8)
+        .frame(width: 60)
+        .padding(.vertical, 12)
+        .padding(.horizontal, 6)
         .animation(Motion.pick(reduce, Motion.quick), value: router.canGoBack)
         .animation(Motion.pick(reduce), value: router.tab)
         .sensoryFeedback(.selection, trigger: router.tab)
@@ -351,7 +351,7 @@ private struct ShellPartners: View {
         if solid {
             shape.fill(Tok.cardSolid).overlay(shape.strokeBorder(Tok.stroke, lineWidth: 1))
         } else {
-            shape.fill(.ultraThinMaterial)
+            shape.fill(.ultraThinMaterial).opacity(0.3)
                 .overlay(shape.fill(Tok.glassGradient))
                 .overlay(shape.strokeBorder(Tok.stroke, lineWidth: 1))
         }

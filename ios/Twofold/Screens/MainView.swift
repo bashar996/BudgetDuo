@@ -16,9 +16,17 @@ struct MainView: View {
         @Bindable var router = router
         GeometryReader { geo in
             let wide = geo.size.width >= 700
-            shell(wide: wide, height: geo.size.height, homeIndicator: geo.safeAreaInsets.bottom > 0)
-                .onAppear { if router.isWide != wide { router.isWide = wide } }
-                .onChange(of: wide) { _, w in if router.isWide != w { router.isWide = w } }
+            shell(wide: wide, height: geo.size.height, homeIndicator: geo.safeAreaInsets.bottom > 0,
+                  strip: geo.safeAreaInsets.trailing)
+                .onAppear {
+                    if router.isWide != wide { router.isWide = wide }
+                    router.railReserve = wide ? max(geo.safeAreaInsets.trailing, 72) : 0
+                }
+                .onChange(of: wide) { _, w in
+                    if router.isWide != w { router.isWide = w }
+                    router.railReserve = w ? max(geo.safeAreaInsets.trailing, 72) : 0
+                }
+                .onChange(of: geo.safeAreaInsets.trailing) { _, t in router.railReserve = wide ? max(t, 72) : 0 }
         }
         .background(PageBackground())
         // ⌘1…⌘5, ⌘N, ⌘[ (behind everything, so they never take a tap).
@@ -48,14 +56,29 @@ struct MainView: View {
     private var showsLogPill: Bool { !(router.tab == .today && router.path.isEmpty) }
 
     @ViewBuilder
-    private func shell(wide: Bool, height: CGFloat, homeIndicator: Bool) -> some View {
+    private func shell(wide: Bool, height: CGFloat, homeIndicator: Bool, strip: CGFloat) -> some View {
         if wide {
+            // The rail lives in the phone's own side strip (on the open Duo, the column under
+            // the clock and status icons, where the system tab bar used to sit), not on top of
+            // the app. Pages only give up whatever the rail needs beyond that strip (on iPad,
+            // with no strip, the rail's full width).
+            let railWidth: CGFloat = 72
+            let extra = max(0, railWidth - strip)
             ShellTabContent()
                 .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
-                .overlay(alignment: .bottomTrailing) { ShellToasts(wide: true) }
+                .safeAreaPadding(.trailing, extra)
+                .overlay(alignment: .bottomTrailing) { ShellToasts(wide: true).padding(.trailing, extra) }
                 .environment(\.barInset, 0)
-                .safeAreaInset(edge: .trailing, spacing: 0) {
-                    ShellRail(offline: offlineShown, showRing: height >= 600)
+                .overlay(alignment: .trailing) {
+                    // In the phone's strip the clock and battery sit at the top (about 104pt), so
+                    // the rail starts under them; the days ring (also on Today) only shows when
+                    // there's room to spare below.
+                    let clear: CGFloat = strip > 0 ? 104 : 0
+                    ShellRail(offline: offlineShown, showRing: height - clear >= 680)
+                        .padding(.top, clear)
+                        .frame(width: max(strip, railWidth))
+                        .frame(maxHeight: .infinity)
+                        .ignoresSafeArea(.container, edges: .trailing)
                 }
         } else {
             let pill = showsLogPill

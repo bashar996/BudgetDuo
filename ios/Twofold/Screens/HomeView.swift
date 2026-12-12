@@ -20,28 +20,132 @@ struct TodayView: View {
 
     private var other: Who { store.me == .a ? .b : .a }
 
-    private func page(_ L: Ledger) -> some View {
-        let sync: String = store.syncing ? " · syncing" : ""
-        let cap: String = "\(L.monthName) · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left" + sync
-        return Page(title: "Twofold", cap: cap, route: nil) {
-            headerTrailing(L)
-        } content: {
-            if router.isWide {
-                HStack(alignment: .top, spacing: 32) {
-                    VStack(alignment: .leading, spacing: 14) { hero(L) }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                    VStack(alignment: .leading, spacing: 14) {
-                        setupCards(L)
-                        cards(L)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-            } else {
+    @ViewBuilder private func page(_ L: Ledger) -> some View {
+        if router.isWide {
+            wide(L)
+        } else {
+            let sync: String = store.syncing ? " · syncing" : ""
+            let cap: String = "\(L.monthName) · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left" + sync
+            Page(title: "Twofold", cap: cap, route: nil) {
+                headerTrailing(L)
+            } content: {
                 setupCards(L)
                 hero(L)
                 cards(L)
             }
         }
+    }
+
+    // MARK: Open Duo
+
+    /// Open Duo (Duo5Home): the left half is a still scene that doesn't scroll — the coins on
+    /// their pedestal, the numbers under them and Log spending at the bottom — and the cards
+    /// scroll on the right half. The split falls on the hinge.
+    private func wide(_ L: Ledger) -> some View {
+        GeometryReader { geo in
+            let total: CGFloat = geo.size.width + router.railReserve + geo.safeAreaInsets.leading
+            let half: CGFloat = max(320, min(geo.size.width - 320, total / 2 - geo.safeAreaInsets.leading))
+            HStack(spacing: 0) {
+                scene(L)
+                    .frame(width: half)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        setupCards(L)
+                        cards(L)
+                    }
+                    .padding(.leading, 18).padding(.trailing, 12)
+                    .padding(.top, 18).padding(.bottom, 28)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .pageBackground()
+        .foregroundStyle(Tok.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// The left half: backdrop, coins on the pedestal, header, numbers, Log spending.
+    /// Positions follow the board (445×626), stretched to the half's size.
+    private func scene(_ L: Ledger) -> some View {
+        GeometryReader { g in
+            let w: CGFloat = g.size.width, h: CGFloat = g.size.height
+            let sx: CGFloat = w / 445, sy: CGFloat = h / 626
+            let s: CGFloat = min(sx, sy)
+            ZStack(alignment: .topLeading) {
+                TodayCoinGlow()
+                    .frame(width: 224 * s, height: 67 * s)
+                    .position(x: w / 2, y: 344.5 * sy)
+                TodayCoinShadow()
+                    .frame(width: 157 * s, height: 16 * s)
+                    .position(x: w / 2, y: 360 * sy)
+                CoinPair(width: 269 * s)
+                    .position(x: w / 2, y: 361 * sy - 59 * s)
+                LinearGradient(stops: [.init(color: Tok.bg.opacity(0), location: 0),
+                                       .init(color: Tok.bg.opacity(0.88), location: 0.45),
+                                       .init(color: Tok.bg, location: 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(width: w, height: 256 * sy)
+                    .position(x: w / 2, y: h - 128 * sy)
+                    .allowsHitTesting(false)
+                sceneHeader(L)
+                    .padding(.leading, 24).padding(.top, 20)
+                sceneNumbers(L)
+                    .frame(width: w)
+                    .position(x: w / 2, y: 412 * sy + 50)
+                logSpendingPill(L)
+                    .frame(width: w)
+                    .position(x: w / 2, y: h - 30 - 28)
+            }
+            .frame(width: w, height: h, alignment: .topLeading)
+        }
+        .background(TodayBackdrop().ignoresSafeArea())
+        .clipped()
+    }
+
+    private func sceneHeader(_ L: Ledger) -> some View {
+        let sync: String = store.syncing ? " · syncing" : ""
+        let cap: String = "\(L.monthName) · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left" + sync
+        let n: Int = TodayMath.streak(L)
+        return HStack(alignment: .center, spacing: 10) {
+            TwofoldMark()
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Twofold").font(.geist(24, .semibold)).tracking(em: -0.02, size: 24).foregroundStyle(Tok.text)
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 8) {
+                    Text(cap).font(.geist(12)).foregroundStyle(Tok.sub)
+                    if n > 0 {
+                        HStack(spacing: 2) {
+                            Image(systemName: "flame.fill").font(.system(size: 11, weight: .semibold)).foregroundStyle(Tok.hotGradient)
+                            Text("\(n)").font(.geist(12, .medium)).foregroundStyle(Tok.text)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Logged \(n) day\(n == 1 ? "" : "s") in a row")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Safe to spend / Spent / Biggest and the note under them (or the no-budget card).
+    @ViewBuilder private func sceneNumbers(_ L: Ledger) -> some View {
+        if L.totalAvail > 0 || L.totalSpent > 0 {
+            VStack(spacing: 10) {
+                numbers(L)
+                heroNotes(L)
+            }
+            .padding(.horizontal, 22)
+        } else {
+            noBudgetCard.padding(.horizontal, 22)
+        }
+    }
+
+    /// The board's Log spending: centred, at least 250 wide, 56 high, pulsing until something is logged today.
+    private func logSpendingPill(_ L: Ledger) -> some View {
+        let nothingToday = !L.tx.contains { $0.date == L.todayIso }
+        return GlowButton("Log spending", icon: "plus", kind: .primary, pulse: nothingToday) { router.add(store, L) }
+            .frame(minWidth: 250)
+            .fixedSize()
     }
 
     // MARK: Header
@@ -87,7 +191,7 @@ struct TodayView: View {
     private func numbers(_ L: Ledger) -> some View {
         let safe = L.safeToSpend
         return HStack(alignment: .top, spacing: 8) {
-            heroStat("Safe to spend", L.money.num(safe), full: L.money.f(safe), color: safe < 0 ? Tok.hot : Tok.cap)
+            heroStat("Safe to spend", L.money.num(safe), full: L.money.f(safe), color: safe < 0 ? Tok.hot : Color.dyn(0xE8FFF4, 0x16201B))
             heroStat("Spent", L.money.num(L.totalSpent), full: L.money.f(L.totalSpent), color: Tok.text)
             biggest(L)
         }
