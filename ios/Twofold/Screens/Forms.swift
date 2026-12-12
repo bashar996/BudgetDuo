@@ -272,6 +272,8 @@ struct BudgetSheet: View {
     @State private var loaded = false
     /// "Goes in": a jar id or "bill" you picked; "" follows the default for the group.
     @State private var jar = ""
+    /// The amount typed is a weekly one (saved as the month's share: × days in the month ÷ 7).
+    @State private var weekly = false
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -304,18 +306,24 @@ struct BudgetSheet: View {
                         groupChip("Needs", "needs")
                         groupChip("Wants", "wants")
                     }
+                    // Budget (Bud6): each item is its own jar, part of the weekly jar (refills on
+                    // Mondays), or a bill in the checklist.
                     Text("Goes in").font(.geist(13, .medium)).foregroundStyle(Tok.sub).padding(.top, 6)
                     FlowLayout(spacing: 6) {
-                        ForEach(Catalog.jars, id: \.id) { j in
-                            Chip(j.label, on: shownJar(L) == j.id) { jar = j.id; error = "" }
-                        }
+                        Chip("Its own jar", on: placeKind(L) == .own) { jar = ownJar(L); error = "" }
+                        Chip("The weekly jar", on: placeKind(L) == .weekly) { jar = "wk"; error = "" }
+                        Chip("A bill", on: placeKind(L) == .bill) { jar = "bill"; error = "" }
                     }
-                    Text("Monthly limit").font(.geist(13, .medium)).foregroundStyle(Tok.sub).padding(.top, 6)
+                    Text("Amount").font(.geist(13, .medium)).foregroundStyle(Tok.sub).padding(.top, 6)
+                    HStack(spacing: 8) {
+                        Chip("Each month", on: !weekly) { per(false, L) }
+                        Chip("Each week", on: weekly) { per(true, L) }
+                    }
                 }
                 .padding(.top, 10)
             }
             limitStepper(L)
-            Text(isNew ? "What you plan to spend on it each month" : "Spent \(L.money.f(L.spentByCat[id] ?? 0)) so far this month")
+            Text(stepperNote(L, id: id, isNew: isNew))
                 .font(.geist(13.5)).foregroundStyle(Tok.sub).multilineTextAlignment(.center).frame(maxWidth: .infinity)
             if !isNew { extras(L, id) }
             sheetError(error, center: true).padding(.top, 6)
@@ -342,7 +350,7 @@ struct BudgetSheet: View {
                     .foregroundStyle(Tok.text)
                     .multilineTextAlignment(.center).keyboardType(.numberPad).focused($typing)
                     .onChange(of: text) { _, v in if typing { limit = max(0, parseAmount(v) ?? 0) } }
-                    .accessibilityLabel("Monthly limit")
+                    .accessibilityLabel(weekly ? "Weekly amount" : "Monthly limit")
             }
             Spacer()
             RoundButton(icon: "plus", label: "More", size: 58) { set(limit + 50) }
@@ -353,7 +361,7 @@ struct BudgetSheet: View {
     private func formButtons(_ L: Ledger, id: String, isNew: Bool) -> some View {
         let avg = isNew ? 0 : L.average(of: id)
         return HStack(spacing: 8) {
-            GlowButton("3-month avg · \(L.money.num(avg))", kind: .outline, full: true) { set(avg) }
+            GlowButton("3-month avg · \(L.money.num(avg))", kind: .outline, full: true) { set(weekly ? avg * 7 / days(L) : avg) }
             GlowButton("Save", kind: .primary, full: true) { save(L) }
         }
         .padding(.top, 6)
@@ -453,6 +461,47 @@ struct BudgetSheet: View {
         return j == defaultJar(L) ? nil : j
     }
 
+    private enum PlaceKind { case own, weekly, bill }
+
+    /// Where the picked jar puts the item: its own jar, the weekly jar, or the bills.
+    private func placeKind(_ L: Ledger) -> PlaceKind {
+        switch shownJar(L) {
+        case "wk": return .weekly
+        case "bill": return .bill
+        default: return .own
+        }
+    }
+
+    /// "Its own jar": every jar id but the weekly one and the bills is shown as the item's own
+    /// jar on Budget; keep the default when it is one, else the one for its group.
+    private func ownJar(_ L: Ledger) -> String {
+        let d = defaultJar(L)
+        if d != "wk" && d != "bill" { return d }
+        return group == "wants" ? "fun" : "home"
+    }
+
+    private func days(_ L: Ledger) -> Double { Double(max(1, L.periodDays)) }
+
+    /// What's saved: the month's limit (a weekly amount × days in the month ÷ 7, to the unit).
+    private func monthly(_ L: Ledger) -> Double {
+        weekly ? (limit * days(L) / 7).rounded() : limit
+    }
+
+    /// Switches between a monthly and a weekly amount, keeping what it comes to.
+    private func per(_ week: Bool, _ L: Ledger) {
+        guard week != weekly else { return }
+        let v: Double = week ? limit * 7 / days(L) : limit * days(L) / 7
+        weekly = week
+        set(v.rounded())
+        error = ""
+    }
+
+    private func stepperNote(_ L: Ledger, id: String, isNew: Bool) -> String {
+        if weekly { return "About \(L.money.f(monthly(L))) a month" }
+        if isNew { return "What you plan to spend on it each month" }
+        return "Spent \(L.money.f(L.spentByCat[id] ?? 0)) so far this month"
+    }
+
     private func groupChip(_ label: String, _ value: String) -> some View {
         Chip(label, on: group == value) { group = value; error = "" }
     }
@@ -486,14 +535,14 @@ struct BudgetSheet: View {
             if !isPocketMoney, jarToSave(L) != L.household.catJar?[id] {
                 store.setCategoryJar(id, jarToSave(L))
             }
-            store.setBudget(id, limit)
+            store.setBudget(id, monthly(L))
             if !moveFrom.isEmpty, let typed = parseAmount(moveText), typed > 0 {
                 // Never more than the other category's limit (as the Mac).
                 let mv = min(typed, L.household.budgets[moveFrom] ?? 0)
                 if mv > 0 { store.moveBudget(from: moveFrom, to: id, amount: mv) }
             }
         } else {
-            let id = store.addCategory(name: n, group: group, limit: limit)
+            let id = store.addCategory(name: n, group: group, limit: monthly(L))
             if let j = jarToSave(L) { store.setCategoryJar(id, j) }
         }
         dismiss()

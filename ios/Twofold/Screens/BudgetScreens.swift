@@ -585,12 +585,15 @@ struct BudgetView: View {
 
     // MARK: Picking
 
-    /// The picked thing, or the first jar (the weekly jar when there is one; the month when
-    /// there are no jars).
+    /// The picked thing, or the jar that most needs a look: the first one Over, then the first
+    /// one Spending fast, otherwise the first jar (not the weekly jar). The month when there
+    /// are no jars.
     private func current(_ B: Blend) -> BlendSel {
         if let s = sel, B.has(s) { return s }
-        if B.weekly != nil { return .week }
+        if let j = B.jars.first(where: { B.gauge($0).pace == .over }) { return .jar(j.id) }
+        if let j = B.jars.first(where: { B.gauge($0).pace == .fast }) { return .jar(j.id) }
         if let j = B.jars.first { return .jar(j.id) }
+        if B.weekly != nil { return .week }
         return .month
     }
 
@@ -985,6 +988,11 @@ struct BudgetView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 6)
                 }
+                // A new budget item: its own jar, part of the weekly jar, or a bill (the sheet
+                // asks for its name, a monthly or weekly amount and where it goes).
+                GlowButton("+ New category", height: 44, fontSize: 14, hPad: 18) { router.form = .newCategory }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityHint("Adds a budget item: its own jar, part of the weekly jar, or a bill")
             }
             .padding(.bottom, 12)
         }
@@ -2391,7 +2399,7 @@ private struct BlendLimitCard: View {
             averageLine.padding(.top, 10)
             if !lock {
                 HStack(spacing: 8) {
-                    Button("Rename or move group") { router.form = .budget(row.id) }
+                    Button("Rename, jar or bill") { router.form = .budget(row.id) }
                         .buttonStyle(TabPillStyle(height: 40, size: 13, pad: 16, full: true))
                     Button("Delete") { deleting = true }
                         .buttonStyle(TabPillStyle(kind: .danger, height: 40, size: 13, pad: 16))
