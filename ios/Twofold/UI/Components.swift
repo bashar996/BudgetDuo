@@ -10,7 +10,18 @@ private struct BarInsetKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
+/// True for a tab's first page on the open Duo: it sits in the right half, beside the still
+/// scene, so it lays out as one column (like a phone) and scrolls on its own.
+private struct HalfPaneKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var halfPane: Bool {
+        get { self[HalfPaneKey.self] }
+        set { self[HalfPaneKey.self] = newValue }
+    }
+
     var barInset: CGFloat {
         get { self[BarInsetKey.self] }
         set { self[BarInsetKey.self] = newValue }
@@ -31,6 +42,7 @@ struct Page<Trailing: View, Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(Router.self) private var router
     @Environment(\.barInset) private var barInset
+    @Environment(\.halfPane) private var halfPane
 
     var body: some View {
         ScrollView {
@@ -39,7 +51,7 @@ struct Page<Trailing: View, Content: View>: View {
                 if let g = route?.group { chips(g) }
                 content
             }
-            .padding(.horizontal, router.isWide ? 20 : 16)
+            .padding(.horizontal, router.isWide && !halfPane ? 20 : 16)
             .padding(.top, 12)
             .padding(.bottom, 24 + barInset)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -102,9 +114,10 @@ struct TwoUp<Left: View, Right: View>: View {
     @ViewBuilder var left: Left
     @ViewBuilder var right: Right
     @Environment(Router.self) private var router
+    @Environment(\.halfPane) private var halfPane
 
     var body: some View {
-        if router.isWide {
+        if router.isWide && !halfPane {
             HStack(alignment: .top, spacing: spacing * 2) {
                 VStack(alignment: .leading, spacing: spacing) { left }.frame(maxWidth: .infinity, alignment: .topLeading)
                 VStack(alignment: .leading, spacing: spacing) { right }.frame(maxWidth: .infinity, alignment: .topLeading)
