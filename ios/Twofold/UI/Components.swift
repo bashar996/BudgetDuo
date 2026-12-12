@@ -303,3 +303,139 @@ struct BalancedColumns: Layout {
         }
     }
 }
+
+/// The list-and-details pages (Duo5Split*: Accounts, Debt & cards and every More page).
+/// Open Duo: the header (caption, title, a short note on the right, the sibling chips) stays put;
+/// under it the list fills the left half up to the hinge and the details fill the rest, and each
+/// side scrolls on its own. Folded and upright (Fold5Split*, Up5Split*): one scroll — header,
+/// list, then details. Each item in the list is its own glass card (the page draws them).
+@MainActor
+struct SplitPage<Trailing: View, ListPart: View, DetailPart: View>: View {
+    var title: String
+    var cap: String? = nil
+    var route: Route? = nil
+    /// The grey note at the right of the title ("4 accounts").
+    var note: String? = nil
+    var spacing: CGFloat = 14
+    @ViewBuilder var trailing: Trailing
+    @ViewBuilder var list: ListPart
+    @ViewBuilder var detail: DetailPart
+    @Environment(Router.self) private var router
+    @Environment(\.barInset) private var barInset
+    @Environment(\.halfPane) private var halfPane
+
+    private var wide: Bool { router.isWide && !halfPane }
+
+    var body: some View {
+        Group {
+            if wide { wideBody } else { narrowBody }
+        }
+        .pageBackground()
+        .foregroundStyle(Tok.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    // Open Duo: fixed header; two panes, each scrolling on its own, split on the hinge.
+    private var wideBody: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                header.padding(.horizontal, 4).padding(.bottom, 12)
+                if let g = route?.group { chips(g) }
+            }
+            .padding(.top, 16).padding(.leading, 20).padding(.trailing, 12).padding(.bottom, 12)
+            GeometryReader { g in
+                // The left pane ends on the hinge: half the whole screen, minus the leading inset.
+                let total: CGFloat = g.size.width + router.railReserve + g.safeAreaInsets.leading
+                let left: CGFloat = max(280, min(g.size.width - 280, total / 2 - g.safeAreaInsets.leading))
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: spacing) { list }
+                            .padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 24)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(width: left)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: spacing) { detail }
+                            .padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 24)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.hidden)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    // Folded and upright: list, then details, in one column.
+    private var narrowBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header.padding(.bottom, 12)
+                if let g = route?.group { chips(g).padding(.bottom, 14) }
+                VStack(alignment: .leading, spacing: spacing) {
+                    list
+                    detail
+                }
+            }
+            .padding(.top, 18).padding(.horizontal, 18)
+            .padding(.bottom, 20 + barInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private var header: some View {
+        HStack(alignment: .bottom, spacing: 12) {
+            if route != nil && !router.isWide && router.canGoBack {
+                Button { withAnimation(Motion.spring) { router.back() } } label: {
+                    LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
+                        .foregroundStyle(Tok.text)
+                        .frame(width: 50, height: 50)
+                        .navGlass(radius: 25)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressStyle(scale: 0.94))
+                .accessibilityLabel("Back")
+                .accessibilityHint("Back to \(router.backTitle)")
+            }
+            PageTitle(cap: cap, title: title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let note {
+                Text(note).font(.geist(13)).foregroundStyle(Tok.sub).padding(.bottom, 4)
+            }
+            trailing
+        }
+    }
+
+    private func chips(_ g: RouteGroup) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(g.routes, id: \.self) { r in
+                    NavChip(label: r.chip, current: sameKind(r)) {
+                        if !sameKind(r) { withAnimation(Motion.spring) { router.swap(r) } }
+                    }
+                }
+            }
+            .padding(.horizontal, wide ? 4 : 2)
+        }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(g.title) pages")
+    }
+
+    private func sameKind(_ r: Route) -> Bool {
+        if case .activity = r, case .activity = route { return true }
+        return r == route
+    }
+}
+
+extension SplitPage where Trailing == EmptyView {
+    init(title: String, cap: String? = nil, route: Route? = nil, note: String? = nil, spacing: CGFloat = 14,
+         @ViewBuilder list: () -> ListPart, @ViewBuilder detail: () -> DetailPart) {
+        self.init(title: title, cap: cap, route: route, note: note, spacing: spacing,
+                  trailing: { EmptyView() }, list: list, detail: detail)
+    }
+}
