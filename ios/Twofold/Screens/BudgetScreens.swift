@@ -11,38 +11,44 @@ import SwiftUI
 // its details as a page (Back beside the title).
 //
 // Everything is worked out from the Ledger (`Blend`); the only stored choices are `catJar`
-// (which jar a category fills) and the weekly jar's mode (this phone).
-// - Jars: the day-to-day categories (`variable`) grouped by id: Weekly spending = Groceries,
-//   Dining out, Transport; Kids & family; Home & health = Health, Shopping and your own Needs
-//   categories; Gifts & fun = Entertainment, Gifts, Travel and your own Wants categories. A jar
-//   with one category takes its name. A category can be moved to another jar or to the bills on
-//   its edit sheet (`catJar`). A jar holds its categories' limits (plus anything rolled over).
-// - The weekly jar shows this week (Monday to Sunday inside the budget month): it refills every
-//   Monday, and a week that went over or under carries into the weeks after it (`Blend.plan`).
+// (set on a category's edit sheet) and the weekly jar's mode (this phone).
+// - Jars: one jar per budget item, as on the boards (Lulu, Transport, Noon, Other, Wants …):
+//   every category that isn't a bill category, in the household's category order, then each
+//   of your pocket money. A jar is that one category: its limit (plus anything rolled over),
+//   its spending, its details and its limit card. No item sits inside a group.
+// - Bill categories (Housing, Utilities, Insurance, Debt payments, Subscriptions and anything
+//   moved to the bills on its edit sheet, `catJar` "bill") are not jars: their money goes to the
+//   bills on the checklist. Their limits are under the month's "Every category".
+// - The weekly jar comes first: this week's view (Monday to Sunday inside the budget month) of
+//   the weekly categories (Groceries, Dining out, Transport, or whatever is put in the weekly
+//   jar on the edit sheet). It refills every Monday, and a week that went over or under carries
+//   into the weeks after it (`Blend.plan`). Those categories keep their own month jars too.
 // - Bills: this budget month's bills as a checklist (tap the circle to mark paid or not paid),
 //   plus one "Debt payments" line for what the payoff plan pays each month (loan installments,
 //   card minimums, the extra to debt). Loans pay with hold to pay and cards through the keypad,
 //   so that line's circle opens its details instead of paying in one tap.
-// - Bill buffer: income − bills & debt − pots' monthly amounts − pocket money − the jars.
+// - Bill buffer: income − bills & debt − pots' monthly amounts − pocket money − the other jars.
 //
-// The pace word (`BudPace`): each jar's "today line" is where its spending would be if the
-// money went evenly over its days: limit × days gone (today included) ÷ days in the month (the
-// weekly jar: in its week).
+// The pace word (`BudPace`, the board's rule in Bud6Duo's `info`): a jar's "today line" is
+// where its spending would be if the money went evenly over its days: exp = limit × days gone
+// (today included) ÷ days in the month (the weekly jar: in its week); ratio = spent ÷ exp.
 // - Over: spent more than the limit (the only red one).
-// - Spending fast: spent past today's line.
-// - Room to spare: more than 10% of the limit under today's line.
-// - On track: otherwise (on the line, or up to 10% of the limit under it).
-// Left per day = what's left ÷ the days left, today included (as `Ledger.daysLeft`, so Budget,
-// Today and the rail's days ring agree).
+// - Spending fast: ratio above 1.1 (amber).
+// - Room to spare: ratio under 0.85 (mint).
+// - On track: otherwise (lime). A jar with no limit and nothing spent is on track.
+// Left per day = max(0, what's left) ÷ the days left, today included (as `Ledger.daysLeft`, so
+// Budget, Today and the rail's days ring agree).
 
 // MARK: - Numbers
 
 /// What a week that went over or under does to the rest (kept on this phone).
 fileprivate enum BlendMode: String { case spread, next }
 
-/// What's picked: the month card, a jar, a bill or the debt payments line.
+/// What's picked: the month card, the weekly jar, a category's jar, a bill or the debt
+/// payments line.
 fileprivate enum BlendSel: Hashable {
     case month
+    case week
     case jar(String)
     case bill(String)
     case debt
@@ -52,10 +58,14 @@ fileprivate enum BlendSel: Hashable {
 fileprivate enum BudPace {
     case room, track, fast, over
 
+    /// Bud6Duo: over = spent > lim; else ratio = spent ÷ exp: > 1.1 fast, < 0.85 room, else
+    /// on track. `line` is exp (limit × frac).
     static func of(spent: Double, limit: Double, line: Double) -> BudPace {
-        if spent > limit + 0.5 { return .over }
-        if spent > line + 0.5 { return .fast }
-        if line - spent > limit * 0.1 { return .room }
+        if spent - limit > 0.004 { return .over }
+        guard line > 0 else { return .track }
+        let ratio = spent / line
+        if ratio > 1.1 { return .fast }
+        if ratio < 0.85 { return .room }
         return .track
     }
 
@@ -126,10 +136,15 @@ fileprivate struct BudGauge {
     var level: Double { limit > 0 ? Money.pct(left / limit) : 0 }
 }
 
+/// A jar: one category (its id and name), or the weekly jar (`Blend.weekId`) with the weekly
+/// categories.
 fileprivate struct BlendJar: Identifiable {
     let id: String
     let name: String
     let cats: [BudgetRow]
+    var weekly: Bool { id == Blend.weekId }
+    /// A partner's pocket money.
+    var personal: Bool { cats.count == 1 && cats[0].group == .personal }
     var limit: Double { cats.reduce(0) { $0 + $1.limit } }
     var avail: Double { cats.reduce(0) { $0 + $1.avail } }
     var spent: Double { cats.reduce(0) { $0 + $1.spent } }
@@ -196,7 +211,9 @@ fileprivate enum BudItem: Identifiable {
 }
 
 fileprivate struct Blend {
+    /// One jar per budget item that isn't a bill: the categories, then the pocket money.
     let jars: [BlendJar]
+    /// This week's jar of the weekly categories (nil when no category is in the weekly jar).
     let weekly: BlendJar?
     let pocketRows: [BudgetRow]
     let bills: [BudBill]
@@ -208,7 +225,7 @@ fileprivate struct Blend {
     let toGo: Double
     let savings: Double
     let pocket: Double
-    /// What the jars hold this month (their limits).
+    /// What the category jars hold this month (their limits, pocket money not included).
     let jarLimit: Double
     let buffer: Double
     let weeks: [BlendWeek]
@@ -223,24 +240,14 @@ fileprivate struct Blend {
     let monthDaysLeft: Int
     let todayIso: String
 
-    static let jarOrder = ["wk", "kids", "home", "fun"]
+    /// The weekly jar's id (not a category id).
+    static let weekId = "~weekly"
 
-    /// The jar a category fills; nil for bill categories and pocket money (`Catalog.jar`).
+    /// Where a category's money sits (`Catalog.jar`): "wk" (the weekly jar, and its own jar),
+    /// another jar id (its own jar), or nil for bill categories and pocket money.
     static func jarId(_ r: BudgetRow, _ h: Household) -> String? {
         let j = Catalog.jar(r.id, group: r.group, variable: r.variable, h)
         return j == "bill" ? nil : j
-    }
-
-    static func jar(_ id: String, _ cats: [BudgetRow]) -> BlendJar {
-        let one: String? = cats.count == 1 ? cats[0].name : nil
-        let name: String
-        switch id {
-        case "wk": name = "Weekly spending"
-        case "home": name = one ?? "Home & health"
-        case "fun": name = one ?? "Gifts & fun"
-        default: name = one ?? "Kids & family"
-        }
-        return BlendJar(id: id, name: name, cats: cats)
     }
 
     static func r10(_ x: Double) -> Double { (x / 10).rounded() * 10 }
@@ -325,15 +332,20 @@ fileprivate struct Blend {
     }
 
     init(_ L: Ledger, mode: BlendMode) {
-        var byJar: [String: [BudgetRow]] = [:]
-        for r in L.rows where r.group != .personal {
-            if let j = Blend.jarId(r, L.household) { byJar[j, default: []].append(r) }
+        // One jar per category that isn't a bill category, then each pocket money.
+        var built: [BlendJar] = []
+        var mine: [BlendJar] = []
+        var weekCats: [BudgetRow] = []
+        for r in L.rows {
+            if r.group == .personal {
+                mine.append(BlendJar(id: r.id, name: r.name, cats: [r]))
+                continue
+            }
+            guard let j = Blend.jarId(r, L.household) else { continue }
+            built.append(BlendJar(id: r.id, name: r.name, cats: [r]))
+            if j == "wk" { weekCats.append(r) }
         }
-        let built: [BlendJar] = Blend.jarOrder.compactMap { (id: String) -> BlendJar? in
-            guard let cats = byJar[id], !cats.isEmpty else { return nil }
-            return Blend.jar(id, cats)
-        }
-        let wk: BlendJar? = built.first { $0.id == "wk" }
+        let wk: BlendJar? = weekCats.isEmpty ? nil : BlendJar(id: Blend.weekId, name: "Weekly spending", cats: weekCats)
         let m = L.money
 
         // Bills: a loan's bill is paid with its loan, so it goes in the debt line.
@@ -367,7 +379,7 @@ fileprivate struct Blend {
         let paidBills: Int = bills.filter { $0.row.isPaid }.count
         let unpaidSum: Double = bills.filter { !$0.row.isPaid }.reduce(0) { $0 + $1.amount }
         let debtToGo: Double = (debt.map { $0.paid ? 0 : $0.amount }) ?? 0
-        let pocketRows: [BudgetRow] = L.rows.filter { $0.group == .personal }
+        let pocketRows: [BudgetRow] = mine.flatMap(\.cats)
         let pocket: Double = pocketRows.reduce(0) { $0 + $1.limit }
         let jarLimit: Double = built.reduce(0) { $0 + $1.limit }
         let wkTotal: Double = wk?.avail ?? 0
@@ -376,7 +388,7 @@ fileprivate struct Blend {
         let days = max(1, L.periodDays)
         let gone = min(max(1, L.dayIndex), days)
 
-        self.jars = built
+        self.jars = built + mine
         self.weekly = wk
         self.pocketRows = pocketRows
         self.bills = bills
@@ -406,6 +418,7 @@ fileprivate struct Blend {
     func has(_ s: BlendSel) -> Bool {
         switch s {
         case .month: return true
+        case .week: return weekly != nil
         case .jar(let id): return jars.contains { $0.id == id }
         case .bill(let id): return bills.contains { $0.id == id }
         case .debt: return debt != nil
@@ -419,18 +432,21 @@ fileprivate struct Blend {
 
     /// What a jar's card shows: the weekly jar this week, the others the month.
     func gauge(_ j: BlendJar) -> BudGauge {
-        guard j.id == "wk", weeks.indices.contains(now) else { return monthGauge(j) }
+        guard j.weekly, weeks.indices.contains(now) else { return monthGauge(j) }
         let w = weeks[now]
         let gone = min(max(1, Period.daysBetween(w.from, todayIso) + 1), max(1, w.days))
         let frac = Double(gone) / Double(max(1, w.days))
         return BudGauge(limit: w.allot, spent: w.spent, frac: frac, daysLeft: max(1, w.days - gone + 1))
     }
 
+    /// What every jar can spend this month together (the weekly jar's categories are in their
+    /// own jars, so it isn't counted twice).
+    var allAvail: Double { jars.reduce(0) { $0 + $1.avail } }
+
     /// Every jar together, for the month.
     var total: BudGauge {
-        let limit: Double = jars.reduce(0) { $0 + $1.avail }
         let spent: Double = jars.reduce(0) { $0 + $1.spent }
-        return BudGauge(limit: limit, spent: spent, frac: monthFrac, daysLeft: monthDaysLeft)
+        return BudGauge(limit: allAvail, spent: spent, frac: monthFrac, daysLeft: monthDaysLeft)
     }
 
     /// The weekly jar's weeks. Spread: each week up to this one gets what's left of the jar
@@ -495,13 +511,16 @@ fileprivate struct Blend {
 // MARK: - Budget
 
 /// Budget (Bud6). The list: left to spend this month (tap it for the month), the bills as a
-/// checklist ("3 of 5 paid · AED 4,108 to go"), the spending jars (what's left in large type,
-/// "spent … of …", the bar with today's line, the pace word), the legend. The details:
-/// - a jar: what's left and its pace, the bar with today's line, what it means per day; move
-///   money in (100 a tap, from jars with room to spare or the bill buffer); recent spending
-///   (tap one to edit it); Edit limit (its categories and their limits: ± 50, the 3-month
-///   average, rename or regroup, delete) and See all spending (Activity). The weekly jar also
-///   has its weeks, how a week that went over or under carries on, and how it works;
+/// checklist ("3 of 5 paid · AED 4,108 to go"), the spending jars (the weekly jar first, then
+/// one per budget item: what's left in large type, "spent … of …", the bar with today's line,
+/// the pace word and left per day; with many items, search and filters above them), the
+/// legend. The details:
+/// - a jar (one category): what's left and its pace, the bar with today's line, what it means
+///   per day; move money in (100 a tap, from other jars with room to spare or the bill
+///   buffer); recent spending (tap one to edit it); Edit limit (straight to that category's
+///   limit: ± 50, the 3-month average, rename or regroup, delete) and See all spending
+///   (Activity). The weekly jar: the same for this week, its categories under Edit limit, its
+///   weeks, how a week that went over or under carries on, and how it works;
 /// - a bill: what it came to, Mark paid / not paid, this month's amount in steps of 50 when it
 ///   changes each month, its payments, Edit bill, All bills;
 /// - debt payments: each loan (hold to pay) and card (Pay: in full, minimum, other on the
@@ -530,8 +549,12 @@ struct BudgetView: View {
     @State private var open = false
     /// Edit limit is open under the picked jar.
     @State private var editing = false
+    /// Search and filter in the details' category cards.
     @State private var search = ""
     @State private var filter: BudgetFilter = .all
+    /// Search and filter above the jars (many items); kept while you pick jars.
+    @State private var jarSearch = ""
+    @State private var jarFilter: BudgetFilter = .all
     /// nil: shown when the budget style is 50/30/20; the 50/30/20 button flips it.
     @State private var showStyle: Bool?
     /// Conflicts picked here: they stay as a done card (with what was kept) while you're on the tab.
@@ -562,9 +585,11 @@ struct BudgetView: View {
 
     // MARK: Picking
 
-    /// The picked thing, or the first jar (the month when there are no jars).
+    /// The picked thing, or the first jar (the weekly jar when there is one; the month when
+    /// there are no jars).
     private func current(_ B: Blend) -> BlendSel {
         if let s = sel, B.has(s) { return s }
+        if B.weekly != nil { return .week }
         if let j = B.jars.first { return .jar(j.id) }
         return .month
     }
@@ -654,7 +679,7 @@ struct BudgetView: View {
     private func detailCap(_ B: Blend) -> String {
         switch current(B) {
         case .month: return "Month"
-        case .jar: return "Jar"
+        case .week, .jar: return "Jar"
         case .bill, .debt: return "Bill"
         }
     }
@@ -662,6 +687,7 @@ struct BudgetView: View {
     private func detailTitle(_ L: Ledger, _ B: Blend) -> String {
         switch current(B) {
         case .month: return L.monthName
+        case .week: return B.weekly?.name ?? "Weekly spending"
         case .jar(let id): return B.jars.first { $0.id == id }?.name ?? "Budget"
         case .bill(let id): return B.bills.first { $0.id == id }?.row.bill.name ?? "Bill"
         case .debt: return "Debt payments"
@@ -747,7 +773,7 @@ struct BudgetView: View {
             headCard(L, B).padding(.bottom, 12).rise(0)
             BlendLay(text: "Bills this month", trailing: billsHead(L, B))
             checklist(L, B).padding(.bottom, 12).rise(1)
-            BlendLay(text: "Spending jars", trailing: B.jars.isEmpty ? nil : L.money.f(B.jarLimit))
+            BlendLay(text: "Spending jars", trailing: B.jars.isEmpty ? nil : L.money.f(B.allAvail))
             jarList(L, B).rise(2)
             if !B.jars.isEmpty { legend(L).rise(3) }
         }
@@ -936,6 +962,9 @@ struct BudgetView: View {
 
     // MARK: Jars
 
+    /// The weekly jar first, then one jar per budget item (12pt apart, the list scrolls). With
+    /// many items, search and All / Over budget / Near limit sit above them; looking hides the
+    /// weekly jar so only matching items show.
     @ViewBuilder
     private func jarList(_ L: Ledger, _ B: Blend) -> some View {
         if B.jars.isEmpty {
@@ -944,11 +973,58 @@ struct BudgetView: View {
                        action: (label: "New category", run: { router.form = .newCategory }))
                 .glassCard(padding: 23)
         } else {
+            let many = B.jars.count > BudgetView.manyAt
+            let looking = many && (!jarSearch.trimmingCharacters(in: .whitespaces).isEmpty || jarFilter != .all)
+            let shown: [BlendJar] = looking ? B.jars.filter { jarKeep($0) } : B.jars
             VStack(spacing: 12) {
-                ForEach(B.jars) { j in jarRow(L, B, j) }
+                if many { jarFinder(B) }
+                if !looking, let w = B.weekly { jarRow(L, B, w) }
+                ForEach(shown) { j in jarRow(L, B, j) }
+                if shown.isEmpty {
+                    Text("No jars match.").font(.geist(14)).foregroundStyle(Tok.sub)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 6)
+                }
             }
             .padding(.bottom, 12)
         }
+    }
+
+    /// The jar's one category, for the filters.
+    private func jarKeep(_ j: BlendJar) -> Bool {
+        let q = jarSearch.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty && !j.name.localizedCaseInsensitiveContains(q) { return false }
+        switch jarFilter {
+        case .all: return true
+        case .over: return j.cats.contains { isOver($0) }
+        case .near: return j.cats.contains { isNear($0) }
+        }
+    }
+
+    private func jarCount(_ f: BudgetFilter, _ B: Blend) -> Int {
+        switch f {
+        case .all: return B.jars.count
+        case .over: return B.jars.filter { j in j.cats.contains { isOver($0) } }.count
+        case .near: return B.jars.filter { j in j.cats.contains { isNear($0) } }.count
+        }
+    }
+
+    /// Search (".field") and the filter chips (34pt, 13pt, 12pt sides) above many jars.
+    private func jarFinder(_ B: Blend) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SearchField(text: $jarSearch, prompt: "Search \(B.jars.count) jars")
+                .accessibilityLabel("Search jars")
+            FlowRow(spacing: 6) {
+                ForEach(BudgetFilter.allCases, id: \.self) { f in
+                    Chip("\(f.rawValue) · \(jarCount(f, B))", on: jarFilter == f, height: 34, fontSize: 13, hPad: 12) {
+                        withAnimation(Motion.quick) { jarFilter = f }
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Show jars")
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// "AED 1,240 spent of 2,800 · about AED 82 a day"
@@ -966,8 +1042,8 @@ struct BudgetView: View {
         let m = L.money
         let g = B.gauge(j)
         let p = g.pace
-        let weekly = j.id == "wk"
-        let s = BlendSel.jar(j.id)
+        let weekly = j.weekly
+        let s: BlendSel = weekly ? .week : .jar(j.id)
         let over = p == .over
         let conflict = j.cats.contains { conflicted($0.id) }
         let big: String = over ? m.f(g.spent - g.limit) : m.f(g.left)
@@ -1057,6 +1133,8 @@ struct BudgetView: View {
         switch current(B) {
         case .month:
             monthDetails(L, B)
+        case .week:
+            if let w = B.weekly { jarDetails(L, B, w) } else { monthDetails(L, B) }
         case .jar(let id):
             if let j = B.jars.first(where: { $0.id == id }) { jarDetails(L, B, j) } else { monthDetails(L, B) }
         case .bill(let id):
@@ -1132,7 +1210,7 @@ struct BudgetView: View {
     // MARK: A jar
 
     @ViewBuilder private func jarDetails(_ L: Ledger, _ B: Blend, _ j: BlendJar) -> some View {
-        let weekly = j.id == "wk"
+        let weekly = j.weekly
         jarCard(L, B, j).rise(0)
         if weekly {
             weeksCard(L, B).rise(1)
@@ -1169,7 +1247,7 @@ struct BudgetView: View {
         let g = B.gauge(j)
         let p = g.pace
         let over = p == .over
-        let weekly = j.id == "wk"
+        let weekly = j.weekly
         let bigCap: String = over ? "Over by" : (weekly ? "Left this week" : "Left in the jar")
         let bigNum: String = over ? m.f(g.spent - g.limit) : m.f(g.left)
         let limL: String = "Today’s line " + m.f(g.line) + (weekly ? " · this week " : " · limit ") + m.num(g.limit)
@@ -1210,7 +1288,7 @@ struct BudgetView: View {
     /// What the jar's pace means, in a sentence (the board's words).
     private func say(_ L: Ledger, _ B: Blend, _ j: BlendJar, _ g: BudGauge) -> String {
         let m = L.money
-        let weekly = j.id == "wk"
+        let weekly = j.weekly
         if g.limit <= 0 && g.spent <= 0 {
             return "Give \(j.name) a limit with Edit limit, and the bar shows where spending should be each day."
         }
@@ -1247,13 +1325,16 @@ struct BudgetView: View {
         j.cats.first(where: { $0.id == cat })?.id ?? j.cats.max(by: { $0.limit < $1.limit })?.id
     }
 
-    /// Jars with room to spare (at least half of what their remaining days need stays after
-    /// the tap), roomiest first, at most three; each needs a category with 100 to give.
+    /// Other jars with room to spare, as the board picks them: after the tap at least half of
+    /// what their remaining days need stays (left − 100 ≥ limit × (1 − frac) × 0.5), roomiest
+    /// first, at most three. Not pocket money, not one of this jar's own categories, and the
+    /// category needs 100 of limit to give.
     private func donors(_ B: Blend, for j: BlendJar) -> [BlendJar] {
         let rest = 1 - B.monthFrac
         let step = BudgetView.step
         let ok: [BlendJar] = B.jars.filter { (o: BlendJar) -> Bool in
-            guard o.id != j.id, o.cats.contains(where: { $0.limit >= step }) else { return false }
+            guard o.id != j.id, !o.personal, !j.cats.contains(where: { $0.id == o.id }),
+                  o.cats.contains(where: { $0.limit >= step }) else { return false }
             return o.left - step >= o.avail * rest * 0.5
         }
         let sorted: [BlendJar] = ok.sorted { (a: BlendJar, b: BlendJar) -> Bool in
@@ -1268,7 +1349,7 @@ struct BudgetView: View {
               let f = o.cats.filter({ $0.limit >= step }).max(by: { $0.left < $1.left })?.id else { return }
         store.moveBudget(from: f, to: t, amount: step)
         withAnimation(Motion.quick) {
-            moveNote = "Moved \(L.money.f(step)) from \(o.name) to \(j.name). The month total stays \(L.money.f(B.jarLimit))."
+            moveNote = "Moved \(L.money.f(step)) from \(o.name) to \(j.name). The month total stays \(L.money.f(B.allAvail))."
         }
     }
 
@@ -1783,13 +1864,14 @@ struct BudgetView: View {
     private func monthCard(_ L: Ledger, _ B: Blend) -> some View {
         let m = L.money
         let paid: String = billsHead(L, B) ?? "No bills yet"
+        let nJars: Int = B.jars.filter { !$0.personal }.count
         return listCard("Where \(L.monthName) goes") {
             fact("Income", sub: L.income > 0 ? "Both of your pay" : "Set your pay", value: m.f(L.income), first: true,
                  hint: "Opens your pay") { router.form = .pay(store.me) }
             fact("Bills & debt", sub: paid, value: m.f(B.billsTotal), first: false)
             fact("Savings pots", sub: "Moved on payday, before any spending", value: m.f(B.savings), first: false)
-            fact("Pocket money", sub: "Yours to spend, no questions, no jars", value: m.f(B.pocket), first: false)
-            fact("Spending jars", sub: "\(B.jars.count) jar" + (B.jars.count == 1 ? "" : "s"), value: m.f(B.jarLimit), first: false)
+            fact("Pocket money", sub: "Yours to spend, no questions", value: m.f(B.pocket), first: false)
+            fact("Spending jars", sub: "\(nJars) jar" + (nJars == 1 ? "" : "s") + ", one per item", value: m.f(B.jarLimit), first: false)
             fact("Bill buffer", sub: "What isn't in a bill or a jar. A bill that comes in higher takes the difference from here, so your jars stay the same.",
                  value: m.f(B.buffer), first: false, hot: B.buffer < 0)
         }
@@ -1829,7 +1911,7 @@ struct BudgetView: View {
         return card {
             Cap("Pocket money · off the top")
             bigFigure(m.f(B.pocket)).padding(.top, 6)
-            soft("Yours to spend, no questions, no jars", top: 2)
+            soft("Yours to spend, no questions", top: 2)
             VStack(spacing: 0) {
                 ForEach(Array(B.pocketRows.enumerated()), id: \.element.id) { i, r in
                     let who: String = r.id == "allowA" ? L.household.nameA : L.household.nameB
