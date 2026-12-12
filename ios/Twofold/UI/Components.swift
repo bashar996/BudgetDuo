@@ -22,7 +22,17 @@ private struct HalfPaneKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+/// Offline for 2 seconds or more (a moment's blip doesn't count), set by MainView.
+private struct SyncOfflineKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var syncOffline: Bool {
+        get { self[SyncOfflineKey.self] }
+        set { self[SyncOfflineKey.self] = newValue }
+    }
+
     var halfPane: Bool {
         get { self[HalfPaneKey.self] }
         set { self[HalfPaneKey.self] = newValue }
@@ -115,8 +125,11 @@ struct Page<Trailing: View, Content: View>: View {
                     .accessibilityAddTraits(.isHeader)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                PageTitle(cap: cap, title: title)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
+                    PageTitle(cap: cap, title: title)
+                    SyncIssueLine()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             trailing
         }
@@ -425,10 +438,13 @@ struct SplitPage<Trailing: View, ListPart: View, DetailPart: View>: View {
                 .accessibilityLabel("Back")
                 .accessibilityHint("Back to \(router.backTitle)")
             }
-            PageTitle(cap: cap, title: title)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Upright, the title sits beside the 50pt Back, centred on it.
-                .frame(minHeight: showsBack ? 50 : 0)
+            VStack(alignment: .leading, spacing: 4) {
+                PageTitle(cap: cap, title: title)
+                SyncIssueLine()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Upright, the title sits beside the 50pt Back, centred on it.
+            .frame(minHeight: showsBack ? 50 : 0)
             if let note {
                 if wide {
                     Text(note).font(.geist(13)).foregroundStyle(Tok.sub).padding(.bottom, 4)
@@ -470,5 +486,82 @@ extension SplitPage where Trailing == EmptyView {
          @ViewBuilder list: () -> ListPart, @ViewBuilder detail: () -> DetailPart) {
         self.init(title: title, cap: cap, route: route, note: note, spacing: spacing,
                   trailing: { EmptyView() }, list: list, detail: detail)
+    }
+}
+
+
+// MARK: Sync issues
+
+/// Sync state, only when something is wrong: a small line under the page title (never in the
+/// status bar area). Offline: "Offline · changes sync when you're back"; a failed sync:
+/// "Couldn't sync"; two edits to one limit: "Two changes to one limit · pick one". Tapping it
+/// opens what it's about (the offline or failed note, or Budget's pick-one). Nothing shows
+/// while sync is fine.
+@MainActor
+struct SyncIssueLine: View {
+    @Environment(HouseholdStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.syncOffline) private var offline
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var note: SyncNote?
+
+    private enum SyncNote: Identifiable {
+        case offline, failed
+        var id: Int { self == .offline ? 0 : 1 }
+    }
+
+    /// Budget's first page shows the pick-one itself.
+    private var conflict: Bool {
+        !store.limitConflicts.isEmpty && !(router.tab == .budget && router.path.isEmpty)
+    }
+
+    var body: some View {
+        Group {
+            if offline {
+                line(icon: "icloud.slash", text: "Offline · changes sync when you’re back", hot: false) { note = .offline }
+            } else if store.syncFailed {
+                line(icon: "exclamationmark.icloud", text: "Couldn’t sync · tap for details", hot: true) { note = .failed }
+            } else if conflict {
+                line(icon: "exclamationmark.triangle", text: "Two changes to one limit · pick one", hot: true) { openBudget() }
+            }
+        }
+        .animation(Motion.pick(reduce, Motion.quick), value: offline)
+        .animation(Motion.pick(reduce, Motion.quick), value: store.syncFailed)
+        .animation(Motion.pick(reduce, Motion.quick), value: conflict)
+        .alert(item: $note) { n in
+            switch n {
+            case .offline:
+                return Alert(title: Text("You’re offline"),
+                             message: Text("Everything still works. Entries waiting to sync are marked, and they sync when you’re back."),
+                             dismissButton: .default(Text("OK")))
+            case .failed:
+                return Alert(title: Text("Couldn’t sync"),
+                             message: Text(store.error ?? "The last change didn’t reach the server. It tries again by itself."),
+                             dismissButton: .default(Text("OK")))
+            }
+        }
+    }
+
+    private func line(icon: String, text: String, hot: Bool, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 12, weight: .semibold))
+                Text(text).font(.geist(12, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(hot ? Tok.hot : Tok.sub)
+            .frame(minHeight: 24, alignment: .leading)
+            .contentShape(Rectangle().inset(by: -10))
+        }
+        .buttonStyle(.press)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .transition(.opacity)
+        .accessibilityLabel(text)
+    }
+
+    private func openBudget() {
+        withAnimation(Motion.pick(reduce)) {
+            router.paths[.budget] = []
+            router.select(.budget)
+        }
     }
 }

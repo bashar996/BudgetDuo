@@ -30,6 +30,10 @@ final class HouseholdStore {
     /// Two budget-limit changes made at the same time (one of you offline): pick one on Budget.
     private(set) var limitConflicts: [LimitConflict] = []
     private(set) var missing = false
+    /// The server refused a read or a write (a listener failed, or a save was rejected). Cleared
+    /// by the next snapshot that comes from the server. Shown as a small line under the page
+    /// title (`SyncIssueLine`); nothing shows while sync is fine.
+    private(set) var syncFailed = false
     var error: String?
 
     @ObservationIgnored private var listeners: [ListenerRegistration] = []
@@ -63,6 +67,7 @@ final class HouseholdStore {
         listeners.append(root.addSnapshotListener(includeMetadataChanges: true) { [weak self] snap, err in
             guard let self else { return }
             if let snap {
+                if !snap.metadata.isFromCache { self.syncFailed = false }
                 if !snap.exists, !snap.metadata.isFromCache { self.missing = true }
                 if let hh = try? snap.data(as: Household.self) { self.household = hh; self.missing = false }
                 self.track("hh", snap.metadata.hasPendingWrites)
@@ -72,6 +77,7 @@ final class HouseholdStore {
                 if self.household != nil { self.queueBilling() }
             } else if let err {
                 self.error = err.localizedDescription
+                self.syncFailed = true
                 self.missing = true
             }
         })
@@ -88,7 +94,7 @@ final class HouseholdStore {
     private func watch<T: Decodable>(_ name: String, into path: ReferenceWritableKeyPath<HouseholdStore, [T]>, sort: @escaping (T, T) -> Bool) {
         listeners.append(col(name).addSnapshotListener(includeMetadataChanges: true) { [weak self] snap, err in
             guard let self else { return }
-            if let err { self.error = err.localizedDescription; return }
+            if let err { self.error = err.localizedDescription; self.syncFailed = true; return }
             guard let snap else { return }
             self[keyPath: path] = snap.documents.compactMap { try? $0.data(as: T.self) }.sorted(by: sort)
             self.track(name, snap.metadata.hasPendingWrites)
@@ -134,7 +140,7 @@ final class HouseholdStore {
     }
 
     nonisolated private func report(_ err: Error?) {
-        if let err { Task { @MainActor in self.error = err.localizedDescription } }
+        if let err { Task { @MainActor in self.error = err.localizedDescription; self.syncFailed = true } }
     }
 
     func save(_ t: Tx) {

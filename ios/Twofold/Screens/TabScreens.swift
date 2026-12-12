@@ -39,9 +39,12 @@ private struct TabPane<Content: View>: View {
 private struct TabBigTitle: View {
     var text: String
     var body: some View {
-        Text(text).font(.geist(28, .semibold)).tracking(em: -0.02, size: 28).foregroundStyle(Tok.text)
-            .padding(.horizontal, 4).padding(.top, 4)
-            .accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(text).font(.geist(28, .semibold)).tracking(em: -0.02, size: 28).foregroundStyle(Tok.text)
+                .accessibilityAddTraits(.isHeader)
+            SyncIssueLine()
+        }
+        .padding(.horizontal, 4).padding(.top, 4)
     }
 }
 
@@ -285,6 +288,7 @@ struct MoreView: View {
         if let L = store.ledger() {
             if halfPane {
                 TabPane {
+                    // The still scene beside it shows any sync issue (OverviewScene's header).
                     Text("Everything else").font(.geist(18, .semibold)).foregroundStyle(Tok.text)
                         .padding(.horizontal, 4).padding(.top, 4)
                         .accessibilityAddTraits(.isHeader)
@@ -300,6 +304,7 @@ struct MoreView: View {
                         Cap("Twofold")
                         Text("More").font(.geist(28, .semibold)).tracking(em: -0.02, size: 28).foregroundStyle(Tok.text)
                             .accessibilityAddTraits(.isHeader)
+                        SyncIssueLine()
                     }
                     .padding(.horizontal, 4).padding(.top, 4)
                     VStack(spacing: 0) {

@@ -378,13 +378,14 @@ private struct ShellPickHighlight: View {
 // MARK: Rail (open Duo in the side strip; folded on the right of the screen)
 
 /// The slim rail (Duo5Home's and Cover5's `<nav>`, 64pt wide). Top, 14pt apart: Back (inner
-/// pages), the two of you with the synced mark (opens Us two), the days-left ring and, on the
+/// pages), the days-left ring and, on the
 /// open Duo beside a tab's first page, the streak (folded, the streak is in Today's header
-/// instead, as on Cover5). Bottom: the tab pill. No Log spending here: on the open Duo it sits
-/// in the still scene on the left half, folded it floats over the page (ShellFoldedBottom).
+/// instead, as on Cover5). Bottom, at the thumb end: Log spending (the round glowing plus,
+/// Round 21), 12pt above the tab pill and apart from it, on every tab.
 @MainActor
 struct ShellRail: View {
-    /// Offline for more than a moment (the synced mark says so).
+    /// Offline for more than a moment. (The rail no longer shows sync: SyncIssueLine does, under
+    /// the page title, only when something is wrong.)
     var offline: Bool
     /// Folded (Cover5, Fold5*): no streak on the rail.
     var folded = false
@@ -416,7 +417,10 @@ struct ShellRail: View {
         VStack(spacing: 0) {
             top(ring: ring, streak: streak)
             Spacer(minLength: 14)
-            tabs
+            VStack(spacing: 12) {
+                ShellLogPlus(size: 56)
+                tabs
+            }
         }
     }
 
@@ -426,7 +430,6 @@ struct ShellRail: View {
                 ShellRailBack()
                     .transition(reduce ? AnyTransition.opacity : AnyTransition.scale(scale: 0.6).combined(with: .opacity))
             }
-            ShellPartners(offline: offline)
             if ring { ShellDaysRing() }
             // The streak shows beside a tab's first page only (as on the tab boards), and only
             // on the open Duo.
@@ -505,65 +508,6 @@ private struct ShellRailTab: View {
     }
 }
 
-/// "Us two" on the rail (`.pill`, 56 wide, 8 above and below): the two of you as 34pt coins
-/// (mint and peach, ink initials), the second 8pt over the first and ringed in the pill's
-/// colour, then "synced" (or "syncing", "offline") 6pt under them. Opens More › Us two.
-@MainActor
-private struct ShellPartners: View {
-    var offline: Bool
-    @Environment(HouseholdStore.self) private var store
-    @Environment(Router.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduce
-
-    private var nameA: String { store.household?.nameA ?? "" }
-    private var nameB: String { store.household?.nameB ?? "" }
-
-    var body: some View {
-        Button {
-            withAnimation(Motion.pick(reduce)) { router.go(.more, .us) }
-        } label: {
-            VStack(spacing: 0) {
-                coin(nameA, fallback: "A", color: ShellTok.coinA)
-                coin(nameB, fallback: "B", color: ShellTok.coinB)
-                    .overlay(Circle().strokeBorder(ShellTok.coinRing, lineWidth: 2))
-                    .padding(.top, -8)
-                Text(syncState.text)
-                    .font(shellFont(10, .regular))
-                    .foregroundStyle(syncState.color)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .contentTransition(.opacity)
-                    .padding(.top, 6)
-            }
-            .padding(.vertical, 8)
-            .frame(width: 56)
-            .shellPill(radius: 28)
-            .fixedSize()
-            .contentShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        }
-        .buttonStyle(.press)
-        .hoverEffect(.highlight)
-        .help("Us two")
-        .accessibilityLabel("Us two, \(nameA) and \(nameB)")
-        .accessibilityValue(syncState.label)
-    }
-
-    private func coin(_ name: String, fallback: String, color: Color) -> some View {
-        let first = name.trimmingCharacters(in: .whitespaces).prefix(1).uppercased()
-        return Text(first.isEmpty ? fallback : first)
-            .font(shellFont(12, .semibold))
-            .foregroundStyle(ShellTok.coinInk)
-            .frame(width: 34, height: 34)
-            .background(Circle().fill(color))
-    }
-
-    private var syncState: (text: String, label: String, color: Color) {
-        if offline { return ("offline", "Offline", Tok.hot) }
-        if store.syncing { return ("syncing", "Syncing", Tok.cap) }
-        return ("synced", "Synced", Tok.sub)
-    }
-}
-
 /// Days left in the budget month as a 50pt ring (r 20, 3.5 stroke; the arc is the part
 /// already gone), the number 14pt over "DAYS" 8pt.
 @MainActor
@@ -597,90 +541,83 @@ private struct ShellDaysRing: View {
 
 // MARK: Folded: what floats over the bottom of the page
 
-/// Folded, left of the rail: toasts, then Log spending (every tab but Today's first page, which
-/// has its own button under the numbers). The Fold5 boards draw no Log spending on the other
-/// tabs; the handoff wants it on every tab, so it floats at the bottom right of the page, as
-/// it does over the upright bar.
+/// Folded, left of the rail: the toasts. Log spending is the round plus at the foot of the
+/// rail (Round 21), on every tab.
 @MainActor
 struct ShellFoldedBottom: View {
-    var showPill: Bool
     var homeIndicator: Bool
-    @Environment(HouseholdStore.self) private var store
-    @Environment(Router.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduce
 
-    /// The gap under the pill (none over a home indicator: the safe area is room enough).
+    /// The gap under the toasts (none over a home indicator: the safe area is room enough).
     static func bottomGap(homeIndicator: Bool) -> CGFloat { homeIndicator ? 0 : 12 }
 
-    /// What a page pads at its bottom so its last card scrolls clear of the pill.
-    static func inset(pill: Bool, homeIndicator: Bool) -> CGFloat {
-        pill ? 44 + 10 + bottomGap(homeIndicator: homeIndicator) : 0
+    var body: some View {
+        // Log spending is on the rail now (ShellLogPlus); only the toasts float here.
+        ShellToasts(wide: false)
+            .padding(.bottom, ShellFoldedBottom.bottomGap(homeIndicator: homeIndicator))
     }
+}
+
+// MARK: Log spending
+
+/// Log spending (Round 21: Duo5Home, Cover5, Bud6*, Debt7*, Up5Today `.gb.addfab`): one round
+/// glowing plus that is always in the same place, at the thumb end of the rail (56pt) or just
+/// above the bottom bar on the right (62pt). It glows but doesn't breathe, so Today's big Log
+/// spending button and Save still lead; Reduce Motion keeps it still when pressed too. It opens
+/// Add entry.
+@MainActor
+struct ShellLogPlus: View {
+    var size: CGFloat = 56
+    @Environment(HouseholdStore.self) private var store
+    @Environment(Router.self) private var router
 
     var body: some View {
-        VStack(spacing: 0) {
-            ShellToasts(wide: false)
-            if showPill {
-                GlowButton("Log spending", icon: "plus", kind: .primary, compact: true,
-                           pulse: ShellActions.nothingLoggedToday(store)) {
-                    ShellActions.logSpending(store, router)
-                }
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                // Level with the pages' cards: 16 in on the left, 8 before the rail.
-                .padding(.leading, 16).padding(.trailing, 8)
-                .transition(reduce ? AnyTransition.opacity : AnyTransition.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
-            }
+        Button { ShellActions.logSpending(store, router) } label: {
+            LineGlyph(name: "plus", size: 24, weight: 2.6)
+                .foregroundStyle(GlowKind.text(.primary))
+                .frame(width: size, height: size)
+                .background { GlowFill(kind: .primary) }
+                .contentShape(Circle())
         }
-        .padding(.bottom, ShellFoldedBottom.bottomGap(homeIndicator: homeIndicator))
-        .animation(Motion.pick(reduce, Motion.quick), value: showPill)
+        .buttonStyle(.press)
+        .accessibilityLabel("Log spending")
+        .accessibilityHint("Opens the keypad to add an entry")
     }
 }
 
 // MARK: Bottom bar (upright)
 
-/// Toasts, then Log spending (every tab but Today's first page, which has its own button
-/// under the numbers), then the glass bar (Up5*: 74pt, 14 from the sides, 12 from the
-/// bottom, five 70×60 tabs with icon and label; 598 wide on the 626pt upright screen).
+/// Toasts, then Log spending (the round glowing plus, 62pt, 24 from the right and 14 above the
+/// bar, on every tab: Up5Today, Bud6Up), then the glass bar (Up5*: 74pt, 14 from the sides, 12
+/// from the bottom, five 70×60 tabs with icon and label; 598 wide on the 626pt upright screen).
 @MainActor
 struct ShellBottom: View {
-    var showPill: Bool
     /// The phone has a home indicator: the bar sits a little into its safe area.
     var homeIndicator: Bool
-    @Environment(HouseholdStore.self) private var store
-    @Environment(Router.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduce
 
     /// Bar height, and the gap under it.
     static let barHeight: CGFloat = 74
     static func bottomGap(homeIndicator: Bool) -> CGFloat { homeIndicator ? -12 : 12 }
-    /// Log spending's height plus its gap.
-    static let pillSpace: CGFloat = 54
+    /// Log spending's height plus its gap above the bar.
+    static let plusSpace: CGFloat = 62 + 14
 
-    /// What a page pads at its bottom so its last card scrolls clear of the bar (and the pill).
-    static func inset(pill: Bool, homeIndicator: Bool) -> CGFloat {
-        barHeight + bottomGap(homeIndicator: homeIndicator) + (pill ? pillSpace : 0)
+    /// What a page pads at its bottom so its last card scrolls clear of the bar and the plus.
+    static func inset(homeIndicator: Bool) -> CGFloat {
+        barHeight + bottomGap(homeIndicator: homeIndicator) + plusSpace
     }
 
     var body: some View {
         VStack(spacing: 0) {
             ShellToasts(wide: false)
-            if showPill {
-                GlowButton("Log spending", icon: "plus", kind: .primary, compact: true,
-                           pulse: ShellActions.nothingLoggedToday(store)) {
-                    ShellActions.logSpending(store, router)
-                }
+            ShellLogPlus(size: 62)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 10)
-                .transition(reduce ? AnyTransition.opacity : AnyTransition.scale(scale: 0.9, anchor: .bottomTrailing).combined(with: .opacity))
-            }
+                .padding(.trailing, 24)
+                .padding(.bottom, 14)
             ShellTabBar()
         }
         // The bar is 598 wide on the 626pt upright boards (14 from each side): wider windows
         // keep it at that.
         .frame(maxWidth: 626)
         .padding(.bottom, ShellBottom.bottomGap(homeIndicator: homeIndicator))
-        .animation(Motion.pick(reduce, Motion.quick), value: showPill)
     }
 }
 
@@ -887,54 +824,6 @@ private struct ShellToastChrome: ViewModifier {
 }
 
 // MARK: Banners
-
-/// One-line notices at the top of the content (inset, so they never sit on a page's title):
-/// offline (after 2 seconds of it), and two edits to one limit (except on Budget itself,
-/// which shows the choice).
-@MainActor
-struct ShellBanners: View {
-    var offline: Bool
-    @Environment(HouseholdStore.self) private var store
-    @Environment(Router.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduce
-
-    private var conflict: Bool {
-        !store.limitConflicts.isEmpty && !(router.tab == .budget && router.path.isEmpty)
-    }
-
-    var body: some View {
-        let shown = offline || conflict
-        VStack(spacing: 8) {
-            if offline {
-                Banner(icon: "icloud.slash", text: "You're offline. Everything still works and syncs when you're back.")
-                    .background(Capsule().fill(.ultraThinMaterial))
-                    .transition(bannerTransition)
-            }
-            if conflict {
-                Banner(icon: "exclamationmark.triangle", text: "Two changes to one limit.", kind: .warn,
-                       action: (label: "Pick one", run: { openBudget() }))
-                    .background(Capsule().fill(.ultraThinMaterial))
-                    .transition(bannerTransition)
-            }
-        }
-        .padding(.horizontal, router.isWide ? 20 : 16)
-        .padding(.top, shown ? 6 : 0)
-        .padding(.bottom, shown ? 6 : 0)
-        .animation(Motion.pick(reduce), value: offline)
-        .animation(Motion.pick(reduce), value: conflict)
-    }
-
-    private var bannerTransition: AnyTransition {
-        reduce ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity)
-    }
-
-    private func openBudget() {
-        withAnimation(Motion.pick(reduce)) {
-            router.paths[.budget] = []
-            router.select(.budget)
-        }
-    }
-}
 
 // MARK: Keyboard
 

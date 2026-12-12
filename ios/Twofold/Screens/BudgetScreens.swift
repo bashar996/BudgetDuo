@@ -721,6 +721,7 @@ struct BudgetView: View {
                             Text("Budget").font(.geist(28, .semibold)).tracking(em: -0.02, size: 28)
                                 .foregroundStyle(Tok.text).lineLimit(1)
                                 .accessibilityAddTraits(.isHeader)
+                            SyncIssueLine()
                         }
                         .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
                         if !store.limitConflicts.isEmpty || !kept.isEmpty {
@@ -773,7 +774,12 @@ struct BudgetView: View {
     /// apart); the legend.
     private func list(_ L: Ledger, _ B: Blend) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            headCard(L, B).padding(.bottom, 12).rise(0)
+            // Open Duo: no title here, so a sync issue (only when there is one) sits over the card.
+            VStack(alignment: .leading, spacing: 8) {
+                if wide { SyncIssueLine() }
+                headCard(L, B)
+            }
+            .padding(.bottom, 12).rise(0)
             BlendLay(text: "Bills this month", trailing: billsHead(L, B))
             checklist(L, B).padding(.bottom, 12).rise(1)
             BlendLay(text: "Spending jars", trailing: B.jars.isEmpty ? nil : L.money.f(B.allAvail))

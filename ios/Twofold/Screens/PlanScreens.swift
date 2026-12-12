@@ -97,7 +97,7 @@ struct PlanAheadView: View {
         let items = PlanAhead.items(L, fc, through: end)
         let weeks = PlanAhead.weeks(L, items)
         let out: Double = items.filter { $0.amt < 0 }.reduce(0.0) { $0 - $1.amt }
-        PlanHead(cap: capLine(L), title: "Plan ahead", size: 28)
+        PlanHead(cap: capLine(L), title: "Plan ahead", size: 28, sync: true)
         PlanLay(title: "Coming up") {
             PlanLayText("\(L.money.f(out)) going out")
                 .contentTransition(.numericText())
@@ -308,6 +308,8 @@ private struct PlanHead: View {
     var cap: String
     var title: String
     var size: CGFloat
+    /// The page's main title: the sync line goes under it when sync needs a look.
+    var sync = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -316,6 +318,7 @@ private struct PlanHead: View {
                 .foregroundStyle(Tok.text)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
+            if sync { SyncIssueLine() }
         }
         .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
