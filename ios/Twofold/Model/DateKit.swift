@@ -93,3 +93,6 @@ struct Money {
 
     static func pct(_ x: Double) -> Double { max(0, min(1, x.isFinite ? x : 0)) }
 }
+
+/// A number as a form field shows it: "1250" or "1250.50" (also the CSV export).
+func fmt(_ x: Double) -> String { x == x.rounded() ? String(Int(x)) : String(format: "%.2f", x) }

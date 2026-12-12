@@ -1,64 +1,216 @@
 import SwiftUI
 import Observation
+#if canImport(UIKit)
+import UIKit
+#else
+import AppKit
+#endif
 
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
         self.init(.sRGB, red: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255,
                   blue: Double(hex & 0xff) / 255, opacity: opacity)
     }
+
+    /// One colour for Night (dark) and one for Paper (light). The app sets the colour
+    /// scheme from Settings → Look (or follows the phone), so every token switches by itself.
+    static func dyn(_ night: UInt32, _ paper: UInt32, night na: Double = 1, paper pa: Double = 1) -> Color {
+        #if canImport(UIKit)
+        return Color(uiColor: UIColor { t in
+            t.userInterfaceStyle == .dark ? UIColor(hex: night, alpha: na) : UIColor(hex: paper, alpha: pa)
+        })
+        #else
+        return Color(nsColor: NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(hex: night, alpha: na) : NSColor(hex: paper, alpha: pa)
+        })
+        #endif
+    }
 }
 
-/// Per-phone look (Settings → Look), kept in UserDefaults. Observable, so every view
-/// that reads `Palette.lavender` in its body redraws when the accent changes.
+#if canImport(UIKit)
+extension UIColor {
+    convenience init(hex: UInt32, alpha: Double = 1) {
+        self.init(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
+                  blue: CGFloat(hex & 0xff) / 255, alpha: CGFloat(alpha))
+    }
+}
+#else
+extension NSColor {
+    convenience init(hex: UInt32, alpha: Double = 1) {
+        self.init(srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255,
+                  blue: CGFloat(hex & 0xff) / 255, alpha: CGFloat(alpha))
+    }
+}
+#endif
+
+/// Night (dark green glass), Paper (light cream) or whatever the device uses.
+enum LookMode: String, CaseIterable, Identifiable {
+    case night, paper, match
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .night: return "Night"
+        case .paper: return "Paper"
+        #if os(macOS)
+        case .match: return "Match my Mac"
+        #else
+        case .match: return "Match my iPhone"
+        #endif
+        }
+    }
+    var note: String {
+        switch self {
+        case .night: return "Dark green glass, lit from below"
+        case .paper: return "Light cream with ink black buttons"
+        case .match: return "Follows the Light and Dark setting, so it switches at sunset if you use Automatic"
+        }
+    }
+}
+
+/// The five accents (Settings → Look). Each is a two-stop gradient; Paper uses deeper stops.
+enum Accent: String, CaseIterable, Identifiable {
+    case mint, teal, sun, rose, lilac
+    var id: String { rawValue }
+    var title: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    /// Night stops (also the swatch).
+    var night: (UInt32, UInt32) {
+        switch self {
+        case .mint: return (0xD8F59A, 0x8FE3F0)
+        case .teal: return (0x8FE3F0, 0x5FB9C8)
+        case .sun: return (0xF7E08A, 0xF39A5B)
+        case .rose: return (0xF7C9B8, 0xF5A0A4)
+        case .lilac: return (0xD7C6FF, 0x8F86C9)
+        }
+    }
+    /// Paper stops: dark enough to read on cream.
+    var paper: (UInt32, UInt32) {
+        switch self {
+        case .mint: return (0x7DB52A, 0x1F8FA3)
+        case .teal: return (0x2B9BB0, 0x1F6F86)
+        case .sun: return (0xC98F1E, 0xC9612A)
+        case .rose: return (0xC9605C, 0xB0353F)
+        case .lilac: return (0x8466D6, 0x5B4FA8)
+        }
+    }
+    /// The glow around lit buttons, switches and the picked tab.
+    var glow: (night: UInt32, paper: UInt32) {
+        switch self {
+        case .mint: return (0x8CF0C8, 0x46C8A0)
+        case .teal: return (0x8FE3F0, 0x2BA0B4)
+        case .sun: return (0xF7C873, 0xD9922E)
+        case .rose: return (0xF5A0A4, 0xC9605C)
+        case .lilac: return (0xC3B0FF, 0x8466D6)
+        }
+    }
+}
+
+/// Per-device look (Settings → Look), kept in UserDefaults. Observable: views that read
+/// `Look.shared` (or an accent token) redraw when it changes.
 @Observable
 final class Look {
     static let shared = Look()
-    /// The accents the Mac offers: lavender, blue, coral, sand.
-    static let accents: [(hex: UInt32, name: String)] = [
-        (0xb9b0ff, "Lavender"), (0xa9c4ff, "Blue"), (0xffb9a8, "Coral"), (0xd8d3c2, "Sand"),
-    ]
-    private static let key = "accent"
+    private static let modeKey = "look.mode", accentKey = "look.accent"
 
-    private(set) var accent: UInt32
+    private(set) var mode: LookMode
+    private(set) var accent: Accent
 
     init() {
-        let saved = UInt32(truncatingIfNeeded: UserDefaults.standard.integer(forKey: Look.key))
-        accent = Look.accents.contains { $0.hex == saved } ? saved : Look.accents[0].hex
+        let d = UserDefaults.standard
+        mode = LookMode(rawValue: d.string(forKey: Look.modeKey) ?? "") ?? .night
+        accent = Accent(rawValue: d.string(forKey: Look.accentKey) ?? "") ?? .mint
     }
 
-    func setAccent(_ hex: UInt32) {
-        guard Look.accents.contains(where: { $0.hex == hex }) else { return }
-        accent = hex
-        UserDefaults.standard.set(Int(hex), forKey: Look.key)
+    /// Applied at the app's root with `.preferredColorScheme`.
+    var scheme: ColorScheme? {
+        switch mode {
+        case .night: return .dark
+        case .paper: return .light
+        case .match: return nil
+        }
     }
+
+    func setMode(_ m: LookMode) { mode = m; UserDefaults.standard.set(m.rawValue, forKey: Look.modeKey) }
+    func setAccent(_ a: Accent) { accent = a; UserDefaults.standard.set(a.rawValue, forKey: Look.accentKey) }
 }
 
-/// Black, lavender and cream only, as in the design reference.
-enum Palette {
-    static let black = Color(hex: 0x0b0b0c)
-    /// The accent: lavender unless another one is picked in Settings → Look.
-    static var lavender: Color { Color(hex: Look.shared.accent) }
-    static let cream = Color(hex: 0xfbf9ef)
-    static let white = Color.white
-    /// Secondary text on black
-    static let mute = Color(hex: 0xa9a7b8)
-    /// Secondary text on lavender
-    static let ink = Color(hex: 0x3a3566)
-    /// Secondary text on cream
-    static let gray = Color(hex: 0x6b6878)
-    static let soft = Color(hex: 0xd9d7e4)
-    static let amountPlaceholder = Color(hex: 0x6f66b8)
-    static let tabBar = Color(hex: 0x17171b)
-    static let field = Color(hex: 0x1d1d22)
-    static let tile = Color(hex: 0xebe8da)
-    static let overFill = Color(hex: 0xd0453a)
-    static let overText = Color(hex: 0xb3352b)
-    /// Overdue bills, Delete buttons, losses on cream
-    static let bad = Color(hex: 0xc23b30)
-    /// Negative figures on black (forecast dips)
-    static let badOnBlack = Color(hex: 0xff8f85)
-    /// Links and positive values on cream
-    static let accentText = Color(hex: 0x4b40a8)
+/// Design tokens, from the approved boards (`.tw` and `.tw.paper`). Night first, Paper second.
+/// Every screen uses these (never fixed colours), so Night, Paper and Match all work.
+enum Tok {
+    // Page
+    static let bg = Color.dyn(0x030504, 0xF4F1E8)
+    /// The soft light at the top of every page.
+    static let bgGlow = Color.dyn(0x3C5A4B, 0x96D7B4, night: 0.22, paper: 0.32)
+    static let text = Color.dyn(0xF2F5F3, 0x16201B)
+    static let sub = Color.dyn(0x9AA39F, 0x56605B)
+    static let sub2 = Color.dyn(0xAEB7B2, 0x4C5651)
+    static let dim = Color.dyn(0x5E6662, 0x8A928E)
+    /// Captions, links and money coming in.
+    static let cap = Color.dyn(0x9FE8CF, 0x1B6B52)
+    /// Over budget, overdue, money owed, Delete.
+    static let hot = Color.dyn(0xF5A0A4, 0xB0353F)
+    static let line = Color.dyn(0xFFFFFF, 0x16201B, night: 0.07, paper: 0.08)
+    static let stroke = Color.dyn(0xFFFFFF, 0x16201B, night: 0.13, paper: 0.14)
+    /// Text on a lit (selected) chip, tile, key or day.
+    static let onLit = Color.dyn(0x08110D, 0xFFFFFF)
+    static let litTop = Color.dyn(0xF6FFFA, 0x18211D)
+    static let litBottom = Color.dyn(0xC8F3E1, 0x18211D)
+    // Glass card
+    static let cardTop = Color.dyn(0x36423C, 0xFFFFFF, night: 0.5, paper: 0.92)
+    static let cardBottom = Color.dyn(0x141816, 0xFFFFFF, night: 0.68, paper: 0.74)
+    static let cardBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.1, paper: 0.09)
+    /// Reduce Transparency: cards and bars turn solid.
+    static let cardSolid = Color.dyn(0x1B201E, 0xFFFFFF)
+    static let cardShadow = Color.dyn(0x000000, 0x16201B, night: 0.8, paper: 0.35)
+    /// Small glass (chips, keys, icon tiles, secondary buttons).
+    static let glassTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 1)
+    static let glassBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.68)
+    static let field = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.05, paper: 0.85)
+    static let fieldBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.16)
+    // Navigation glass (rail and bottom bar)
+    static let navTop = Color.dyn(0x4A5C54, 0xFFFFFF, night: 0.46, paper: 0.86)
+    static let navBottom = Color.dyn(0x101613, 0xFFFFFF, night: 0.58, paper: 0.7)
+    static let navBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.16, paper: 0.12)
+    static let navIcon = Color.dyn(0xC7D0CB, 0x46504A)
+    static let navLabel = Color.dyn(0x9AA39F, 0x56605B)
+    // Sheets
+    static let sheetTop = Color.dyn(0x2C3430, 0xFFFFFF, night: 0.97, paper: 0.98)
+    static let sheetBottom = Color.dyn(0x0E1210, 0xF8F6EF, night: 0.99, paper: 0.99)
+    // The primary (glow) button: dark glass lit from below, in both looks.
+    static let primaryTop = Color.dyn(0x3C4440, 0x34403A)
+    static let primaryMid = Color.dyn(0x1B201E, 0x16201B)
+    static let primaryText = Color.dyn(0xF4FFF9, 0xFFFFFF)
+    // People
+    /// Person A's coin and marks: mint glass.
+    static let personA = Color.dyn(0x9FE8CF, 0x1F7A5C)
+    /// Person B's coin and marks: pink-purple.
+    static let personB = Color.dyn(0xD6A0F5, 0x8A4FB8)
+
+    // Accent (follows Settings → Look)
+    static var accentA: Color { let a = Look.shared.accent; return .dyn(a.night.0, a.paper.0) }
+    static var accentB: Color { let a = Look.shared.accent; return .dyn(a.night.1, a.paper.1) }
+    static var glow: Color { let a = Look.shared.accent; return .dyn(a.glow.night, a.glow.paper) }
+    static var accentGradient: LinearGradient { LinearGradient(colors: [accentA, accentB], startPoint: .leading, endPoint: .trailing) }
+    static let hotGradient = LinearGradient(colors: [.dyn(0xEE7F86, 0xC9424C), .dyn(0xF5A0A4, 0xE07A80)], startPoint: .leading, endPoint: .trailing)
+    static var litGradient: LinearGradient { LinearGradient(colors: [litTop, litBottom], startPoint: .top, endPoint: .bottom) }
+    static var glassGradient: LinearGradient { LinearGradient(colors: [glassTop, glassBottom], startPoint: .top, endPoint: .bottom) }
+    static var cardGradient: LinearGradient { LinearGradient(colors: [cardTop, cardBottom], startPoint: .top, endPoint: .bottom) }
+
+    /// Colour of a person's marks: A mint, B pink-purple, joint the soft grey.
+    static func person(_ who: Who) -> Color {
+        switch who {
+        case .a: return personA
+        case .b: return personB
+        case .joint: return sub2
+        }
+    }
+
+    /// Category and place tile backgrounds (pastels from the boards), picked by a stable hash.
+    static let pastels: [Color] = ([0xBDEFD9, 0xF3E9C6, 0xF7E08A, 0xF7C9B8, 0xF5A0A4, 0xC8F3E1, 0xD7C6FF, 0x8FE3F0] as [UInt32])
+        .map { Color.dyn($0, $0, night: 0.9, paper: 0.75) }
+    static func pastel(_ key: String) -> Color {
+        let h = key.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
+        return pastels[h % pastels.count]
+    }
 }
 
 enum GeistWeight: String { case regular = "Geist-Regular", medium = "Geist-Medium", semibold = "Geist-SemiBold" }
@@ -74,42 +226,4 @@ extension Font {
 extension View {
     /// CSS-style letter-spacing in em.
     func tracking(em: CGFloat, size: CGFloat) -> some View { tracking(em * size) }
-}
-
-/// The stepped “blob” edge that joins two colour blocks.
-/// Drawn from the design's 402×78 SVG and stretched to the width.
-struct BlobEdge: View {
-    var fill: Color
-    var hole: Color = Palette.black
-    var mirrored = false
-    var height: CGFloat = 66
-
-    var body: some View {
-        Canvas { ctx, size in
-            let sx = size.width / 402, sy = size.height / 78
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
-            var p = Path()
-            p.move(to: pt(0, 78)); p.addLine(to: pt(0, 45))
-            p.addQuadCurve(to: pt(11, 34), control: pt(0, 34)); p.addLine(to: pt(69, 34))
-            p.addQuadCurve(to: pt(80, 45), control: pt(80, 34)); p.addLine(to: pt(80, 51))
-            p.addQuadCurve(to: pt(91, 62), control: pt(80, 62)); p.addLine(to: pt(141, 62))
-            p.addQuadCurve(to: pt(152, 51), control: pt(152, 62)); p.addLine(to: pt(152, 31))
-            p.addQuadCurve(to: pt(163, 20), control: pt(152, 20)); p.addLine(to: pt(215, 20))
-            p.addQuadCurve(to: pt(226, 31), control: pt(226, 20)); p.addLine(to: pt(226, 41))
-            p.addQuadCurve(to: pt(237, 52), control: pt(226, 52)); p.addLine(to: pt(293, 52))
-            p.addQuadCurve(to: pt(304, 41), control: pt(304, 52))
-            p.addQuadCurve(to: pt(315, 30), control: pt(304, 30)); p.addLine(to: pt(391, 30))
-            p.addQuadCurve(to: pt(402, 41), control: pt(402, 30)); p.addLine(to: pt(402, 78))
-            p.closeSubpath()
-            ctx.fill(p, with: .color(fill))
-            let pill = CGRect(x: 326 * sx, y: 2 * sy, width: 60 * sx, height: 20 * sy)
-            ctx.fill(Path(roundedRect: pill, cornerSize: CGSize(width: 10 * sx, height: 10 * sy)), with: .color(fill))
-            let notch = CGRect(x: 22 * sx, y: 52 * sy, width: 44 * sx, height: 16 * sy)
-            ctx.fill(Path(roundedRect: notch, cornerSize: CGSize(width: 8 * sx, height: 8 * sy)), with: .color(hole))
-        }
-        .frame(height: height)
-        .scaleEffect(x: mirrored ? -1 : 1, y: 1)
-        .padding(.bottom, -1)
-        .accessibilityHidden(true)
-    }
 }

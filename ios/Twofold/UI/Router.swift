@@ -2,45 +2,79 @@ import SwiftUI
 import Observation
 import UIKit
 
-/// The app's tabs. (Not called `Tab`, which is SwiftUI's tab type.)
-/// Declared in tab-bar order.
-enum AppTab: String, CaseIterable {
-    case home = "Home", budget = "Budget"
-    /// Not a real destination: picking it opens the add-entry keypad.
-    case add = "Add"
-    case savings = "Savings", more = "More"
+/// The five tabs, in bar order. (Not called `Tab`, which is SwiftUI's tab type.)
+enum AppTab: String, CaseIterable, Identifiable {
+    case today = "Today", budget = "Budget", plan = "Plan ahead", savings = "Savings", more = "More"
+    var id: String { rawValue }
+    /// The bottom bar's label (short enough for five across).
+    var short: String { self == .plan ? "Plan" : rawValue }
+}
 
-    var symbol: String {
+/// A page inside a tab. Pages open full width (on the open Duo they span the hinge) and
+/// lay out their own two halves where the design has them.
+enum Route: Hashable {
+    case activity(account: String?)
+    case importStatement
+    case accounts, reports, us, settle, settings
+    case bills, debt
+    /// One loan or card plan, by id (on the wide layout Debt shows it beside the list instead).
+    case loan(String)
+    case pots, worth
+
+    /// The page's title.
+    var title: String {
         switch self {
-        case .home: return "house"
-        case .budget: return "chart.pie"
-        case .savings: return "banknote"
-        case .more: return "ellipsis"
-        case .add: return "plus"
+        case .activity: return "Activity"
+        case .importStatement: return "Import a statement"
+        case .accounts: return "Accounts"
+        case .reports: return "Reports"
+        case .us: return "Us two"
+        case .settle: return "Settle up"
+        case .settings: return "Settings"
+        case .bills: return "Bills & subscriptions"
+        case .debt: return "Debt & cards"
+        case .loan: return "Loan"
+        case .pots: return "Savings pots"
+        case .worth: return "Net worth"
+        }
+    }
+
+    /// Pages that sit together get chips at the top for each other (More pages, Plan ahead
+    /// pages, Savings pages). Nil: a focused page with no chips (Settle up, a loan, Import).
+    var group: RouteGroup? {
+        switch self {
+        case .activity, .accounts, .reports, .us, .settings: return .more
+        case .bills, .debt: return .plan
+        case .pots, .worth: return .savings
+        case .importStatement, .settle, .loan: return nil
+        }
+    }
+
+    /// The chip's name (shorter than the title).
+    var chip: String {
+        switch self {
+        case .bills: return "Bills"
+        case .debt: return "Debt & cards"
+        case .pots: return "Pots"
+        default: return title
         }
     }
 }
 
-enum Route: Hashable {
-    case activity(account: String?)
-    case bills, accounts, worth, debt, reports, plan, us, settings
-    /// One loan's detail (schedule, payments), by loan id. A card installment plan opens its
-    /// own version (PlanDetailView).
-    case loan(String)
-
-    /// The screen's title, as its NavRow shows it (a loan shows its own name).
+enum RouteGroup {
+    case more, plan, savings
     var title: String {
         switch self {
-        case .activity: return "Activity"
-        case .bills: return "Bills"
-        case .accounts: return "Accounts"
-        case .worth: return "Net worth"
-        case .debt: return "Debt"
-        case .reports: return "Reports"
+        case .more: return "More"
         case .plan: return "Plan ahead"
-        case .us: return "Us two"
-        case .settings: return "Settings"
-        case .loan: return "Loan"
+        case .savings: return "Savings"
+        }
+    }
+    var routes: [Route] {
+        switch self {
+        case .more: return [.activity(account: nil), .accounts, .reports, .us, .settings]
+        case .plan: return [.bills, .debt]
+        case .savings: return [.pots, .worth]
         }
     }
 }
@@ -119,195 +153,73 @@ enum FormSheet: Identifiable {
     }
 }
 
-/// One step the unfolded (wide) layout can go back from, newest last.
-enum NavStep: Equatable {
-    /// A screen pushed in a tab's own stack (the left pane); `depth` is the stack size after the push.
-    case push(tab: AppTab, depth: Int)
-    /// The right pane switched to another screen (or the bills split opened); keeps
-    /// what it showed before, so Back can put it back.
-    case detail(from: Route, path: [Route], split: Bool, billDay: Int?)
-    /// A screen pushed inside the right pane; `depth` is `detailPath.count` after the push.
-    case drill(depth: Int)
-}
-
-/// Where Back goes on the wide layout (for its VoiceOver hint).
-enum BackTarget: Equatable {
-    case tab(AppTab)
-    case route(Route)
-}
-
+/// Where everything is: the tab, each tab's page stack, the open sheet, the keypad and
+/// the undo toasts. One stack per tab on every layout: on the open Duo, Back sits at the top
+/// of the rail and pops the current tab's stack; folded, Back sits at the top left of the page.
 @MainActor
 @Observable
 final class Router {
-    var tab: AppTab = .home
-    /// Each tab has its own navigation stack.
+    var tab: AppTab = .today
+    /// Each tab has its own stack of pages.
     var paths: [AppTab: [Route]] = [:]
     /// The stack of the selected tab.
     var path: [Route] {
         get { paths[tab] ?? [] }
         set { paths[tab] = newValue }
     }
-    /// Unfolded / wide screens show detail screens in a right-hand pane.
+    /// Open Duo, iPad and other wide windows: the glass rail on the right, pages span the width
+    /// and lay out their own halves. Set by MainView from the window width.
     var isWide = false
-    /// iPad: wide panes keep their own back arrows; the docked rail Back is for the Duo.
     static let isPad = UIDevice.current.userInterfaceIdiom == .pad
-    /// The single Back docked by the tab rail (unfolded iPhone Duo only).
-    var dockedBack: Bool { isWide && !Router.isPad }
-    /// Wide screens: width of the trailing column the system tab rail sits in (the
-    /// Back button docks there; toasts keep clear of it).
-    var railInset: CGFloat = 0
-    var detail: Route = .reports
-    /// Screens pushed inside the right-hand pane, on top of `detail`.
-    var detailPath: [Route] = []
     var entry: EntryDraft?
     var form: FormSheet?
     /// The entry just deleted, while its Undo toast shows.
     var undo: Tx?
     /// The statement import just written, while its Undo toast shows.
     var importUndo: ImportUndo?
+    /// The settle-up just recorded, while its Undo toast shows.
+    var settleUndo: SettleRecord?
     /// Bills: the day picked on the calendar (the list shows only that day's bills).
     var billDay: Int?
-    /// Wide screens: Bills was opened from the left pane, so the left pane shows the
-    /// calendar on its own and the right pane the hero and list.
-    var billsSplit = false
-    /// Wide screens: one history across both panes, so a single Back (docked by the
-    /// tab rail) undoes the latest step wherever it happened. Narrow screens don't use it.
-    private(set) var history: [NavStep] = []
 
-    func select(_ t: AppTab) { tab = t; paths = [:]; billsSplit = false; billDay = nil; history = [] }
+    /// Picks a tab. Picking the tab you're on goes back to its first page.
+    func select(_ t: AppTab) {
+        if t == tab { paths[t] = [] } else { tab = t }
+        billDay = nil
+    }
 
-    /// Opens a top-level detail screen: the right-hand pane on wide screens.
+    /// Opens a page on top of the current tab.
     func open(_ r: Route) {
-        if isWide {
-            let split = r == .bills
-            let step = NavStep.detail(from: detail, path: detailPath, split: billsSplit, billDay: billDay)
-            if r != detail || !detailPath.isEmpty || split != billsSplit || (r == .bills && billDay != nil) {
-                history.append(step)
-            }
-            if r == .bills { billDay = nil }
-            billsSplit = split
-            detail = r
-            detailPath = []
-        } else {
-            if r == .bills { billDay = nil }
-            billsSplit = false
-            path.append(r)
-        }
+        if r == .bills { billDay = nil }
+        if path.last != r { path.append(r) }
     }
 
-    /// Leaves the wide-screen bills calendar: the left pane goes back to its tab.
-    func closeBillsSplit() { billsSplit = false }
-
-    /// Goes one level deeper from a detail screen (e.g. an account's activity
-    /// from Accounts), so the pane keeps a way back.
-    func drill(_ r: Route) {
-        if isWide {
-            detailPath.append(r)
-            history.append(.drill(depth: detailPath.count))
-        } else {
-            path.append(r)
-        }
+    /// Goes to a tab and opens a page there (e.g. More › Us two from the rail avatars).
+    func go(_ t: AppTab, _ r: Route? = nil) {
+        tab = t
+        if let r { paths[t] = [r] }
     }
 
-    /// The narrow layout's back arrow (and a deleted loan leaving its screen).
-    /// Wide iPad: Back from a screen goes back within its own pane.
-    func paneBack(detail: Bool, _ dismiss: DismissAction) {
-        if detail {
-            if !detailPath.isEmpty { setDetailPath(Array(detailPath.dropLast())) } else { dismiss() }
-        } else {
-            if !path.isEmpty { setPath(tab, Array(path.dropLast())) } else { dismiss() }
-        }
+    /// The chips at the top of a page: switch to a sibling page in place (Back still goes
+    /// to where you came from, not through every chip).
+    func swap(_ r: Route) {
+        if r == .bills { billDay = nil }
+        var p = path
+        if p.isEmpty { p = [r] } else { p[p.count - 1] = r }
+        path = p
     }
 
-    func back(_ dismiss: DismissAction) {
-        if isWide {
-            if !detailPath.isEmpty { setDetailPath(Array(detailPath.dropLast())) }
-            else if !path.isEmpty { setPath(tab, Array(path.dropLast())) }
-            else { dismiss() }
-            return
-        }
+    /// There's a page to go back from.
+    var canGoBack: Bool { !path.isEmpty }
+
+    /// Back: the page under this one, or the tab.
+    func back() {
         if !path.isEmpty { path.removeLast() }
-        else if !detailPath.isEmpty { detailPath.removeLast() }
-        else { dismiss() }
     }
 
-    // MARK: Wide-layout history
-
-    /// The wide layout's single Back is available.
-    var canGoBack: Bool { isWide && !history.isEmpty }
-
-    /// Where Back would go.
-    var backTarget: BackTarget? {
-        guard isWide, let step = history.last else { return nil }
-        switch step {
-        case .push(let t, let depth):
-            let p = paths[t] ?? []
-            return depth >= 2 && p.count >= depth - 1 ? .route(p[depth - 2]) : .tab(t)
-        case .drill(let depth):
-            return depth >= 2 && detailPath.count >= depth - 1 ? .route(detailPath[depth - 2]) : .route(detail)
-        case .detail(let from, let p, _, _):
-            return .route(p.last ?? from)
-        }
-    }
-
-    /// Undoes the latest step: pops a stack, puts the previous right-pane screen back,
-    /// or closes the bills split.
-    func goBack() {
-        guard let step = history.popLast() else { return }
-        switch step {
-        case .push(let t, let depth):
-            let p = paths[t] ?? []
-            if p.count >= depth { paths[t] = Array(p.prefix(depth - 1)) }
-        case .drill(let depth):
-            if detailPath.count >= depth { detailPath = Array(detailPath.prefix(depth - 1)) }
-        case .detail(let from, let p, let split, let day):
-            detail = from
-            detailPath = p
-            billsSplit = split
-            billDay = day
-        }
-    }
-
-    /// A tab stack changed from the NavigationStack itself (swipe back, or a push the
-    /// router didn't make): keeps the history in step.
-    func setPath(_ t: AppTab, _ new: [Route]) {
-        let old = paths[t] ?? []
-        paths[t] = new
-        guard isWide else { return }
-        if new.count < old.count {
-            history.removeAll { step in
-                if case .push(let st, let d) = step { return st == t && d > new.count }
-                return false
-            }
-        } else if new.count > old.count {
-            for d in (old.count + 1)...new.count { history.append(.push(tab: t, depth: d)) }
-        }
-    }
-
-    /// The right pane's stack changed from the NavigationStack itself (swipe back):
-    /// drops the pushes that are gone. Pushes made before the right pane last switched
-    /// screens stay, as Back restores that screen's stack with them.
-    func setDetailPath(_ new: [Route]) {
-        let old = detailPath
-        detailPath = new
-        guard isWide else { return }
-        if new.count < old.count {
-            var i = history.count - 1
-            while i >= 0 {
-                if case .detail = history[i] { break }
-                if case .drill(let d) = history[i], d > new.count { history.remove(at: i) }
-                i -= 1
-            }
-        } else if new.count > old.count {
-            for d in (old.count + 1)...new.count { history.append(.drill(depth: d)) }
-        }
-    }
-
-    /// The layout switched between narrow and wide: each keeps its own way back.
-    func layoutChanged(wide: Bool) {
-        isWide = wide
-        history = []
-        if wide { paths = [:] } else { detailPath = [] }
+    /// Where Back goes (for its VoiceOver hint).
+    var backTitle: String {
+        path.count >= 2 ? path[path.count - 2].title : tab.rawValue
     }
 
     func add(_ store: HouseholdStore, _ L: Ledger, configure: (inout EntryDraft) -> Void = { _ in }) {
@@ -322,13 +234,19 @@ final class Router {
     /// Deletes an entry and offers Undo for a few seconds.
     func delete(_ t: Tx, _ store: HouseholdStore) {
         store.deleteEntry(t)
-        importUndo = nil
+        importUndo = nil; settleUndo = nil
         undo = t
     }
 
     /// After a statement import: offers Undo for those entries.
     func imported(_ u: ImportUndo) {
-        undo = nil
+        undo = nil; settleUndo = nil
         importUndo = u
+    }
+
+    /// Settles up this month and offers Undo.
+    func settle(_ s: SettleUp, ym: String, _ store: HouseholdStore) {
+        undo = nil; importUndo = nil
+        settleUndo = store.setSettled(ym: ym, amount: s.owe)
     }
 }

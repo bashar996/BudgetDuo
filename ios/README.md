@@ -3,18 +3,15 @@
 The native SwiftUI version of the Twofold design (previously "Tandem"):
 one shared budget for two people, synced between both phones.
 
-- **Screens:** Home (safe to spend, quick actions, coach tips, settle-up, bills coming up,
-  transactions), Budget (left to assign / unbudgeted, 50/30/20 check, category limits with
-  rollover; rename, regroup, add and delete categories, move money in from another one), Savings
-  (pots with Edit / New pot sheets, auto-save switch, deposit/withdraw, round-ups, month-end
-  sweep, where extra money goes, recent moves), More → Activity (search, who / account / category
-  filters, CSV export, statement import), Bills (with the budget month's calendar), Accounts, Net worth (add and edit
-  assets and investments), Debt (payoff plan, loans with their full schedule and payments, credit
-  cards with minimums and payoff, card installment plans), Reports (with a CSV download), Plan ahead (30-day cash forecast
-  against your cushion, planned purchases with both votes and Mark bought, trips with Log spend),
-  Us two (settle-up, who paid, pay, pocket money, money date), Settings; plus the full-screen
-  keypad for adding entries and the category / pot bottom sheets. Everything the Mac app can
-  create, edit or delete can be done on the phone too.
+- **Five tabs:** Today (twin coins, safe to spend / spent, Log spending, spent today, bills coming
+  up with hold to pay, settle up, this month, coach tips, Start here), Budget (left to assign,
+  groups that fold with search and over / near-limit filters, the limit card beside the list,
+  50/30/20 check, two edits to one limit), Plan ahead (goals and trips as picture cards, 30-day
+  forecast, planned buys with votes; Bills & subscriptions and Debt & cards pages), Savings (pots,
+  round-ups, sweep; Savings pots and Net worth pages) and More (Activity with Import, Accounts with
+  a balance chart, Reports with a Full view, Us two, Settings). Settle up has its own page with a
+  history of who settled, when and who marked it. Log spending is reachable from every tab.
+  Everything the Mac apps can create, edit or delete can be done on the phone too.
 - **Settings shared with the Mac** (household document): budget style (Zero-based, Category
   limits, 50/30/20), the day the budget month starts, rollover, cash cushion, coach tips, how you
   share money and the split rule.
@@ -33,15 +30,20 @@ one shared budget for two people, synced between both phones.
   range); its `paid` flag and payment entry id (`bill-{billId}-{yyyy-MM}`) use the calendar month
   of that due date, so existing data keeps working. Pay days, loans, cards and the 30-day
   forecast stay on calendar dates.
-- **Look:** black, lavender (or the accent you pick) and cream with the stepped blob edges, Geist type.
-- **Wide screens** (an unfolded foldable): budget and tabs on the left, the detail on the right;
-  the keypad screen uses both halves (all categories in a grid on the left, chips and keypad on the right).
-  Bills opened from the left pane puts the calendar on the left and the list on the right.
-  There's one **Back** for both panes, a round button low in the tab rail's column on the right
-  edge (thumb reach when unfolded); it undoes the latest step in either pane (a pushed screen,
-  the right pane switching screens, or the bills calendar opening). The panes have no back
-  arrows of their own; swipe back still works. Bills and Accounts dock their Add button at the
-  bottom of the right pane.
+- **Look:** Night (dark green glass), Paper (light cream) or Match my iPhone, plus five accents,
+  chosen per phone in Settings → Look. Every card is the same frosted glass (solid with Reduce
+  Transparency); glow pills, hold to confirm with a sparkle sweep, and Undo. Motion is calm (cards
+  rise in, buttons press, bars grow, the coins waltz) and all of it stops with Reduce Motion.
+  Tokens and components: `UI/Theme.swift`, `UI/Glass.swift`, `UI/Motion.swift`, `UI/Coins.swift`.
+- **Wide screens** (an open iPhone Duo, iPad, or any window at least 700 points wide): a glass
+  rail on the right with icons only, Back at the top of the rail on inner pages, Log spending, the
+  two of you and the sync mark. The screen counts as one: pages span the width and split into
+  halves where it helps (list and detail, bills calendar and list, Reports with a Full view).
+  Folded, upright and on ordinary iPhones there's a glass bottom bar with labels and Back sits at
+  the top left of each page.
+- **States:** empty pages say what to do next; partner not joined shows the invite code; offline
+  shows a banner and marks entries "waiting to sync"; two edits to one budget limit at the same
+  time ask which to keep; a statement that only partly reads lists the rows to fix.
 - **Empty start:** the Home screen shows "Start here" steps (accounts → pay → limits → first entry)
   that tick off as you go.
 
@@ -108,13 +110,26 @@ Repeat for the second phone (or share via TestFlight if you have the paid accoun
 ## iPad
 
 The same app runs on iPad (it's a universal app; one install from Xcode or TestFlight
-covers both). On an iPad, or in Split View / Stage Manager when the window is at least
-700 points wide, it uses the two-pane layout: tabs and lists on the left, the detail on the
-right, and the add-entry keypad across both halves. Narrower windows get the iPhone layout.
-iPad supports every orientation; each pane keeps its own back arrow (the single docked
-Back by the tab rail is only used on the unfolded iPhone Duo).
+covers both). At 700 points or wider it uses the wide layout described above; narrower
+Split View windows get the iPhone layout. ⌘1–⌘5 pick tabs, ⌘N logs spending, ⌘[ goes back.
 
 To run it: pick an iPad (or an iPad simulator) as the run destination in Xcode.
+
+## Tandem for Mac (native)
+
+`project.yml` also builds **Tandem**, a native macOS 14 app that shares `Model/`, `Sync/`,
+`Import/` and the glass design system with the phone; its own window, pages and panels are in
+`Tandem/`. Sidebar with the eleven pages, a side panel for adding and editing, the same Night /
+Paper / Match my Mac looks.
+
+1. `cd ios && xcodegen`, open `Twofold.xcodeproj`, pick the **Tandem** scheme and "My Mac".
+2. Signing & Capabilities → choose your Team (Firebase Auth keeps the sign-in in the keychain,
+   which needs a team).
+3. It uses the same `Twofold/Resources/GoogleService-Info.plist` as the phone (same bundle ID).
+4. Run. Sign in with the same account as on your phone.
+
+The Electron app in `desktop/` still works against the same data and stays until the native
+app has replaced it. (It doesn't know the new "Custom" split yet and treats it as 50/50.)
 
 ## Project layout
 
@@ -128,8 +143,10 @@ ios/
     Import/              statement import, pure Swift: CSV, .xlsx (small ZIP reader + inflate), PDF text,
                          columns, dates, amounts, names, categories, duplicates (same rules as the Mac)
     Sync/                Session (auth, create/join household), HouseholdStore (live data + writes)
-    UI/                  palette, Geist fonts, blob edge, shared components, router
-    Screens/             Home, Budget, Pots, More, details, add entry, forms
+    UI/                  theme tokens, glass components, motion, coins (shared with Tandem),
+                         page scaffold, router, rail and bottom bar (iPhone only)
+    Screens/             Today, Budget, Plan ahead, Savings, More, pages, add entry, forms, import
+  Tandem/                the native Mac app (shell, pages, panels)
     Resources/           Geist fonts (SIL OFL), app icon
 ```
 
@@ -156,6 +173,11 @@ The household document also holds your own categories (`custom`), renamed or reg
 built-in categories (`catOv`: id → name and group), removed built-ins (`catDel`) and the debt
 plan settings (`strat`, `extra`), the shared settings (`budgetStyle`, `rollover`, `cushion`,
 `coachTips`, `splitMode`, `splitRule`, `settled`, `roundUps`, `sweep`, `cycleStart`; missing = the default).
+New with the redesign: `splitPct` (A's share in percent when `splitRule` is "Custom"),
+`settleLog` (record id → `ym`, `amount`, `by`, `at`: the settle-up history; Undo takes the amount
+off `settled.{month}` again and removes the record) and `limitEdits` (category id → `v`, `from`,
+`by`, `at`: the last change to each limit, so two changes made at the same time from the same
+starting value are spotted and Budget asks which to keep).
 Investment accounts may carry `cost`, the amount put in, so Net worth can show the gain.
 Loan payments (`debtId`) don't count as everyday spending: they're left out of round-ups, the
 forecast's daily average and the last-7-days chart, as on the Mac.
@@ -240,4 +262,4 @@ for everything ticked) → **Import n entries**, with Undo for 8 s. Activity the
 
 ## Other apps
 
-The Mac app lives in [`desktop/`](../desktop) and shares the same Firestore data.
+The Electron Mac app lives in [`desktop/`](../desktop) and shares the same Firestore data.

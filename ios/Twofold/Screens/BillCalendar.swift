@@ -1,15 +1,17 @@
 import SwiftUI
 
-/// The budget month's calendar on the Bills screen: one square per day from the period's
-/// first day to its last (weekday-aligned; a budget month that doesn't start on the 1st runs
-/// across two months, and the 1st of the next month carries its month's name), coloured by
-/// its bills (still due, overdue, all paid), today in black, paydays outlined.
-/// Tapping a day that has bills filters the bill list to it; tapping it again clears it.
+/// The budget month's calendar on Bills: one day per circle from the period's first day to its
+/// last (weekday-aligned; a budget month that doesn't start on the 1st runs across two months,
+/// and the 1st of the next month carries its month's name). Dots under the days with bills
+/// (accent: still due, red: overdue, soft: all paid), today ringed, paydays dashed, the picked
+/// day lit. Any day can be picked (`router.billDay`): the list shows only that day's bills;
+/// picking it again shows them all.
 @MainActor
 struct BillCalendar: View {
     var L: Ledger
     var hint: String
     @Environment(Router.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduce
 
     private struct Cell: Identifiable {
         let id: Int
@@ -24,11 +26,6 @@ struct BillCalendar: View {
         let late: Bool
         let today: Bool
         let payday: Bool
-
-        var fill: Color {
-            today ? Palette.black : late ? Palette.bad : due ? Palette.lavender : bills > 0 ? Palette.tile : .clear
-        }
-        var text: Color { today || late ? Palette.white : Palette.black }
     }
 
     private var cells: [Cell] {
@@ -54,83 +51,91 @@ struct BillCalendar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(DateKit.monthLabel(L.ym)).font(.geist(18, .medium)).tracking(em: -0.01, size: 18)
-                        .accessibilityAddTraits(.isHeader)
-                    if L.cycleStart > 1 {
-                        Text(L.period.rangeLabel).font(.geist(12.5)).foregroundStyle(Palette.gray)
-                    }
-                }
-                Spacer(minLength: 0)
-                Text(hint).font(.geist(12.5)).foregroundStyle(Palette.gray).multilineTextAlignment(.trailing)
-            }
-            .padding(.bottom, 10)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 7), spacing: 5) {
+            header.padding(.horizontal, 4).padding(.bottom, 10)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 4) {
                 ForEach(Array(["S", "M", "T", "W", "T", "F", "S"].enumerated()), id: \.offset) { _, w in
-                    Text(w).font(.geist(12)).foregroundStyle(Palette.gray).frame(maxWidth: .infinity).padding(.bottom, 2)
+                    Text(w).font(.geist(11)).foregroundStyle(Tok.sub).frame(maxWidth: .infinity).padding(.bottom, 2)
                         .accessibilityHidden(true)
                 }
                 ForEach(cells) { c in cell(c) }
             }
-            legend.padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Pick a day")
+            legend.padding(.top, 12).padding(.horizontal, 4)
         }
-        .padding(14)
-        .background(Palette.white, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .foregroundStyle(Palette.black)
+        .glassCard(padding: 14)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(DateKit.monthLabel(L.ym)).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                    .accessibilityAddTraits(.isHeader)
+                if L.cycleStart > 1 {
+                    Text(L.period.rangeLabel).font(.geist(12)).foregroundStyle(Tok.sub)
+                }
+            }
+            Spacer(minLength: 0)
+            Text(hint).font(.geist(12)).foregroundStyle(Tok.sub).multilineTextAlignment(.trailing)
+        }
     }
 
     @ViewBuilder
     private func cell(_ c: Cell) -> some View {
         if c.day == 0 {
-            Color.clear.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
-        } else if c.bills > 0 {
-            let selected = router.billDay == c.day
-            Button { router.billDay = selected ? nil : c.day } label: { face(c, selected: selected) }
-                .buttonStyle(.plain)
-                .zIndex(selected ? 1 : 0)
-                .accessibilityLabel(label(c))
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityHint(selected ? "Shows every bill again" : "Shows only this day’s bills")
+            Color.clear.frame(height: 42).accessibilityHidden(true)
         } else {
-            face(c, selected: false)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(label(c))
+            let selected = router.billDay == c.day
+            Button {
+                withAnimation(Motion.pick(reduce, Motion.quick)) { router.billDay = selected ? nil : c.day }
+            } label: {
+                face(c, selected: selected)
+            }
+            .buttonStyle(PressStyle(scale: 0.92))
+            .accessibilityLabel(label(c))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityHint(selected ? "Shows every bill again" : c.bills > 0 ? "Shows only this day’s bills" : "Picks this day")
         }
     }
 
     private func face(_ c: Cell, selected: Bool) -> some View {
-        Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .overlay {
-                VStack(spacing: 1) {
-                    if let mark = c.monthMark {
-                        Text(mark).font(.geist(9, .semibold)).lineLimit(1).minimumScaleFactor(0.6)
-                    }
-                    Text("\(c.day)").font(.geist(14, .medium)).lineLimit(1).minimumScaleFactor(0.6)
-                    HStack(spacing: 2) {
-                        ForEach(0..<min(c.bills, 5), id: \.self) { _ in Circle().frame(width: 4, height: 4) }
-                    }
-                    .frame(height: 4)
-                }
-                .foregroundStyle(c.text)
+        let text: Color = selected ? Tok.onLit : c.late ? Tok.hot : Tok.text
+        return VStack(spacing: 1) {
+            if let mark = c.monthMark {
+                Text(mark).font(.geist(8, .semibold)).lineLimit(1).minimumScaleFactor(0.6)
             }
-            .background(c.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Palette.black.opacity(c.payday ? 1 : 0), lineWidth: 1.5)
-            }
-            .overlay {
-                // Selected: 2pt white ring, then 2pt black ring, outside the square.
-                if selected {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.black, lineWidth: 2).padding(-4)
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.white, lineWidth: 2).padding(-2)
-                    }
-                    .allowsHitTesting(false)
+            Text("\(c.day)").font(.geist(13, .medium)).lineLimit(1).minimumScaleFactor(0.6)
+            HStack(spacing: 2) {
+                ForEach(0..<min(c.bills, 3), id: \.self) { _ in
+                    Circle().fill(dotColor(c, selected: selected)).frame(width: 4, height: 4)
                 }
             }
-            .contentShape(Rectangle())
+            .frame(height: 4)
+        }
+        .foregroundStyle(text)
+        .frame(maxWidth: .infinity)
+        .frame(height: 42)
+        .background { ring(c, selected: selected) }
+        .contentShape(Rectangle())
+    }
+
+    private func dotColor(_ c: Cell, selected: Bool) -> Color {
+        if selected { return Tok.onLit }
+        if c.late { return Tok.hot }
+        if c.due { return Tok.accentA }
+        return Tok.dim
+    }
+
+    @ViewBuilder
+    private func ring(_ c: Cell, selected: Bool) -> some View {
+        if selected {
+            Circle().fill(Tok.litGradient).frame(width: 40, height: 40)
+                .shadow(color: Tok.glow.opacity(0.3), radius: 8)
+        } else if c.today {
+            Circle().strokeBorder(Tok.cap, lineWidth: 1.5).frame(width: 38, height: 38)
+        } else if c.payday {
+            Circle().strokeBorder(Tok.sub, style: StrokeStyle(lineWidth: 1, dash: [3, 3])).frame(width: 38, height: 38)
+        }
     }
 
     private func label(_ c: Cell) -> String {
@@ -146,41 +151,34 @@ struct BillCalendar: View {
     }
 
     private var legend: some View {
-        FlowLayout(spacing: 10) {
-            legendItem("Due", Palette.lavender)
-            legendItem("Overdue", Palette.bad)
-            legendItem("Paid", Palette.tile)
-            legendItem("Today", Palette.black)
-            legendItem("Payday", .clear, border: Palette.black)
+        FlowRow(spacing: 12) {
+            legendDot("Due", Tok.accentA)
+            legendDot("Overdue", Tok.hot)
+            legendDot("Paid", Tok.dim)
+            legendRing("Today", dashed: false)
+            legendRing("Payday", dashed: true)
         }
         .accessibilityElement(children: .combine)
     }
 
-    private func legendItem(_ text: String, _ fill: Color, border: Color? = nil) -> some View {
+    private func legendDot(_ text: String, _ color: Color) -> some View {
         HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(fill)
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(border ?? fill, lineWidth: 1.5))
-                .frame(width: 11, height: 11)
-            Text(text).font(.geist(12)).foregroundStyle(Palette.gray)
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(.geist(12)).foregroundStyle(Tok.sub)
         }
     }
-}
 
-/// Unfolded, with Bills opened from the left pane: the calendar on its own on the
-/// left; the "Still due" hero and the list (filtered by the picked day) on the right.
-@MainActor
-struct BillCalendarScreen: View {
-    @Environment(HouseholdStore.self) private var store
-    @Environment(Router.self) private var router
-
-    var body: some View {
-        if let L = store.ledger() {
-            // Only shown unfolded, where Back is the one by the tab rail: just the title here.
-            Screen(color: Palette.cream, mirrored: true, contentPadding: 16) {
-                NavRow(title: "Bills", onBack: { router.closeBillsSplit() })
-            } content: {
-                BillCalendar(L: L, hint: "That day’s bills show on the right")
+    private func legendRing(_ text: String, dashed: Bool) -> some View {
+        HStack(spacing: 5) {
+            Group {
+                if dashed {
+                    Circle().strokeBorder(Tok.sub, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                } else {
+                    Circle().strokeBorder(Tok.cap, lineWidth: 1.5)
+                }
             }
+            .frame(width: 12, height: 12)
+            Text(text).font(.geist(12)).foregroundStyle(Tok.sub)
         }
     }
 }

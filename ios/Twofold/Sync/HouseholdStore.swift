@@ -22,6 +22,13 @@ final class HouseholdStore {
     private(set) var assets: [Asset] = []
     /// True while something saved on this phone hasn't reached the server yet.
     private(set) var syncing = false
+    /// The household is being read from this phone's copy because the server can't be
+    /// reached. Everything still works; changes sync when the connection is back.
+    private(set) var offline = false
+    /// Entries saved on this phone that haven't reached the server yet ("waiting to sync").
+    private(set) var pendingTx: Set<String> = []
+    /// Two budget-limit changes made at the same time (one of you offline): pick one on Budget.
+    private(set) var limitConflicts: [LimitConflict] = []
     private(set) var missing = false
     var error: String?
 
@@ -59,6 +66,8 @@ final class HouseholdStore {
                 if !snap.exists, !snap.metadata.isFromCache { self.missing = true }
                 if let hh = try? snap.data(as: Household.self) { self.household = hh; self.missing = false }
                 self.track("hh", snap.metadata.hasPendingWrites)
+                self.offline = snap.metadata.isFromCache
+                if !snap.metadata.isFromCache, !snap.metadata.hasPendingWrites { self.checkLimitEdits() }
                 // Card plans may be waiting for the household (billPlans needs it).
                 if self.household != nil { self.queueBilling() }
             } else if let err {
@@ -83,6 +92,7 @@ final class HouseholdStore {
             guard let snap else { return }
             self[keyPath: path] = snap.documents.compactMap { try? $0.data(as: T.self) }.sorted(by: sort)
             self.track(name, snap.metadata.hasPendingWrites)
+            if name == "tx" { self.pendingTx = Set(snap.documents.filter { $0.metadata.hasPendingWrites }.map(\.documentID)) }
             if !snap.metadata.isFromCache { self.synced.insert(name) }
             // Card plans bill themselves whenever their data changes (billPlans).
             if name == "tx" || name == "debts" || name == "accounts" { self.queueBilling() }
@@ -255,7 +265,60 @@ final class HouseholdStore {
     }
 
     func setBudget(_ cat: String, _ limit: Double) {
-        root.updateData(["budgets.\(cat)": max(0, limit)], completion: report)
+        let v = max(0, limit)
+        let edit = LimitEdit(v: v, from: household?.budgets[cat] ?? 0, by: me, at: Date())
+        myLimitEdits[cat] = edit
+        limitConflicts.removeAll { $0.cat == cat }
+        root.updateData(["budgets.\(cat)": v, "limitEdits.\(cat)": Self.limitEditData(edit)], completion: report)
+    }
+
+    /// Two edits to one limit: keeps the one picked (and tells the other phone by writing it).
+    func resolveLimit(_ c: LimitConflict, keepMine: Bool) {
+        limitConflicts.removeAll { $0.cat == c.cat }
+        setBudget(c.cat, keepMine ? c.mine.v : c.theirs.v)
+    }
+
+    private static func limitEditData(_ e: LimitEdit) -> [String: Any] {
+        ["v": e.v, "from": e.from, "by": e.by.rawValue, "at": Timestamp(date: e.at)]
+    }
+
+    /// This phone's own limit edits not yet seen back from the server, kept across launches
+    /// (an edit made offline may only reach the server next time the app opens).
+    private var myLimitEdits: [String: LimitEdit] {
+        get {
+            guard let d = UserDefaults.standard.data(forKey: "limitEdits.\(householdId)"),
+                  let v = try? JSONDecoder().decode([String: LimitEdit].self, from: d) else { return [:] }
+            return v
+        }
+        set {
+            if newValue.isEmpty { UserDefaults.standard.removeObject(forKey: "limitEdits.\(householdId)") }
+            else if let d = try? JSONEncoder().encode(newValue) { UserDefaults.standard.set(d, forKey: "limitEdits.\(householdId)") }
+        }
+    }
+
+    /// Compares this phone's recent limit edits with what the server now holds. The same
+    /// starting value but a different result from the other phone means both of you changed
+    /// it at once: Budget asks which to keep.
+    private func checkLimitEdits() {
+        let mine = myLimitEdits
+        guard !mine.isEmpty, let server = household?.limitEdits else { return }
+        var left = mine
+        for (cat, m) in mine {
+            guard let s = server[cat] else { continue }
+            if s.by == m.by {
+                // Ours arrived (or a later one of ours): nothing to compare any more.
+                if s.v == m.v || s.at >= m.at { left[cat] = nil }
+            } else if s.from == m.from && s.v != m.v {
+                if !limitConflicts.contains(where: { $0.cat == cat }) {
+                    limitConflicts.append(LimitConflict(cat: cat, mine: m, theirs: s))
+                }
+                left[cat] = nil
+            } else {
+                // The other phone changed it after seeing ours: theirs simply wins.
+                left[cat] = nil
+            }
+        }
+        if left != mine { myLimitEdits = left }
     }
 
     /// Moves part of one category's limit into another (as the Mac's `moveBudget`).
@@ -292,9 +355,20 @@ final class HouseholdStore {
     }
 
     /// Records what was moved between you this month (settle-up), so later shared
-    /// spending still shows. `amount` is what was owed (B owes A positive).
-    func setSettled(ym: String, amount: Double) {
-        root.updateData(["settled.\(ym)": FieldValue.increment(amount)], completion: report)
+    /// spending still shows, and adds it to the settle-up history (who, when, who marked it).
+    /// `amount` is what was owed (B owes A positive).
+    @discardableResult
+    func setSettled(ym: String, amount: Double) -> SettleRecord {
+        let r = SettleRecord(id: UUID().uuidString, ym: ym, amount: amount, by: me, at: Date())
+        root.updateData(["settled.\(ym)": FieldValue.increment(amount),
+                         "settleLog.\(r.id)": ["id": r.id, "ym": ym, "amount": amount, "by": r.by.rawValue, "at": Timestamp(date: r.at)]],
+                        completion: report)
+        return r
+    }
+
+    /// Undoes a settle-up: what was owed shows again, and the record leaves the history.
+    func undoSettle(_ r: SettleRecord) {
+        root.updateData(["settled.\(r.ym)": FieldValue.increment(-r.amount), "settleLog.\(r.id)": FieldValue.delete()], completion: report)
     }
 
     func setRoundUpPot(_ id: String?) {

@@ -652,7 +652,9 @@ struct Ledger {
         monthExpenses.filter { !Catalog.isPocketMoney($0.cat) }.forEach { pd[$0.who, default: 0] += $0.amt }
         let incA = household.incomes.filter { $0.who == .a }.reduce(0) { $0 + $1.amt }
         let incB = income - incA
-        let rA = (household.splitRule ?? "50/50") == "By income" ? incA / (income != 0 ? income : 1) : 0.5
+        let rule = household.splitRule ?? "50/50"
+        let rA: Double = rule == "By income" ? incA / (income != 0 ? income : 1)
+            : rule == "Custom" ? min(100, max(0, household.splitPct ?? 50)) / 100 : 0.5
         let pA = pd[.a] ?? 0, pB = pd[.b] ?? 0
         let owe = pA - rA * (pA + pB) - (household.settled?[ym] ?? 0)
         let sq = abs(owe) < 1
@@ -663,6 +665,11 @@ struct Ledger {
             : "\(A) covered \(money.f(pA)) and \(B) covered \(money.f(pB)) of shared costs from personal cards."
         return SettleUp(split: split, paid: pd, incomeA: incA, incomeB: incB, owe: owe, square: sq,
                         rule: "\(Int((rA * 100).rounded())) / \(Int(((1 - rA) * 100).rounded()))", line: line, sub: sub)
+    }
+
+    /// Settle-ups, newest first.
+    var settleHistory: [SettleRecord] {
+        (household.settleLog ?? [:]).values.sorted { $0.at > $1.at }
     }
 
     // MARK: Activity export
