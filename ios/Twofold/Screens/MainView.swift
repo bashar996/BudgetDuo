@@ -4,11 +4,11 @@ import SwiftUI
 /// - open (700pt and up: the open Duo, iPad, wide windows): a tab's first page sits in the
 ///   right half beside the still Overview scene (left half), pages opened on top span the
 ///   width, and the slim rail sits in the phone's side strip.
-/// - folded (under 560pt: the folded Duo and every ordinary iPhone in portrait): the same slim
-///   rail on the right of the screen (Cover5, Fold5*), pages fill the rest, Back is at the top
-///   of the rail, Log spending floats over the bottom of the page.
-/// - upright (560–700pt: the Duo held upright, Up5*): pages fill the screen over the glass
-///   bottom bar with names; Back is at the top left of the page.
+/// - folded (450–560pt: the folded Duo's cover screen): the same slim rail on the right of the
+///   screen (Cover5, Fold5*), pages fill the rest, Back is at the top of the rail, Log spending
+///   floats over the bottom of the page.
+/// - upright (the Duo held upright, Up5*, and every ordinary iPhone): pages fill the screen
+///   over the glass bottom bar with names; Back is at the top left of the page.
 /// Each tab keeps its own stack of pages (in the router), so switching tabs and back returns to
 /// where you were.
 @MainActor
@@ -120,7 +120,7 @@ struct MainView: View {
             }
     }
 
-    /// Folded (Cover5, Fold5*) and ordinary iPhones: the pages give up the rail's 72pt on the
+    /// Folded (Cover5, Fold5*): the pages give up the rail's 72pt on the
     /// right (64pt rail, 8pt to the edge) as safe area, so their backgrounds still run on behind
     /// the rail. The rail runs from 14pt under the top of the safe area to 14pt above its bottom
     /// (2pt over a home indicator). Pages have no Back of their own (`railShown`); Log spending
@@ -150,7 +150,7 @@ struct MainView: View {
             }
     }
 
-    /// Upright (Up5*): the page over the glass bottom bar with names.
+    /// Upright (Up5*) and ordinary iPhones: the page over the glass bottom bar with names.
     @ViewBuilder
     private func uprightShell(homeIndicator: Bool) -> some View {
         let pill = showsLogPill

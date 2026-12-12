@@ -10,7 +10,7 @@ private struct BarInsetKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0
 }
 
-/// Folded (and ordinary iPhones): the slim rail is on the right, with Back at its top on inner
+/// Folded Duo: the slim rail is on the right, with Back at its top on inner
 /// pages, so a page shows no Back of its own and pads 16 left, 8 before the rail (Fold5*).
 private struct RailShownKey: EnvironmentKey {
     static let defaultValue = false

@@ -9,20 +9,26 @@ import SwiftUI
 /// How the window is held, from its width (the boards' three postures).
 /// - open: 700pt and wider (the open Duo, iPad, wide windows). Duo5*: a tab's first page sits
 ///   beside the still scene, the slim rail lives in the phone's side strip.
-/// - folded: under 560pt (the folded Duo's cover screen and every ordinary iPhone, 320–440pt
-///   wide in portrait). Cover5 / Fold5*: the same slim rail on the right, icons only, with the
-///   avatars, the days ring and Back (inner pages) at its top; pages fill the rest.
-/// - upright: 560 to 700pt (the Duo held upright, ~626pt; iPad split views of that width).
-///   Up5*: the glass bottom bar with names, Back at the top left of each page.
+/// - folded: 450 to 560pt (the folded Duo's cover screen, 466pt on the boards). Cover5 / Fold5*:
+///   the same slim rail on the right, icons only, with the avatars, the days ring and Back
+///   (inner pages) at its top; pages fill the rest.
+/// - upright: everything else under 700pt. The Duo held upright (~626pt, Up5*) and every
+///   ordinary iPhone (320–440pt wide, portrait only): the glass bottom bar with names, Back at
+///   the top left of each page, as Apple's guidance recommends for a phone. Only the Duo, open
+///   or folded, gets the side rail.
 enum ShellPosture: Equatable {
     case open, folded, upright
 
     static let openWidth: CGFloat = 700
     static let uprightWidth: CGFloat = 560
+    /// Narrower than this is an ordinary iPhone (the widest, the Pro Max, is 440pt) or a narrow
+    /// iPad split view: the bottom bar, not the rail.
+    static let foldedWidth: CGFloat = 450
 
     static func of(width: CGFloat) -> ShellPosture {
         if width >= openWidth { return .open }
-        return width < uprightWidth ? .folded : .upright
+        if width >= foldedWidth && width < uprightWidth { return .folded }
+        return .upright
     }
 }
 
