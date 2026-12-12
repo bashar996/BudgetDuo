@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: app.tandem
   deploymentTarget:
     iOS: "17.0"
+    macOS: "14.0"
   createIntermediateGroups: true
 packages:
   Firebase:
@@ -53,3 +54,68 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
+
+  # Tandem: the Mac app. Shares the iPhone app's data, sync, statement import and the
+  # glass design system (Theme, Glass, Motion, Coins); its own shell, pages and panels
+  # live in Tandem/.
+  Tandem:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: Tandem
+      - path: Twofold/Model
+      - path: Twofold/Sync
+      - path: Twofold/Import
+      - path: Twofold/UI/Theme.swift
+      - path: Twofold/UI/Glass.swift
+      - path: Twofold/UI/Motion.swift
+      - path: Twofold/UI/Coins.swift
+      # Geist, copied flat into Contents/Resources (ATSApplicationFontsPath ".").
+      - path: Twofold/Resources/Fonts/Geist-Regular.ttf
+        buildPhase: resources
+      - path: Twofold/Resources/Fonts/Geist-Medium.ttf
+        buildPhase: resources
+      - path: Twofold/Resources/Fonts/Geist-SemiBold.ttf
+        buildPhase: resources
+      # The same Firebase config as the iPhone (same bundle ID). Git-ignored, so optional.
+      - path: Twofold/Resources/GoogleService-Info.plist
+        buildPhase: resources
+        optional: true
+    dependencies:
+      - package: Firebase
+        product: FirebaseCore
+      - package: Firebase
+        product: FirebaseAuth
+      - package: Firebase
+        product: FirebaseFirestore
+    settings:
+      base:
+        # The iOS app registered in Firebase; its GoogleService-Info.plist works here too.
+        PRODUCT_BUNDLE_IDENTIFIER: app.tandem.budget
+        PRODUCT_NAME: Tandem
+        ENABLE_HARDENED_RUNTIME: YES
+        # Set your own team in Xcode (Signing & Capabilities) or here. Keychain sharing
+        # (Firebase Auth keeps the sign-in in the keychain) needs a team.
+        # DEVELOPMENT_TEAM: ABCDE12345
+    info:
+      path: Tandem/Info.plist
+      properties:
+        CFBundleDisplayName: Tandem
+        LSApplicationCategoryType: public.app-category.finance
+        LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
+        # Geist sits at the top of Contents/Resources.
+        ATSApplicationFontsPath: .
+        NSHumanReadableCopyright: One budget, two of you.
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: Tandem/Tandem.entitlements
+      properties:
+        com.apple.security.app-sandbox: true
+        # Firebase (Firestore and Auth).
+        com.apple.security.network.client: true
+        # Statement import (open panel, drag and drop) and CSV export (save panel).
+        com.apple.security.files.user-selected.read-write: true
+        # Firebase Auth stores the signed-in user in the keychain.
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)app.tandem.budget
