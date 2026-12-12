@@ -40,71 +40,65 @@ private func planFieldNumber(_ x: Double) -> String { x == x.rounded() ? String(
 
 // MARK: Plan row (under its card)
 
-/// A plan under its card: name, "4 of 12 · AED 400/month · ends Jul 2027", what's still to be
-/// billed and a thin progress line. Opens the plan's page, or calls `onOpen` (Debt on the
-/// open Duo shows it beside the list instead).
+/// A plan under its card, as Duo5MoreDebt's plan rows (".lrow", `indent` 6 there): the
+/// picture tile, "Phone installments" (15pt) over "6 of 12 · AED 290 a month" (12pt), and,
+/// where `showLeft`, what's still to be billed on the right. Opens the plan's page, or calls
+/// `onOpen`. `line` puts a hairline under the row, `topLine` one above it.
 @MainActor
 struct PlanRowButton: View {
     var plan: Debt
     var ledger: Ledger
     /// Hairline under the row (0: none).
     var line: Double = 0.1
-    /// Lit as the plan shown beside the list.
+    /// Lit as the picked plan.
     var selected = false
     var onOpen: ((String) -> Void)? = nil
+    /// Hairline above the row (the board's rows under a card).
+    var topLine = false
+    /// Space before the tile (the board's plan rows are 6pt in).
+    var indent: CGFloat = 0
+    /// What's still to be billed, on the right.
+    var showLeft = true
     @Environment(Router.self) private var router
 
     var body: some View {
         let ps = ledger.planState(plan)
-        let ratio: Double = ps.closed ? 1 : Double(ps.billed) / Double(max(ps.term, 1))
         Button {
             if let onOpen { onOpen(plan.id) } else { router.open(.loan(plan.id)) }
         } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(plan.name).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(1)
-                        Text(planMeta(ps, ledger.money)).font(.geist(12)).foregroundStyle(Tok.sub)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if !ps.done {
-                        AmountText(text: ledger.money.f(ps.remaining))
-                    }
-                }
-                GlowBar(ratio: ratio, height: 3)
-            }
-            .padding(.vertical, 10)
-            .padding(.horizontal, selected ? 10 : 0)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Tok.cap.opacity(0.13))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Tok.cap.opacity(0.4), lineWidth: 1.5))
+            ListRow(title: DebtText.planTitle(plan), sub: DebtText.planLine(ps, ledger.money), first: true, selected: selected) {
+                IconTile(icon: DebtText.planEmoji(plan, ledger))
+            } trailing: {
+                if showLeft && !ps.done {
+                    Text(ledger.money.f(ps.remaining)).font(.geist(15)).foregroundStyle(Tok.text)
+                        .lineLimit(1).fixedSize()
                 }
             }
+            .padding(.leading, indent)
+            .overlay(alignment: .top) { if topLine && !selected { Hairline() } }
             .overlay(alignment: .bottom) { if line > 0 && !selected { Hairline() } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
         .accessibilityHint("Shows the installment plan")
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
 // MARK: Plan detail
 
-/// One card installment plan: what's still to be billed, the next installment Twofold will post
-/// on the card, close early, edit and delete, the summary, the entries posted on the card and the
-/// schedule. There's no Pay button: each installment bills itself (HouseholdStore.billPlans).
-/// On its own it fills a page (Route.loan); `embedded` puts it in Debt's right column.
+/// One card installment plan, in Duo5MoreDebt's language: the figure card (what's still to be
+/// billed, progress, the next installment Twofold will post on the card, Close early), the
+/// summary with Edit plan and Delete, the entries posted on the card and the schedule. There's
+/// no Pay: each installment bills itself (HouseholdStore.billPlans). Its own page (Route.loan)
+/// flows the cards in two balanced columns on the open Duo; `embedded` stacks them.
 @MainActor
 struct PlanDetailView: View {
     var plan: Debt
     var ledger: Ledger
-    /// In Debt's right column (open Duo): no page of its own.
+    /// Stacked in another screen: no page of its own.
     var embedded = false
     /// Schedule row height; grows with the text size so rows aren't clipped.
-    @ScaledMetric(relativeTo: .body) private var scheduleRowHeight: CGFloat = 60
+    @ScaledMetric(relativeTo: .body) private var scheduleRowHeight: CGFloat = 54
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @State private var confirmClose = false
@@ -139,92 +133,63 @@ struct PlanDetailView: View {
     private func layout(_ d: Debt, _ ps: PlanState, _ L: Ledger, _ card: String) -> some View {
         if embedded {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Cap("Installment plan on \(card)")
-                    Text(d.name).font(.geist(20, .semibold)).foregroundStyle(Tok.text)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                .padding(.horizontal, 4)
-                leftColumn(d, ps, L, card)
-                rightColumn(d, ps, L, card)
+                PageTitle(cap: "Installment plan on \(card)", title: DebtText.planTitle(d)).padding(.horizontal, 4)
+                cards(d, ps, L, card)
             }
         } else {
-            Page(title: d.name, cap: "Installment plan", route: .loan(d.id)) {
-                TwoUp {
-                    leftColumn(d, ps, L, card)
-                } right: {
-                    rightColumn(d, ps, L, card)
-                }
+            Page(title: DebtText.planTitle(d), cap: "Debt & cards", route: .loan(d.id)) {
+                ColumnFlow { cards(d, ps, L, card) }
             }
         }
     }
 
     @ViewBuilder
-    private func leftColumn(_ d: Debt, _ ps: PlanState, _ L: Ledger, _ card: String) -> some View {
+    private func cards(_ d: Debt, _ ps: PlanState, _ L: Ledger, _ card: String) -> some View {
         hero(d, ps, L, card).rise(0)
-        if let next = ps.next { nextCard(d, next, ps, L, card).rise(1) }
-        actions(d, ps, L).rise(2)
-        summary(d, ps, L).rise(3)
+        summary(d, ps, L).rise(1)
+        postedCard(d, ps, L, card).rise(2)
+        scheduleCard(ps, L).rise(3)
     }
 
-    @ViewBuilder
-    private func rightColumn(_ d: Debt, _ ps: PlanState, _ L: Ledger, _ card: String) -> some View {
-        postedCard(d, ps, L, card).rise(4)
-        scheduleCard(ps, L).rise(5)
-    }
-
-    // MARK: Hero
+    // MARK: Figure, next installment, close early
 
     private func hero(_ d: Debt, _ ps: PlanState, _ L: Ledger, _ card: String) -> some View {
         let label: String = ps.closed ? "Closed early" : ps.done ? "All billed" : "Still to be billed"
         let ratio: Double = ps.closed ? 1 : Double(ps.billed) / Double(max(ps.term, 1))
-        let meta: String = "Installment plan on \(card) · \(termText(ps.term))"
-        let progress: String = "\(ps.billed) of \(ps.term) billed · \(L.money.f(ps.st.principal)) in all"
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap(label)
-            BigAmount(currency: L.money.currency, value: L.money.num(ps.remaining)).padding(.top, 6)
-            Text(meta).font(.geist(13)).foregroundStyle(Tok.sub).padding(.top, 4)
-                .fixedSize(horizontal: false, vertical: true)
-            GlowBar(ratio: ratio).padding(.top, 14)
-            Text(progress).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 6)
-        }
-        .glassCard()
-    }
-
-    // MARK: Next installment and actions
-
-    private func nextCard(_ d: Debt, _ next: PlanInstallment, _ ps: PlanState, _ L: Ledger, _ card: String) -> some View {
-        let day = Int(next.date.suffix(2)) ?? 1
-        let catName = L.categoryName(planCategory(d, L))
-        let title: String = "Next: \(L.money.f(next.amt)) on \(DateKit.dateLabel(next.date))"
-        let note: String = "Twofold posts it on \(card) on the \(ordinal(day)), under \(catName), so each month’s budget counts one installment."
-        return VStack(alignment: .leading, spacing: 6) {
-            Cap("Installment \(next.n) of \(ps.term)")
-            Text(title).font(.geist(19, .medium)).foregroundStyle(Tok.text).fixedSize(horizontal: false, vertical: true)
-            Text(note).font(.geist(13)).foregroundStyle(Tok.sub).fixedSize(horizontal: false, vertical: true)
-        }
-        .glassCard()
-        .accessibilityElement(children: .combine)
-    }
-
-    private func actions(_ d: Debt, _ ps: PlanState, _ L: Ledger) -> some View {
+        let line: String = "On \(card) · \(ps.billed) of \(ps.term) billed · \(planRateText(ps.st))"
         let fee = d.fee ?? 0
-        let closeLine: String = "Close early: everything left goes on the card at once, \(L.money.f(ps.settlement))"
+        let closeLine: String = "Close early puts everything left on the card at once, \(L.money.f(ps.settlement))"
             + (fee > 0 ? ", fee included." : ".")
         let doneLine: String = ps.closed ? "Closed early. Nothing more is billed." : "Every installment is billed. Nothing more to post."
-        return VStack(alignment: .leading, spacing: 12) {
-            if ps.done {
-                Text(doneLine).font(.geist(15, .medium)).foregroundStyle(Tok.text).padding(.vertical, 4)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text(closeLine).font(.geist(13)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                GlowButton("Close early", compact: true, full: true) { confirmClose = true }
-                    .accessibilityHint("Asks before posting what’s left on the card")
+        return VStack(alignment: .leading, spacing: 0) {
+            DebtFigure(label: label, value: L.money.f(ps.remaining), line: line)
+            GlowBar(ratio: ratio).padding(.top, 14)
+            if let next = ps.next {
+                let day = Int(next.date.suffix(2)) ?? 1
+                let catName = L.categoryName(planCategory(d, L))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Next: \(L.money.f(next.amt)) on \(DateKit.dateLabel(next.date))").font(.geist(15)).foregroundStyle(Tok.text)
+                    Text("Installment \(next.n) of \(ps.term). Twofold posts it on \(card) on the \(ordinal(day)), under \(catName), so each month’s budget counts one installment.")
+                        .font(.geist(12)).foregroundStyle(Tok.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.vertical, 7)
+                .frame(minHeight: 50)
+                .overlay(alignment: .top) { Hairline() }
+                .padding(.top, 14)
+                .accessibilityElement(children: .combine)
             }
-            HStack(spacing: 8) {
-                GlowButton("Edit", icon: "pencil", compact: true, full: true) { router.form = .cardPlan(d, nil) }
-                GlowButton("Delete", icon: "trash", kind: .danger, compact: true, full: true) { confirmDelete = true }
+            if ps.done {
+                Text(doneLine).font(.geist(15, .medium)).foregroundStyle(Tok.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
+            } else {
+                DebtPill("Close early") { confirmClose = true }
+                    .accessibilityHint("Asks before posting what’s left on the card")
+                    .padding(.top, 10)
+                Text(closeLine).font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
             }
         }
         .glassCard()
@@ -248,12 +213,18 @@ struct PlanDetailView: View {
     private func summary(_ d: Debt, _ ps: PlanState, _ L: Ledger) -> some View {
         let list = summaryRows(d, ps, L)
         return VStack(alignment: .leading, spacing: 0) {
-            Cap("Summary").padding(.bottom, 4)
+            DebtCapRow(title: "Summary")
             ForEach(Array(list.enumerated()), id: \.offset) { k, r in
                 LoanFactRow(label: r.k, value: r.v, note: r.sub, first: k == 0)
             }
+            HStack(spacing: 8) {
+                DebtPill("Edit plan") { router.form = .cardPlan(d, nil) }
+                DebtPill("Delete", kind: .danger) { confirmDelete = true }
+                    .accessibilityLabel("Delete \(d.name)")
+            }
+            .padding(.top, 6).padding(.bottom, 4)
         }
-        .glassCard(padding: 18)
+        .glassCard(vertical: 12, horizontal: 18)
     }
 
     private func summaryRows(_ d: Debt, _ ps: PlanState, _ L: Ledger) -> [SummaryRow] {
@@ -267,22 +238,22 @@ struct PlanDetailView: View {
         if let s = startYm, let e = ps.endsYm {
             runs = DateKit.monthLabel(s, short: true) + " → " + DateKit.monthLabel(e, short: true)
         }
-        let first: String? = startYm.map { "first installment " + DateKit.monthLabel($0, short: true) }
+        let first: String? = startYm.map { "First installment " + DateKit.monthLabel($0, short: true) }
         var rows: [SummaryRow] = [
             SummaryRow(k: "Bought for", v: m.f(st.principal), sub: first),
-            SummaryRow(k: "Still to be billed", v: m.f(ps.remaining), sub: ps.done ? nil : "held against the card’s limit"),
-            SummaryRow(k: "Installment", v: "\(m.f(st.installment)) / month", sub: catName),
+            SummaryRow(k: "Still to be billed", v: m.f(ps.remaining), sub: ps.done ? nil : "Held against the card’s limit"),
+            SummaryRow(k: "Installment", v: "\(m.f(st.installment)) a month", sub: catName),
             SummaryRow(k: "Rate", v: planRateText(st), sub: nil),
             SummaryRow(k: "Term", v: termText(ps.term), sub: runs),
         ]
         if st.totalInterest > 0.005 {
-            rows.append(SummaryRow(k: "Interest", v: m.f(st.totalInterest), sub: "over the whole plan"))
+            rows.append(SummaryRow(k: "Interest", v: m.f(st.totalInterest), sub: "Over the whole plan"))
         }
         if procFee > 0 {
-            rows.append(SummaryRow(k: "Processing fee", v: m.f(procFee), sub: "posted once, when the plan was added"))
+            rows.append(SummaryRow(k: "Processing fee", v: m.f(procFee), sub: "Posted once, when the plan was added"))
         }
         if !ps.done {
-            let feeNote: String = fee > 0 ? "includes a \(pctText(fee))% early-closure fee" : "no early-closure fee"
+            let feeNote: String = fee > 0 ? "Includes a \(pctText(fee))% early-closure fee" : "No early-closure fee"
             rows.append(SummaryRow(k: "Close today", v: m.f(ps.settlement), sub: feeNote))
         }
         return rows
@@ -297,16 +268,10 @@ struct PlanDetailView: View {
         let postedHere = list.filter { ($0.debtPart ?? "installment") == "installment" }.count
         var foot: String = before > 0 ? "Plus \(before) billed before the plan was added. " : ""
         if ps.billed - before > postedHere { foot += "A deleted installment isn’t posted again." }
+        if !list.isEmpty { foot += (foot.isEmpty ? "" : " ") + "Tap an entry to edit it; touch and hold to delete it." }
         let note = foot
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Cap("Posted on \(card)").lineLimit(1)
-                Spacer(minLength: 8)
-                if !list.isEmpty {
-                    Text(L.money.f(total)).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1).fixedSize()
-                }
-            }
-            .padding(.bottom, 4)
+            DebtCapRow(title: "Posted on \(card)", trailing: list.isEmpty ? nil : L.money.f(total))
             ForEach(Array(list.enumerated()), id: \.element.id) { k, t in
                 EntryButton(tx: t, ledger: L, first: k == 0)
             }
@@ -314,11 +279,12 @@ struct PlanDetailView: View {
                 PlanSoftNote("Nothing posted yet. Each installment is posted on the card on its date.")
             }
             if !note.isEmpty {
-                Text(note).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 10)
+                Text(note).font(.geist(12)).foregroundStyle(Tok.sub)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8).padding(.bottom, 6)
             }
         }
-        .glassCard(padding: 18)
+        .glassCard(vertical: 12, horizontal: 18)
     }
 
     // MARK: Schedule
@@ -329,24 +295,20 @@ struct PlanDetailView: View {
         let rows = ps.st.schedule
         let billed = ps.billed
         let next: Int? = ps.done ? nil : rows.first(where: { $0.n > billed })?.n
-        let foot: String = "In \(L.money.currency). Ticked rows are billed on the card" + (ps.closed ? "; the plan was closed early." : ".")
+        let foot: String = "In \(L.money.currency). Billed rows are posted on the card" + (ps.closed ? "; the plan was closed early." : ".")
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Cap("Installments")
-                Spacer(minLength: 8)
-                Text("\(rows.count) installment\(rows.count == 1 ? "" : "s") · ✓ billed").font(.geist(12)).foregroundStyle(Tok.sub)
-            }
+            DebtCapRow(title: "Installments", trailing: "\(min(billed, rows.count)) of \(rows.count) billed")
             if rows.isEmpty {
                 PlanSoftNote("Nothing to schedule.")
             } else {
                 LoanScheduleList(rows: rows, paid: { $0.n <= billed }, next: next, rowHeight: scheduleRowHeight,
                                  money: L.money, paidWord: "Billed")
-                    .padding(.top, 8)
             }
-            Text(foot).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 10)
+            Text(foot).font(.geist(12)).foregroundStyle(Tok.sub)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8).padding(.bottom, 6)
         }
-        .glassCard(padding: 18)
+        .glassCard(vertical: 12, horizontal: 18)
     }
 }
 

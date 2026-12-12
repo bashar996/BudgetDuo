@@ -35,9 +35,9 @@ func termText(_ n: Int) -> String {
 /// 1250 → "1250", 12.5 → "12.50" (what the loan form shows in its fields).
 private func loanFieldNumber(_ x: Double) -> String { x == x.rounded() ? String(Int(x)) : String(format: "%.2f", x) }
 
-// MARK: Pieces shared by the loan and card plan screens
+// MARK: Pieces shared by Debt & cards, the loan and the card plan pages
 
-/// A soft one- or two-line note inside a card (empty lists, hints).
+/// A soft one- or two-line note inside a card (empty lists, hints). Bills uses it too.
 struct PlanSoftNote: View {
     var text: String
     var color: Color = Tok.sub
@@ -50,9 +50,183 @@ struct PlanSoftNote: View {
     }
 }
 
+/// The Debt boards' small glass pill (".gg" at 40pt, 14pt semibold, 16pt sides): "See car loan
+/// schedule". The loan and plan pages use it for their secondary actions.
+struct DebtPill: View {
+    var title: String
+    var kind: GlowKind = .glass
+    var action: () -> Void
+    init(_ title: String, kind: GlowKind = .glass, action: @escaping () -> Void) {
+        self.title = title; self.kind = kind; self.action = action
+    }
+    var body: some View {
+        Button(action: action) { Text(title) }
+            .buttonStyle(DebtPillStyle(kind: kind))
+    }
+}
+
+private struct DebtPillStyle: ButtonStyle {
+    var kind: GlowKind
+    func makeBody(configuration: Configuration) -> some View {
+        DebtPillBody(configuration: configuration, kind: kind)
+    }
+
+    private struct DebtPillBody: View {
+        let configuration: ButtonStyleConfiguration
+        let kind: GlowKind
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceMotion) private var reduce
+        var body: some View {
+            configuration.label
+                .font(.geist(14, .semibold))
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .foregroundStyle(GlowKind.text(kind))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 40)
+                .background { GlowFill(kind: kind) }
+                .contentShape(Capsule())
+                .scaleEffect(configuration.isPressed && !reduce ? 0.96 : 1)
+                .opacity(enabled ? 1 : 0.42)
+                .animation(reduce ? Motion.fade : Motion.press, value: configuration.isPressed)
+        }
+    }
+}
+
+/// The Debt boards' wording for loans, cards and plans.
+enum DebtText {
+    private static let shortMonths = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+    /// "Jan 5" (the board's schedule rows and "Statement due Dec 25").
+    static func monthDay(_ iso: String) -> String {
+        let p = iso.split(separator: "-").compactMap { Int($0) }
+        guard p.count == 3, (1...12).contains(p[1]) else { return iso }
+        return "\(shortMonths[p[1] - 1]) \(p[2])"
+    }
+
+    /// "Car loan" → "car loan" (for "See car loan schedule"); "HSBC loan" stays as it is.
+    static func lowerFirst(_ s: String) -> String {
+        let chars = Array(s)
+        guard let f = chars.first, f.isUppercase else { return s }
+        if chars.count > 1, chars[1].isUppercase { return s }
+        return f.lowercased() + String(chars.dropFirst())
+    }
+
+    static func loanEmoji(_ d: Debt) -> String {
+        switch d.kind ?? "" {
+        case "car": return "🚗"
+        case "mortgage": return "🏠"
+        case "student": return "🎓"
+        case "personal": return "🧾"
+        default: return "💰"
+        }
+    }
+
+    /// "Reducing 3.9% · 31 of 60 paid", "Flat 4.5% · ends Mar 2028", "Paid off".
+    static func loanLine(_ d: Debt, _ st: LoanState, _ L: Ledger) -> String {
+        if st.balance <= 0.005 { return "Paid off" }
+        if st.simple { return "\(L.money.f(st.installment)) a month · add the details for a schedule" }
+        let flat = st.rateType == "flat"
+        let rate: String = (flat ? "Flat " : "Reducing ") + pctText(st.rate) + "%"
+        let ends: String? = st.endsYm.map { "ends " + DateKit.monthLabel($0, short: true) }
+        if !flat, let term = st.termMonths { return "\(rate) · \(st.installmentsPaid) of \(term) paid" }
+        if let ends { return "\(rate) · \(ends)" }
+        return rate
+    }
+
+    /// "Card ··0937"; with `owner`, "Bashar · Card ··0937" (a joint card keeps its own name).
+    static func cardTitle(_ a: Account, _ L: Ledger, owner: Bool) -> String {
+        var base = a.name
+        if let l4 = a.last4, !l4.isEmpty, !base.contains(l4) { base += " ··" + l4 }
+        if owner && a.who != .joint { return L.name(a.who) + " · " + base }
+        return base
+    }
+
+    /// "Statement due Dec 25 · limit 15,000" (and "· 42% used" once over 30%).
+    static func cardLine(_ a: Account, _ cs: CardPlanState, _ L: Ledger) -> String {
+        var parts: [String] = []
+        if let due = cs.nextDue { parts.append("Statement due " + monthDay(due)) } else { parts.append("No due day set") }
+        if let limit = cs.limit, limit > 0 {
+            parts.append("limit " + L.money.num(limit))
+            let used = cs.utilisation ?? 0
+            if used > 0.3 { parts.append("\(Int((used * 100).rounded()))% used") }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Phone" → "Phone installments" (as on the board).
+    static func planTitle(_ p: Debt) -> String {
+        p.name.lowercased().contains("installment") ? p.name : p.name + " installments"
+    }
+
+    /// "6 of 12 · AED 290 a month", "Closed early", "All 12 billed".
+    static func planLine(_ ps: PlanState, _ money: Money) -> String {
+        if ps.closed { return "Closed early" }
+        if ps.done { return "All \(ps.term) billed" }
+        return "\(ps.billed) of \(ps.term) · \(money.f(ps.st.installment)) a month"
+    }
+
+    /// The board's picture for what was bought, else the category's.
+    static func planEmoji(_ p: Debt, _ L: Ledger) -> String {
+        let n = p.name.lowercased()
+        let words: [(String, String)] = [
+            ("phone", "📱"), ("iphone", "📱"), ("laptop", "💻"), ("macbook", "💻"), ("computer", "💻"),
+            ("sofa", "🛋️"), ("couch", "🛋️"), ("fridge", "🧊"), ("flight", "🧳"), ("ticket", "🧳"),
+            ("hotel", "🏨"), ("watch", "⌚"), ("console", "🎮"), ("playstation", "🎮"), ("xbox", "🎮"),
+            ("printer", "🖨️"), ("tv", "📺"), ("television", "📺"), ("camera", "📷"), ("bike", "🚲"),
+            ("furniture", "🪑"), ("washing", "🧺"), ("school", "🎒"), ("gold", "🪙"),
+        ]
+        for w in words where n.contains(w.0) { return w.1 }
+        return Catalog.emoji(planCategory(p, L))
+    }
+}
+
+/// Duo5StatesEmpty's empty card: a 26pt emoji, the 17pt title and the 14pt note (padding 18).
+struct DebtNoteCard: View {
+    var emoji: String
+    var title: String
+    var text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(emoji).font(.system(size: 26)).accessibilityHidden(true)
+            Text(title).font(.geist(17, .semibold)).foregroundStyle(Tok.text).padding(.top, 8)
+            Text(text).font(.geist(14)).foregroundStyle(Color.dyn(0xBAC3BE, 0x46504A)).lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
+        }
+        .glassCard(padding: 18)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The big figure at the top of a loan or plan page, in the Debt board's "Debt-free by" card
+/// language: 15pt label, 36pt semibold figure, 13pt soft line.
+struct DebtFigure: View {
+    var label: String
+    var value: String
+    var line: String
+    var color: Color = Tok.text
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(label).font(.geist(15)).foregroundStyle(Tok.sub2)
+            Text(value).font(.geist(36, .semibold)).tracking(em: -0.02, size: 36)
+                .foregroundStyle(color)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
+                .animation(Motion.pick(reduce), value: value)
+                .padding(.top, 2)
+            Text(line).font(.geist(13)).foregroundStyle(Tok.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 2)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// Hold to pay a loan's next installment (the loan's bill when it has one, else a loan
 /// payment). Done = an installment was paid this month and none is overdue; tapping the done
 /// state deletes that payment (with Undo; a bill payment marks its bill unpaid again).
+/// Full size it is the board's 46pt glass hold ("Hold to pay AED 2,210" → "Paid AED 2,210").
 @MainActor
 struct LoanHoldPay: View {
     var loan: Debt
@@ -66,13 +240,15 @@ struct LoanHoldPay: View {
         let st = ledger.loanState(loan)
         let paid: Tx? = LoanHoldPay.paidThisMonth(loan, ledger)
         let amount: String = ledger.money.f(st.installment)
+        let paidAmount: String = paid.map { ledger.money.f($0.amt) } ?? amount
         let late: Bool = st.nextDue.map { ledger.daysUntil($0) < 0 } ?? false
         HoldButton(compact ? "Hold to pay" : "Hold to pay \(amount)",
-                   doneTitle: compact ? "Paid" : "Paid this month",
+                   doneTitle: compact ? "Paid" : "Paid \(paidAmount)",
                    done: paid != nil,
-                   kind: compact ? .glass : .primary,
+                   kind: .glass,
                    compact: compact, full: full, pulse: late,
                    voiceLabel: "Pay \(loan.name)",
+                   height: compact ? nil : 46, fontSize: compact ? nil : 16,
                    onConfirm: { store.payInstallment(loan) },
                    onUndo: {
                        if let t = paid { router.delete(t, store) }
@@ -94,26 +270,47 @@ struct LoanHoldPay: View {
     }
 }
 
-/// One line of a summary card: label on the left, value (and a soft note) on the right.
+/// One line of a summary card, as the board's ".lrow": the label (15pt) with an optional soft
+/// note under it (12pt), the value on the right (15pt); 50pt, hairline above all but the first.
 struct LoanFactRow: View {
     var label: String
     var value: String
     var note: String? = nil
     var first = false
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label).font(.geist(14)).foregroundStyle(Tok.sub)
-            Spacer(minLength: 8)
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(value).font(.geist(14, .medium)).foregroundStyle(Tok.text).multilineTextAlignment(.trailing)
-                if let note {
-                    Text(note).font(.geist(12)).foregroundStyle(Tok.sub).multilineTextAlignment(.trailing)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(label).font(.geist(15)).foregroundStyle(Tok.text)
+                if let note, !note.isEmpty {
+                    Text(note).font(.geist(12)).foregroundStyle(Tok.sub)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(value).font(.geist(15)).foregroundStyle(Tok.text)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.vertical, 11)
+        .padding(.vertical, 7)
+        .frame(minHeight: 50)
         .overlay(alignment: .top) { if !first { Hairline() } }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A card's caption row: the ".cap" (4pt above and below) and a soft count on the right.
+struct DebtCapRow: View {
+    var title: String
+    var trailing: String? = nil
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Cap(title).lineLimit(1)
+            Spacer(minLength: 8)
+            if let trailing {
+                Text(trailing).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1).fixedSize()
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 
@@ -125,15 +322,17 @@ struct LoanScheduleList: View {
     var next: Int?
     var rowHeight: CGFloat
     var money: Money
-    /// "Paid" or "Billed" (VoiceOver).
+    /// "Paid" or "Billed" (VoiceOver and the row's note).
     var paidWord: String
 
     var body: some View {
+        let firstN = rows.first?.n
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(rows) { r in
-                        LoanScheduleLine(row: r, paid: paid(r), isNext: r.n == next, money: money, paidWord: paidWord)
+                        LoanScheduleLine(row: r, paid: paid(r), isNext: r.n == next, money: money, paidWord: paidWord,
+                                         first: r.n == firstN)
                             .frame(height: rowHeight)
                             .id(r.n)
                     }
@@ -148,56 +347,51 @@ struct LoanScheduleList: View {
     }
 }
 
-/// One row of a schedule: number (✓ once paid), date, interest and principal, payment and
-/// what's left after it.
+/// One row of a schedule as the board's schedule rows (".lrow"): the date (15pt) over
+/// "1,970 principal · 240 interest" (12pt), the payment (15pt) over what's left after it.
+/// Paid rows are dimmed; the next one has the picked-row wash.
 struct LoanScheduleLine: View {
     var row: ScheduleRow
     var paid: Bool
     var isNext: Bool
     var money: Money
     var paidWord: String
+    var first = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 10) {
-            Text(paid ? "✓" : "\(row.n)").font(.geist(13, .semibold))
-                .foregroundStyle(paid || isNext ? Tok.onLit : Tok.text)
-                .frame(width: 34, height: 34)
-                .background { tile }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(DateKit.dateLabel(row.date) + (isNext ? " · next" : "")).font(.geist(14, .medium))
-                    .foregroundStyle(Tok.text).lineLimit(1)
-                Text("Interest \(money.f(row.interest)) · principal \(money.f(row.principal))")
-                    .font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1).minimumScaleFactor(0.8)
+        let paper = scheme == .light
+        let note: String = paid
+            ? "\(paidWord) · \(money.num(row.principal)) principal"
+            : "\(money.num(row.principal)) principal · \(money.num(row.interest)) interest"
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(DateKit.dateLabel(row.date) + (isNext ? " · next" : "")).font(.geist(15))
+                    .foregroundStyle(isNext ? Color.dyn(0xFFFFFF, 0x16201B) : Tok.text).lineLimit(1)
+                Text(note).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 1) {
-                Text(money.f(row.payment)).font(.geist(14, .medium)).foregroundStyle(Tok.text)
-                Text("Left \(money.f(row.balance))").font(.geist(12)).foregroundStyle(Tok.sub)
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(money.f(row.payment)).font(.geist(15)).foregroundStyle(Tok.text)
+                Text("Left \(money.num(row.balance))").font(.geist(12)).foregroundStyle(Tok.sub)
             }
             .lineLimit(1).fixedSize()
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, isNext ? 10 : 0)
         .frame(maxHeight: .infinity)
         .background {
             if isNext {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Tok.cap.opacity(0.13))
+                // The picked ".lrow": Night rgba(159,232,207,.13) + 1px ring .35; Paper
+                // rgba(27,107,82,.1) + 1.5px #1B6B52.
+                let s = RoundedRectangle(cornerRadius: 14, style: .circular)
+                s.fill(paper ? Color(hex: 0x1B6B52, opacity: 0.1) : Color(hex: 0x9FE8CF, opacity: 0.13))
+                    .overlay(s.strokeBorder(paper ? Color(hex: 0x1B6B52) : Color(hex: 0x9FE8CF, opacity: 0.35), lineWidth: paper ? 1.5 : 1))
             }
         }
-        .overlay(alignment: .bottom) { if !isNext { Hairline() } }
-        .opacity(paid ? 0.6 : 1)
+        .overlay(alignment: .top) { if !first && !isNext { Hairline() } }
+        .opacity(paid ? 0.55 : 1)
         .accessibilityElement(children: .combine)
         .accessibilityValue(Text(paid ? paidWord : isNext ? "Next" : ""))
-    }
-
-    @ViewBuilder private var tile: some View {
-        let s = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        if paid {
-            s.fill(Tok.litGradient)
-        } else if isNext {
-            s.fill(Tok.accentGradient)
-        } else {
-            s.fill(Tok.glassGradient).overlay(s.strokeBorder(Tok.stroke, lineWidth: 1))
-        }
     }
 }
 
@@ -221,10 +415,10 @@ struct LoanPage: View {
                     LoanDetailView(id: id)
                 }
             } else {
-                Page(title: "Loan", route: .loan(id)) {
-                    EmptyState(icon: "trash", title: "This loan has been deleted",
-                               text: "Payments already logged stay in Activity.")
-                        .glassCard()
+                Page(title: "Loan", cap: "Debt & cards", route: .loan(id)) {
+                    ColumnFlow {
+                        DebtNoteCard(emoji: "🧾", title: "This loan has been deleted", text: "Payments already logged stay in Activity.")
+                    }
                 }
             }
         }
@@ -236,17 +430,18 @@ struct LoanPage: View {
 
 // MARK: Loan detail
 
-/// One loan: what's owed, the next installment (hold to pay), extra payment with its effect,
-/// settle early (fee included), edit and delete, the summary, the schedule and the payments.
-/// On its own it fills a page (half and half when wide); `embedded` puts it in Debt's right
-/// column with a small title instead of a page.
+/// One loan, in Duo5MoreDebt's language: the figure card (what's left, rate and progress, Hold
+/// to pay the next installment, Extra payment with what it saves, Settle early with its fee),
+/// the summary (rate changes included) with Edit loan and Delete, the schedule and the payments
+/// (tap to edit, touch and hold to delete). Its own page flows the cards in two balanced
+/// columns on the open Duo; `embedded` stacks them with a small title instead of a page.
 @MainActor
 struct LoanDetailView: View {
     var id: String
-    /// In Debt's right column (open Duo): no page of its own.
+    /// Stacked in another screen: no page of its own.
     var embedded = false
     /// Schedule row height; grows with the text size so rows aren't clipped.
-    @ScaledMetric(relativeTo: .body) private var scheduleRowHeight: CGFloat = 60
+    @ScaledMetric(relativeTo: .body) private var scheduleRowHeight: CGFloat = 54
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -271,13 +466,12 @@ struct LoanDetailView: View {
     }
 
     @ViewBuilder private var gone: some View {
+        let card = DebtNoteCard(emoji: "🧾", title: "This loan has been deleted", text: "Payments already logged stay in Activity.")
         if embedded {
-            EmptyState(icon: "trash", title: "This loan has been deleted", text: "Payments already logged stay in Activity.")
-                .glassCard()
+            card
         } else {
-            Page(title: "Loan", route: .loan(id)) {
-                EmptyState(icon: "trash", title: "This loan has been deleted", text: "Payments already logged stay in Activity.")
-                    .glassCard()
+            Page(title: "Loan", cap: "Debt & cards", route: .loan(id)) {
+                ColumnFlow { card }
             }
         }
     }
@@ -302,137 +496,109 @@ struct LoanDetailView: View {
     private func layout(_ d: Debt, _ st: LoanState, _ L: Ledger) -> some View {
         if embedded {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Cap(d.kindLabel)
-                    Text(d.name).font(.geist(20, .semibold)).foregroundStyle(Tok.text)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                .padding(.horizontal, 4)
-                leftColumn(d, st, L)
-                rightColumn(d, st, L)
+                PageTitle(cap: d.kindLabel, title: d.name).padding(.horizontal, 4)
+                cards(d, st, L)
             }
         } else {
-            Page(title: d.name, cap: d.kindLabel, route: .loan(id)) {
-                TwoUp {
-                    leftColumn(d, st, L)
-                } right: {
-                    rightColumn(d, st, L)
-                }
+            Page(title: d.name, cap: "Debt & cards", route: .loan(id)) {
+                ColumnFlow { cards(d, st, L) }
             }
         }
     }
 
     @ViewBuilder
-    private func leftColumn(_ d: Debt, _ st: LoanState, _ L: Ledger) -> some View {
+    private func cards(_ d: Debt, _ st: LoanState, _ L: Ledger) -> some View {
         hero(d, st, L).rise(0)
-        actions(d, st, L).rise(1)
-        summary(d, st, L).rise(2)
+        summary(d, st, L).rise(1)
+        scheduleCard(st, L).rise(2)
+        paymentsCard(d, L).rise(3)
     }
 
-    @ViewBuilder
-    private func rightColumn(_ d: Debt, _ st: LoanState, _ L: Ledger) -> some View {
-        scheduleCard(st, L).rise(3)
-        paymentsCard(d, L).rise(4)
-    }
-
-    // MARK: Hero
+    // MARK: Figure, hold to pay, extra, settle
 
     private func hero(_ d: Debt, _ st: LoanState, _ L: Ledger) -> some View {
-        let parts: [String?] = [d.lender, d.kindLabel, rateText(st)]
-        let meta: String = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Outstanding")
-            BigAmount(currency: L.money.currency, value: L.money.num(st.balance)).padding(.top, 6)
-            Text(meta).font(.geist(13)).foregroundStyle(Tok.sub).padding(.top, 4)
-                .fixedSize(horizontal: false, vertical: true)
-            GlowBar(ratio: st.progress).padding(.top, 14)
-            Text(loanProgressText(st)).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 6)
-        }
-        .glassCard()
-    }
-
-    // MARK: Actions
-
-    private func actions(_ d: Debt, _ st: LoanState, _ L: Ledger) -> some View {
         let done = st.balance <= 0.005
-        let viaBill: String = L.loanBill(d) == nil ? "Logs the installment as an expense." : "Marks its bill paid."
-        let openWord: String = extraOpen ? "Open" : "Closed"
-        return VStack(alignment: .leading, spacing: 12) {
+        let parts: [String?] = [d.lender, rateText(st), loanProgressText(st)]
+        let meta: String = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let viaBill: String = L.loanBill(d) == nil ? "Logs it as an expense." : "Marks its bill paid."
+        return VStack(alignment: .leading, spacing: 0) {
+            DebtFigure(label: done ? "Paid off" : "Left to pay", value: L.money.f(max(0, st.balance)), line: meta)
+            GlowBar(ratio: st.progress).padding(.top, 14)
             if st.simple {
-                Button { router.form = .debt(d) } label: {
-                    Text("Add the loan details for a full schedule").font(.geist(14, .medium)).foregroundStyle(Tok.cap)
-                        .frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.press)
-            }
-            if let next = st.nextDue {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Cap("Next installment")
-                        Text("\(DateKit.dateLabel(next)) · \(L.dueStatus(next))").font(.geist(16, .medium))
-                            .foregroundStyle(L.daysUntil(next) < 0 ? Tok.hot : Tok.text)
-                    }
-                    Spacer(minLength: 8)
-                    Text(L.money.f(st.installment)).font(.geist(19, .medium)).tracking(em: -0.02, size: 19)
-                        .foregroundStyle(Tok.text)
-                }
-                .accessibilityElement(children: .combine)
+                DebtPill("Add the loan details for a full schedule") { router.form = .debt(d) }
+                    .padding(.top, 14)
             }
             if done {
-                Text("Paid off. Nothing more to pay.").font(.geist(15, .medium)).foregroundStyle(Tok.text).padding(.vertical, 6)
+                Text("Nothing more to pay.").font(.geist(15, .medium)).foregroundStyle(Tok.text)
+                    .padding(.top, 14)
             } else {
                 LoanHoldPay(loan: d, ledger: L, compact: false, full: true)
-                Text(viaBill + " Tap it again to undo.").font(.geist(12)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
+                if let next = st.nextDue {
+                    let late = L.daysUntil(next) < 0
+                    Text("Next \(DateKit.dateLabel(next)) · \(L.dueStatus(next)). \(viaBill) Tap Paid to undo.")
+                        .font(.geist(12)).foregroundStyle(late ? Tok.hot : Tok.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                }
                 HStack(spacing: 8) {
-                    GlowButton("Extra payment", icon: extraOpen ? "chevron.up" : "plus", compact: true, full: true) {
+                    DebtPill(extraOpen ? "Hide extra payment" : "Extra payment") {
                         withAnimation(Motion.pick(reduce, Motion.quick)) { extraOpen.toggle() }
                     }
-                    .accessibilityValue(Text(openWord))
-                    GlowButton("Settle early", compact: true, full: true) { confirmSettle = true }
+                    .accessibilityValue(Text(extraOpen ? "Open" : "Closed"))
+                    DebtPill("Settle early") { confirmSettle = true }
                         .accessibilityHint("Asks before paying off what’s left")
                 }
-                if extraOpen { extraPanel(d, st, L) }
+                .padding(.top, 14)
+                if extraOpen {
+                    extraPanel(d, st, L)
+                        .padding(.top, 14)
+                        .transition(.opacity)
+                }
             }
-            HStack(spacing: 8) {
-                GlowButton("Edit", icon: "pencil", compact: true, full: true) { router.form = .debt(d) }
-                GlowButton("Delete", icon: "trash", kind: .danger, compact: true, full: true) { confirmDelete = true }
-            }
-            .padding(.top, 2)
         }
         .glassCard()
     }
 
+    /// The extra payment: the amount field, what it saves, and Hold to pay it.
     private func extraPanel(_ d: Debt, _ st: LoanState, _ L: Ledger) -> some View {
         let amount = max(0, parseAmount(extra) ?? 0)
         let effect = Loans.prepayEffect(d, Ledger.payments(of: d.id, in: L.tx), today: L.todayIso, amount)
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("Extra payment (\(L.money.currency))").font(.geist(13)).foregroundStyle(Tok.sub)
-            TextField("", text: $extra, prompt: Text("0").foregroundStyle(Tok.sub))
-                .font(.geist(16, .medium)).foregroundStyle(Tok.text)
-                .keyboardType(.decimalPad)
-                .glassField()
-                .keyboardDoneBar()
-                .accessibilityLabel("Extra payment")
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Text("Extra payment").font(.geist(15)).foregroundStyle(Tok.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                TextField("", text: $extra, prompt: Text("\(L.money.currency) 0").foregroundStyle(Tok.placeholder))
+                    .font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.decimalPad)
+                    .frame(width: 140)
+                    .glassField()
+                    .keyboardDoneBar()
+                    .accessibilityLabel("Extra payment")
+            }
+            .overlay(alignment: .top) { Hairline().offset(y: -14) }
             Text(amount > 0 ? previewText(effect, L) : "Goes straight off what you owe; the installment stays the same.")
-                .font(.geist(13, .medium)).foregroundStyle(Tok.text)
+                .font(.geist(12)).foregroundStyle(amount > 0 ? Tok.text : Tok.sub)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
             if amount > st.balance + 0.005 {
                 Text("That’s more than the \(L.money.f(st.balance)) still owed. Settle early pays it off.")
-                    .font(.geist(13)).foregroundStyle(Tok.hot)
+                    .font(.geist(12)).foregroundStyle(Tok.hot)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
             }
-            GlowButton(amount > 0 ? "Pay \(L.money.f(amount)) extra" : "Pay extra", kind: .primary, full: true) {
-                store.payLoan(d, amount: amount, part: "extra")
-                extra = ""
-                withAnimation(Motion.pick(reduce, Motion.quick)) { extraOpen = false }
+            if amount > 0 {
+                HoldButton("Hold to pay \(L.money.f(amount)) extra", doneTitle: "Paid", done: false, kind: .glass,
+                           full: true, voiceLabel: "Extra payment on \(d.name)", height: 46, fontSize: 16,
+                           onConfirm: {
+                               store.payLoan(d, amount: amount, part: "extra")
+                               extra = ""
+                               withAnimation(Motion.pick(reduce, Motion.quick)) { extraOpen = false }
+                           })
+                    .padding(.top, 12)
             }
-            .disabled(amount <= 0)
-            .padding(.top, 4)
         }
-        .padding(14)
-        .background(shape.fill(Tok.field).overlay(shape.strokeBorder(Tok.fieldBorder, lineWidth: 1)))
     }
 
     /// "Saves AED 1,200 interest and 3 months"
@@ -449,34 +615,47 @@ struct LoanDetailView: View {
     // MARK: Summary
 
     private func summary(_ d: Debt, _ st: LoanState, _ L: Ledger) -> some View {
+        let list = summaryRows(d, st, L)
+        return VStack(alignment: .leading, spacing: 0) {
+            DebtCapRow(title: "Summary")
+            ForEach(Array(list.enumerated()), id: \.offset) { k, r in
+                LoanFactRow(label: r.0, value: r.1, note: r.2, first: k == 0)
+            }
+            HStack(spacing: 8) {
+                DebtPill("Edit loan") { router.form = .debt(d) }
+                DebtPill("Delete", kind: .danger) { confirmDelete = true }
+                    .accessibilityLabel("Delete \(d.name)")
+            }
+            .padding(.top, 6).padding(.bottom, 4)
+        }
+        .glassCard(vertical: 12, horizontal: 18)
+    }
+
+    private func summaryRows(_ d: Debt, _ st: LoanState, _ L: Ledger) -> [(String, String, String?)] {
         let start = st.schedule.first.map { DateKit.monthLabel(String($0.date.prefix(7)), short: true) } ?? "—"
         let endYm = st.endsYm ?? st.schedule.last.map { String($0.date.prefix(7)) }
         let end = endYm.map { DateKit.monthLabel($0, short: true) } ?? "—"
         let fee = d.fee ?? 0
+        let changes: [RateChange] = (d.rateChanges ?? []).sorted { $0.from < $1.from }
         let rateNow = Loans.rateAt(d, L.calendarYm)
-        var rows: [(String, String)] = [
-            ("Borrowed", L.money.f(st.principal)),
-            ("Outstanding", L.money.f(st.balance)),
-            ("Installment", "\(L.money.f(st.installment)) / month"),
-            ("Rate", rateText(st)),
+        var rows: [(String, String, String?)] = [
+            ("Borrowed", L.money.f(st.principal), d.lender),
+            ("Outstanding", L.money.f(st.balance), nil),
+            ("Installment", "\(L.money.f(st.installment)) a month", nil),
+            ("Rate", rateText(st), nil),
         ]
-        if !(d.rateChanges ?? []).isEmpty && rateNow != st.rate { rows.append(("Rate now", "\(pctText(rateNow))%")) }
-        rows += [
-            ("Term", st.termMonths.map(termText) ?? "Not set"),
-            ("Runs", "\(start) → \(end)"),
-            ("Interest paid", L.money.f(st.interestPaid)),
-            ("Interest to go", L.money.f(st.interestLeft)),
-            ("Total left to pay", L.money.f(st.totalLeft)),
-            ("Settle today", L.money.f(st.settlement) + (fee > 0 ? " incl. \(pctText(fee))% fee" : "")),
-        ]
-        let list = rows
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Summary").padding(.bottom, 4)
-            ForEach(Array(list.enumerated()), id: \.offset) { k, r in
-                LoanFactRow(label: r.0, value: r.1, first: k == 0)
-            }
+        if !changes.isEmpty && rateNow != st.rate { rows.append(("Rate now", "\(pctText(rateNow))%", nil)) }
+        for c in changes {
+            rows.append(("From \(DateKit.monthLabel(c.from, short: true))", "\(pctText(c.rate))%", "Rate change"))
         }
-        .glassCard(padding: 18)
+        rows += [
+            ("Term", st.termMonths.map(termText) ?? "Not set", "\(start) → \(end)"),
+            ("Interest paid", L.money.f(st.interestPaid), nil),
+            ("Interest to go", L.money.f(st.interestLeft), nil),
+            ("Total left to pay", L.money.f(st.totalLeft), nil),
+            ("Settle today", L.money.f(st.settlement), fee > 0 ? "Includes a \(pctText(fee))% fee" : nil),
+        ]
+        return rows
     }
 
     // MARK: Schedule
@@ -484,12 +663,9 @@ struct LoanDetailView: View {
     private func scheduleCard(_ st: LoanState, _ L: Ledger) -> some View {
         let rows = st.schedule
         let next: Int? = st.balance > 0.005 && st.installmentsPaid < rows.count ? rows[st.installmentsPaid].n : nil
+        let paidN = rows.filter(\.paid).count
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Cap("Schedule")
-                Spacer(minLength: 8)
-                Text("\(rows.count) payment\(rows.count == 1 ? "" : "s") · ✓ paid").font(.geist(12)).foregroundStyle(Tok.sub)
-            }
+            DebtCapRow(title: "Schedule", trailing: "\(paidN) of \(rows.count) paid")
             if st.simple {
                 PlanSoftNote("Estimated from the balance and monthly payment. Add the loan details for the bank’s schedule.")
             }
@@ -498,10 +674,10 @@ struct LoanDetailView: View {
             } else {
                 LoanScheduleList(rows: rows, paid: { $0.paid }, next: next, rowHeight: scheduleRowHeight,
                                  money: L.money, paidWord: "Paid")
-                    .padding(.top, 8)
+                    .padding(.bottom, 4)
             }
         }
-        .glassCard(padding: 18)
+        .glassCard(vertical: 12, horizontal: 18)
     }
 
     // MARK: Payments
@@ -514,12 +690,7 @@ struct LoanDetailView: View {
             ? "No payments logged in Twofold yet (\(before) were paid before)."
             : "No payments logged yet."
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline) {
-                Cap("Payments made")
-                Spacer(minLength: 8)
-                Text(L.money.f(total)).font(.geist(12)).foregroundStyle(Tok.sub)
-            }
-            .padding(.bottom, 4)
+            DebtCapRow(title: "Payments made", trailing: list.isEmpty ? nil : L.money.f(total))
             ForEach(Array(list.enumerated()), id: \.element.id) { k, t in
                 EntryButton(tx: t, ledger: L, first: k == 0)
             }
@@ -527,10 +698,10 @@ struct LoanDetailView: View {
                 PlanSoftNote(emptyText)
             } else {
                 Text("Tap a payment to edit it; touch and hold to delete it.").font(.geist(12)).foregroundStyle(Tok.sub)
-                    .padding(.top, 10)
+                    .padding(.top, 8).padding(.bottom, 6)
             }
         }
-        .glassCard(padding: 18)
+        .glassCard(vertical: 12, horizontal: 18)
     }
 }
 
@@ -692,14 +863,14 @@ struct LoanForm: View {
             HStack(spacing: 6) {
                 HStack(spacing: 0) {
                     Button { $c.wrappedValue.from = DateKit.addMonths(c.from, -1) } label: {
-                        Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold))
+                        LineGlyph(name: "chevron.left", size: 16, weight: 2.4)
                             .foregroundStyle(Tok.text).frame(width: 34, height: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel("Earlier month")
                     Text(DateKit.monthLabel(c.from, short: true)).font(.geist(15, .medium)).foregroundStyle(Tok.text)
                         .lineLimit(1).fixedSize()
                     Button { $c.wrappedValue.from = DateKit.addMonths(c.from, 1) } label: {
-                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                        LineGlyph(name: "chevron.right", size: 16, weight: 2.4)
                             .foregroundStyle(Tok.text).frame(width: 34, height: 44).contentShape(Rectangle())
                     }
                     .accessibilityLabel("Later month")
@@ -707,7 +878,7 @@ struct LoanForm: View {
                 .buttonStyle(.press)
                 CreamField(placeholder: "Rate %", text: $c.rate, keyboard: .decimalPad)
                 Button { changes.removeAll { $0.id == c.id } } label: {
-                    Image(systemName: "xmark").font(.system(size: 14, weight: .semibold))
+                    LineGlyph(name: "xmark", size: 16, weight: 2.4)
                         .foregroundStyle(Tok.sub).frame(width: 40, height: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.press)
@@ -715,17 +886,14 @@ struct LoanForm: View {
             }
             .padding(.bottom, 8)
         }
-        Button {
+        DebtPill("Add a rate change") {
             let start = changes.last?.from ?? DateKit.addMonths(DateKit.ym(Date()), 1)
             changes.append(RateChangeRow(from: changes.isEmpty ? start : DateKit.addMonths(start, 1), rate: rate))
-        } label: {
-            Text("+ Add a rate change").font(.geist(14, .medium)).foregroundStyle(Tok.cap)
-                .frame(minHeight: 44).contentShape(Rectangle())
         }
-        .buttonStyle(.press)
         Text("For a variable rate: from that month on, the installment is worked out again over the months left.")
-            .font(.geist(13)).foregroundStyle(Tok.sub)
+            .font(.geist(12)).foregroundStyle(Tok.sub)
             .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 8)
     }
 
     @ViewBuilder
