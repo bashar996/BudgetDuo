@@ -22,8 +22,10 @@ struct AddEntryView: View {
     @State private var confirmDelete = false
     /// "Saved AED 64 to Dining out" in the status pill, for 2.6s after a save.
     @State private var savedNote: String?
-    /// Counts saves that keep the screen open: plays Save's burst and a success tap.
+    /// Counts saves: plays Save's burst and a success tap before the screen closes.
     @State private var saves = 0
+    /// Saved and about to close (after Save's burst): a second tap doesn't save twice.
+    @State private var closing = false
     /// "All" categories (24 or more categories): the board's sheet inside the left half on the
     /// open Duo, a system sheet on a phone.
     @State private var allCategories = false
@@ -766,7 +768,7 @@ struct AddEntryView: View {
 
     private func save() {
         naming = false
-        guard let L = store.ledger() else { return }
+        guard !closing, let L = store.ledger() else { return }
         guard let amt = Double(d.amt), amt > 0 else { d.error = "Enter an amount first"; return }
         guard !d.acct.isEmpty else { d.error = L.accounts.isEmpty ? "Add an account first" : "Pick an account"; return }
         let isX = d.type == .transfer, isInc = d.type == .income
@@ -785,7 +787,16 @@ struct AddEntryView: View {
         // board: "after Save, the keypad closes (keep current)"), rather than the board's
         // stay-open-and-clear prototype.
         AccessibilityNotification.Announcement("Saved \(L.money.f(amt)) to \(savedTarget(t, L))").post()
-        dismiss()
+        // Save's burst (glowBurst) and a success tap play first, then the keypad closes.
+        // Reduce Motion: no burst, it closes at once.
+        saves += 1
+        if reduce { dismiss(); return }
+        closing = true
+        let close = dismiss
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            close()
+        }
     }
 
     /// Where the money went, for "Saved AED 64 to …": the category, the account income went

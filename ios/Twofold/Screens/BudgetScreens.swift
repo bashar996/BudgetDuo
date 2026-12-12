@@ -1653,7 +1653,12 @@ struct BudgetView: View {
             if let tag = b.tag {
                 BudTag(text: tag).padding(.top, 8)
             }
-            pill(paid ? "Mark not paid" : "Mark paid") { toggle(L, b) }
+            // Hold to pay (as Bills and Buttons): the fill and sparkle while holding, the burst
+            // when it's full; tap the paid state to undo. The checklist's circle stays one tap.
+            HoldButton("Hold to pay \(m.f(b.amount))", doneTitle: "Paid \(m.f(b.amount)) · tap to undo", done: paid,
+                       holdingTitle: "Keep holding", full: true, voiceLabel: "Pay \(b.row.bill.name)",
+                       height: 48, fontSize: 16,
+                       onConfirm: { toggle(L, b) }, onUndo: { toggle(L, b) })
                 .padding(.top, 14)
                 .accessibilityHint(paid ? "Deletes this month's payment, with Undo" : "Logs the payment from your main account")
         }
