@@ -1,6 +1,6 @@
 import SwiftUI
 
-// Savings pots (Duo5MorePots) and the pot pieces the Savings tab shares with it.
+// Savings pots (Duo5SplitPots) and the pot pieces the Savings tab shares with it.
 
 /// Pot sums and actions shared by the Savings tab and the Savings pots page.
 enum PotKit {
@@ -69,20 +69,23 @@ enum PotKit {
         Array(L.tx.filter { $0.type == .transfer && $0.pot != nil }.prefix(limit))
     }
 
-    /// Deposit any amount: opens Add entry as a move into the pot's account.
+    /// Deposit any amount: opens Add entry as a move into the pot's account (with `amount`
+    /// typed in already, when given).
     @MainActor
-    static func deposit(_ g: Goal, _ L: Ledger, _ store: HouseholdStore, _ router: Router) {
+    static func deposit(_ g: Goal, _ L: Ledger, _ store: HouseholdStore, _ router: Router, amount: Double? = nil) {
         router.add(store, L) {
             $0.type = .transfer; $0.to = g.acct; $0.pot = g.id; $0.potDir = .into; $0.name = "Deposit · \(g.name)"
+            if let amount { $0.amt = EntryDraft.keypadAmount(amount) }
         }
     }
 
     /// Withdraw any amount: opens Add entry as a move out of the pot back to the main account.
     @MainActor
-    static func withdraw(_ g: Goal, _ L: Ledger, _ store: HouseholdStore, _ router: Router) {
+    static func withdraw(_ g: Goal, _ L: Ledger, _ store: HouseholdStore, _ router: Router, amount: Double? = nil) {
         router.add(store, L) {
             $0.type = .transfer; $0.acct = g.acct; $0.to = L.mainAccountId ?? ""; $0.pot = g.id; $0.potDir = .out
             $0.name = "Withdrawal · \(g.name)"
+            if let amount { $0.amt = EntryDraft.keypadAmount(amount) }
         }
     }
 }
@@ -136,219 +139,216 @@ struct PotsRoundUpCard: View {
     }
 }
 
-/// Savings pots (Duo5MorePots): the total, APY and growth; pick a pot from the 2 × n tiles;
-/// the picked pot's amount with Deposit and Withdraw (any amount: they open Add entry as a
-/// move), Edit and Delete (confirmed); its switches: auto-save, round-ups and the month-end
-/// sweep. Round-ups and the sweep both go to one pot (where extra money goes): switching
-/// either on here sends them to this pot. Spare change waiting shows under Round-ups with
-/// Move. The pot's recent moves sit under the tiles.
-/// Open Duo: the tiles on the left, the picked pot and its switches on the right.
+/// Savings pots (Duo5SplitPots; folded and upright as Fold5Split / Up5Split): the list on the
+/// left, the details on the right. Savings › Savings pots.
+/// The list: what's in the pots with what moved in this month, then each pot as its own glass
+/// card (emoji, name, its goal, the bar and what's in it, in mint); "+ Add a pot". Touch and
+/// hold a pot for Deposit, Withdraw, Edit and Delete.
+/// The details: All pots (saved so far, the monthly amount, the goals, growth at the accounts'
+/// APY, and saving on its own: auto-save for every pot, round-ups with the spare change
+/// waiting to move, the month-end sweep). A pot: what's in it against its goal, when it gets
+/// there and where it's kept; Move money (− takes 500 out, + puts 500 in: each opens Add entry
+/// with the amount typed in, so it can be changed; "Added" shows when a deposit lands); its
+/// auto-save and whether round-ups and the sweep go to it; its recent moves; Edit goal,
+/// Rename and Delete (confirmed).
+/// Open Duo: a tap shows the pot on the right (tap it again for All pots). Folded and upright
+/// (Fold5Split): a tap opens the details in place of the list, with Back to the list.
+/// Savings › a pot opens here on that pot.
 @MainActor
 struct PotsView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @AppStorage(PotKit.selectionKey) private var selId = ""
+    /// The pot the Savings tab asked to open (read once, then cleared).
+    @AppStorage(PotKit.selectionKey) private var openId = ""
+    /// The pot whose details show (nil: All pots).
+    @State private var selected: String?
     @State private var deleteId: String?
-    /// Bumped when the picked pot's amount goes up (a deposit landed): the Deposit burst.
+    /// Bumped when the shown pot's amount goes up (a deposit landed).
     @State private var depBurst = 0
+    /// "Added" shows in place of the step for a moment after a deposit lands.
+    @State private var flashing = false
+    /// Folded and upright: the details are open in place of the list.
+    @State private var narrowOpen = false
+
+    /// Move money's step.
+    private let step: Double = 500
+
+    private var wide: Bool { router.isWide && !halfPane }
 
     var body: some View {
-        if let L = store.ledger() { page(L) }
+        if let L = store.ledger() {
+            let pending: Goal? = deleteId.flatMap { id in L.goals.first { $0.id == id } }
+            Group {
+                if !wide && narrowOpen {
+                    MSNarrowDetail(cap: "Savings pots", line: detailLine(L), back: { closeDetail() }) {
+                        details(L)
+                    }
+                    .transition(.opacity)
+                } else {
+                    SplitPage(title: "Savings pots", cap: "Savings", route: .pots, note: "Deposit, withdraw, auto-save", spacing: 0) {
+                        list(L)
+                    } detail: {
+                        if wide { details(L) }
+                    }
+                }
+            }
+            .onAppear {
+                guard !openId.isEmpty else { return }
+                selected = L.goals.contains { $0.id == openId } ? openId : nil
+                openId = ""
+                if selected != nil { narrowOpen = true }
+            }
+            .confirmationDialog("Delete this pot?", isPresented: deleting, titleVisibility: .visible, presenting: pending) { g in
+                Button("Delete \(g.name)", role: .destructive) { delete(g, L) }
+                Button("Keep it", role: .cancel) { deleteId = nil }
+            } message: { g in
+                Text(deleteText(g, L))
+            }
+        }
     }
 
-    private func selected(_ L: Ledger) -> Goal? {
-        L.goals.first { $0.id == selId } ?? L.goals.first
+    /// Folded: what the details show, under the page's caption.
+    private func detailLine(_ L: Ledger) -> String {
+        selected.flatMap { id in L.goals.first { $0.id == id }?.name } ?? "Overview"
     }
 
     private var deleting: Binding<Bool> {
         Binding(get: { deleteId != nil }, set: { if !$0 { deleteId = nil } })
     }
 
-    private var wide: Bool { router.isWide && !halfPane }
+    // MARK: List
 
-    private func page(_ L: Ledger) -> some View {
-        let pending: Goal? = deleteId.flatMap { id in L.goals.first { $0.id == id } }
-        return Page(title: "Savings pots", cap: "Savings", route: .pots) {
-            RoundButton(icon: "plus", label: "New pot", size: 44) { router.form = .pot(nil) }
-        } content: {
-            if L.goals.isEmpty {
-                ColumnFlow {
-                    PotsEmptyCard { router.form = .pot(nil) }.rise(0)
-                }
-            } else if let g = selected(L) {
-                if wide {
-                    HStack(alignment: .top, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            summaryLine(L)
-                            potGrid(L, sel: g).rise(0)
-                            movesCard(g, L).rise(3)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        VStack(alignment: .leading, spacing: 14) {
-                            potCard(g, L).id(g.id).rise(1)
-                            switchCard(g, L).rise(2)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                    }
-                } else {
-                    summaryLine(L)
-                    potGrid(L, sel: g).rise(0)
-                    potCard(g, L).id(g.id).rise(1)
-                    switchCard(g, L).rise(2)
-                    movesCard(g, L).rise(3)
-                }
+    @ViewBuilder
+    private func list(_ L: Ledger) -> some View {
+        if L.goals.isEmpty {
+            PotsEmptyCard { router.form = .pot(nil) }.rise(0)
+        } else {
+            MSOverviewCard(cap: "In " + MSKit.count(L.goals.count, "pot"), big: L.money.f(L.inPots), note: movedNote(L),
+                           noteColor: L.movedIntoPotsThisMonth < -0.5 ? Tok.hot : Tok.cap, on: selected == nil) {
+                pick(nil)
             }
-        }
-        .confirmationDialog("Delete this pot?", isPresented: deleting, titleVisibility: .visible, presenting: pending) { g in
-            Button("Delete \(g.name)", role: .destructive) { delete(g, L) }
-            Button("Keep it", role: .cancel) { deleteId = nil }
-        } message: { g in
-            Text(deleteText(g, L))
+            .rise(0)
+            MSGroupHead(title: "Pots", sum: L.money.f(L.inPots))
+            ForEach(L.goals) { g in potCard(g, L) }
+            GlowButton("+ Add a pot", compact: true, height: 44, fontSize: 14, hPad: 18) { router.form = .pot(nil) }
+                .padding(.top, 4)
         }
     }
 
-    // MARK: Pick a pot
-
-    /// "AED 61,440 in 4 pots · 3.25% APY · About AED 1,990 a year in growth" (13pt, soft).
-    private func summaryLine(_ L: Ledger) -> some View {
-        let n = L.goals.count
-        let apy: String = PotKit.apy(L).map { (x: Double) -> String in " · \(fmt((x * 100).rounded() / 100))% APY" } ?? ""
-        let yearly: Double = PotKit.yearly(L)
-        let growth: String = yearly >= 1 ? " · About \(L.money.f(yearly)) a year in growth" : ""
-        return Text("\(L.money.f(L.inPots)) in \(n) pot\(n == 1 ? "" : "s")" + apy + growth)
-            .font(.geist(13)).foregroundStyle(Tok.sub)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    /// "+AED 3,000 this month", "AED 400 taken out this month" or "Nothing moved in this month".
+    private func movedNote(_ L: Ledger) -> String {
+        let m = L.movedIntoPotsThisMonth
+        if m > 0.5 { return "+" + L.money.f(m) + " this month" }
+        if m < -0.5 { return L.money.f(-m) + " taken out this month" }
+        return "Nothing moved in this month"
     }
 
-    /// Two columns of pot tiles, 10pt apart.
-    private func potGrid(_ L: Ledger, sel: Goal) -> some View {
-        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-            ForEach(L.goals) { g in
-                potTile(g, L, on: g.id == sel.id)
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Pick a pot")
-    }
-
-    /// A pot tile (".card.mrow", 24pt corners, 14pt padding): the 20pt emoji, name (15pt medium,
-    /// 6pt below), amount (17pt semibold, 4pt below), "of 40,000" (12pt, 3pt below) and the
-    /// 6pt bar (8pt below).
-    private func potTile(_ g: Goal, _ L: Ledger, on: Bool) -> some View {
-        let saved = L.saved(g)
-        let r: Double = g.target > 0 ? saved / g.target : 0
-        let ink: Color = on ? Color.dyn(0xFFFFFF, 0x16201B) : Tok.chipText
-        return Button {
-            withAnimation(Motion.pick(reduce, Motion.quick)) { selId = g.id }
-        } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(PotKit.emoji(g.name)).font(.system(size: 20)).frame(height: 26)
-                Text(g.name).font(.geist(15, .medium)).foregroundStyle(ink).lineLimit(1)
-                    .padding(.top, 6)
-                Text(L.money.f(saved)).font(.geist(17, .semibold)).foregroundStyle(ink)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .contentTransition(.numericText())
-                    .padding(.top, 4)
-                Text("of \(L.money.num(g.target))").font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
-                    .padding(.top, 3)
-                GlowBar(ratio: min(1, max(0, r))).padding(.top, 8)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background { PotTileSurface(on: on) }
-            .contentShape(RoundedRectangle(cornerRadius: 24, style: .circular))
-            .animation(.easeOut(duration: 0.3), value: on)
-        }
-        .buttonStyle(PressStyle(scale: 0.96))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(g.name), \(L.money.f(saved)) of \(L.money.f(g.target))")
-        .accessibilityAddTraits(on ? .isSelected : [])
-    }
-
-    // MARK: The picked pot
-
-    /// The pot's name (15pt), "AED 24,800 of 40,000" (26pt semibold), when it gets there and
-    /// where it's kept (13pt, caption colour), then Deposit (.gb 46pt), Withdraw, Edit, Delete
-    /// (.gg 46pt), 8pt apart and wrapping.
     private func potCard(_ g: Goal, _ L: Ledger) -> some View {
         let saved = L.saved(g)
-        let note: String = PotKit.status(g, L) + " · " + PotKit.keptIn(g, L)
-        return VStack(alignment: .leading, spacing: 0) {
-            Text(g.name).font(.geist(15)).foregroundStyle(Tok.sub2).lineLimit(1)
-            Text("\(L.money.f(saved)) of \(L.money.num(g.target))")
-                .font(.geist(26, .semibold)).foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .contentTransition(.numericText())
-                .padding(.top, 2)
-                .accessibilityAddTraits(.updatesFrequently)
-            Text(note).font(.geist(13)).foregroundStyle(Tok.cap)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
-            FlowRow(spacing: 8) {
-                Button("Deposit") { PotKit.deposit(g, L, store, router) }
-                    .buttonStyle(PotPillStyle(kind: .primary, size: 15, pad: 20))
-                    .modifier(PotBurstRun(trigger: depBurst, still: reduce))
-                    .accessibilityLabel("Deposit into \(g.name)")
-                Button("Withdraw") { PotKit.withdraw(g, L, store, router) }
-                    .buttonStyle(PotPillStyle())
-                    .disabled(saved <= 0)
-                    .accessibilityLabel("Withdraw from \(g.name)")
-                Button("Edit") { router.form = .pot(g) }
-                    .buttonStyle(PotPillStyle())
-                    .accessibilityLabel("Edit \(g.name)")
-                Button("Delete") { deleteId = g.id }
-                    .buttonStyle(PotPillStyle())
-                    .accessibilityLabel("Delete \(g.name)")
-            }
-            .padding(.top, 14)
+        let on = selected == g.id
+        let r: Double = g.target > 0 ? saved / g.target : 0
+        return Button { pick(g.id) } label: {
+            MSItemFace(icon: PotKit.emoji(g.name), title: g.name, sub: "of " + L.money.f(g.target), amount: L.money.num(saved),
+                       amountColor: Tok.cap, ratio: r, on: on)
         }
-        .glassCard()
-        .onChange(of: saved) { old, new in
-            if new > old + 0.004 { depBurst += 1 }
+        .buttonStyle(PressStyle(scale: 0.98))
+        .accessibilityLabel("\(g.name), \(L.money.f(saved)) of \(L.money.f(g.target)), \(PotKit.status(g, L))")
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint(wide && on ? "Shows all pots again. Touch and hold for more" : "Shows the pot. Touch and hold for more")
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .contextMenu {
+            Button { PotKit.deposit(g, L, store, router) } label: { Label("Deposit", systemImage: "arrow.down.circle") }
+            Button { PotKit.withdraw(g, L, store, router) } label: { Label("Withdraw", systemImage: "arrow.up.circle") }
+                .disabled(saved <= 0)
+            Button { router.form = .pot(g) } label: { Label("Edit", systemImage: "pencil") }
+            Button(role: .destructive) { deleteId = g.id } label: { Label("Delete", systemImage: "trash") }
+        }
+        .padding(.bottom, 10)
+    }
+
+    /// Open Duo: show the item on the right (again: the overview). Folded: open its details.
+    private func pick(_ id: String?) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            if wide {
+                selected = (id != nil && selected == id) ? nil : id
+            } else {
+                selected = id
+                narrowOpen = true
+            }
         }
     }
 
-    // MARK: Switches
+    private func closeDetail() {
+        withAnimation(Motion.pick(reduce, Motion.quick)) { narrowOpen = false }
+    }
 
-    /// Auto-save, Round-ups and Month-end sweep for the picked pot (".sw-row" card, 8 × 18).
-    private func switchCard(_ g: Goal, _ L: Ledger) -> some View {
-        let auto = g.auto ?? false
+    // MARK: Details
+
+    @ViewBuilder
+    private func details(_ L: Ledger) -> some View {
+        if !L.goals.isEmpty {
+            let g: Goal? = selected.flatMap { id in L.goals.first { $0.id == id } }
+            MSDetailStack {
+                if let g {
+                    potDetails(g, L)
+                } else {
+                    overview(L)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func overview(_ L: Ledger) -> some View {
+        let anyAuto: Bool = L.goals.contains { ($0.auto ?? false) && $0.monthly > 0 }
+        let targets: Double = L.goals.reduce(0.0) { $0 + $1.target }
+        MSDetailMain(icon: "🫙", title: "All pots", sub: MSKit.count(L.goals.count, "pot") + (anyAuto ? ", moved on payday" : ""),
+                     bigCap: "Saved so far", big: L.money.f(L.inPots), bigColor: Tok.cap, facts: overviewFacts(L, targets))
+            .rise(0)
+        MSRowsCard(cap: "Saving on its own") {
+            autoAllRow(L)
+            extraRows(L)
+        }
+        .rise(1)
+    }
+
+    private func overviewFacts(_ L: Ledger, _ targets: Double) -> [(String, String)] {
+        var f: [(String, String)] = [("Each month", L.goalsMonthly > 0 ? L.money.f(L.goalsMonthly) : "Not set"),
+                                     ("Goal total", L.money.f(targets))]
+        if let apy = PotKit.apy(L) {
+            f.append(("Interest", "\(fmt((apy * 100).rounded() / 100))% APY"))
+            f.append(("Growth", "About \(L.money.f(PotKit.yearly(L))) a year"))
+        }
+        return f
+    }
+
+    /// Auto-save for every pot with a monthly amount: on when all of them are.
+    private func autoAllRow(_ L: Ledger) -> some View {
+        let saving: [Goal] = L.goals.filter { $0.monthly > 0 }
+        let allOn: Bool = !saving.isEmpty && saving.allSatisfy { $0.auto ?? false }
+        let title: String = L.goalsMonthly > 0 ? "Auto-save \(L.money.f(L.goalsMonthly))" : "Auto-save"
+        let sub: String = saving.isEmpty ? "Set how much each pot saves in Edit goal, then switch it on" : "Right after each payday"
+        return SwitchRow(title: title, sub: sub,
+                         isOn: Binding(get: { allOn }, set: { on in for g in saving { store.setGoalAuto(g.id, on) } }), first: true)
+            .disabled(saving.isEmpty)
+    }
+
+    /// Round-ups (with the spare change waiting, and Move) and the month-end sweep; both go to
+    /// one pot, picked on that pot.
+    @ViewBuilder
+    private func extraRows(_ L: Ledger) -> some View {
         let roundOn = L.household.roundUps ?? false
         let sweepOn = L.household.sweep ?? false
-        let dest: Goal? = L.roundUpPot
-        let here = dest?.id == g.id
-        let shared: String = "Now going to \(dest?.name ?? "another pot"). Round-ups and the sweep share one pot"
-        let autoTitle: String = g.monthly > 0 ? "Auto-save \(L.money.f(g.monthly))" : "Auto-save"
-        let autoSub: String = g.monthly > 0 ? "Right after each payday" : "Set how much in Edit, then switch it on"
-        let roundSub: String = roundOn && !here ? shared : "Round each spend up to the next \(L.money.f(10))"
-        let sweepSub: String = sweepOn && !here ? shared : "Move what's left in the budget here"
-        return VStack(alignment: .leading, spacing: 0) {
-            SwitchRow(title: autoTitle, sub: autoSub,
-                      isOn: Binding(get: { auto }, set: { store.setGoalAuto(g.id, $0) }), first: true)
-            SwitchRow(title: "Round-ups", sub: roundSub,
-                      isOn: Binding(get: { roundOn && here }, set: { on in setExtra("roundUps", on, g, here: here, isOn: roundOn) }))
-            if roundOn && here, L.roundUps > 0, let from = L.mainAccountId {
-                roundUpRow(g, L, from: from)
-            }
-            SwitchRow(title: "Month-end sweep", sub: sweepSub,
-                      isOn: Binding(get: { sweepOn && here }, set: { on in setExtra("sweep", on, g, here: here, isOn: sweepOn) }))
+        let dest: String = L.roundUpPot.map { " · into \($0.name)" } ?? ""
+        SwitchRow(title: "Round-ups", sub: "Round each spend up to the next \(L.money.f(10))" + (roundOn ? dest : ""),
+                  isOn: Binding(get: { roundOn }, set: { store.updateHousehold(["roundUps": $0]) }))
+        if roundOn, L.roundUps > 0, let pot = L.roundUpPot, let from = L.mainAccountId {
+            roundUpRow(pot, L, from: from)
         }
-        .glassCard(vertical: 8, horizontal: 18)
-    }
-
-    /// Round-ups or the sweep switched for this pot: on sends extra money here (and switches
-    /// it on), off switches it off.
-    private func setExtra(_ key: String, _ on: Bool, _ g: Goal, here: Bool, isOn: Bool) {
-        if on {
-            if !here { store.setRoundUpPot(g.id) }
-            if !isOn { store.updateHousehold([key: true]) }
-        } else {
-            store.updateHousehold([key: false])
-        }
+        SwitchRow(title: "Month-end sweep", sub: "Move what's left in the budget" + (sweepOn ? dest : " here"),
+                  isOn: Binding(get: { sweepOn }, set: { store.updateHousehold(["sweep": $0]) }))
     }
 
     /// Spare change waiting: "AED 23 of spare change" with Move (".go" 36pt).
@@ -356,7 +356,7 @@ struct PotsView: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("\(L.money.f(L.roundUps)) of spare change").font(.geist(15)).foregroundStyle(Tok.text)
-                Text("From \(DateKit.monthLabel(L.ym)) purchases, ready to move").font(.geist(12)).foregroundStyle(Tok.sub)
+                Text("From \(DateKit.monthLabel(L.ym)) purchases, ready to move to \(g.name)").font(.geist(12)).foregroundStyle(Tok.sub)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -373,24 +373,81 @@ struct PotsView: View {
         .transition(.opacity)
     }
 
-    // MARK: Recent moves
+    @ViewBuilder
+    private func potDetails(_ g: Goal, _ L: Ledger) -> some View {
+        let saved = L.saved(g)
+        let rem: Double = max(0, g.target - saved)
+        let pct: Int = g.target > 0 ? Int((min(1, saved / g.target) * 100).rounded()) : 0
+        let status: String = PotKit.status(g, L)
+        let ready: String = status.hasPrefix("There by ") ? String(status.dropFirst(9)) : status
+        let barNote: String = rem <= 0 ? "Reached the goal" : "\(pct)% of the goal · \(L.money.f(rem)) to go"
+        let main: String = L.accountName(L.mainAccountId)
+        MSDetailMain(icon: PotKit.emoji(g.name), title: g.name, sub: "Goal " + L.money.f(g.target), onEdit: { router.form = .pot(g) },
+                     bigCap: "In the pot", big: L.money.f(saved), bigColor: Tok.cap,
+                     bar: MSBar(ratio: g.target > 0 ? saved / g.target : 0, note: barNote),
+                     facts: [("Each month", g.monthly > 0 ? L.money.f(g.monthly) : "Not set"), ("Ready by", ready),
+                             ("Kept in", PotKit.keptIn(g, L))])
+            .id(g.id)
+            .onChange(of: saved) { old, new in
+                if new > old + 0.004 { landed() }
+            }
+            .rise(0)
+        MSStepCard(label: "Move money", value: flashing ? "Added" : L.money.f(step),
+                   note: "− takes \(L.money.f(step)) out to \(main), + puts \(L.money.f(step)) in",
+                   lessLabel: "Take \(L.money.f(step)) out of \(g.name)", moreLabel: "Put \(L.money.f(step)) into \(g.name)",
+                   canLess: saved > 0,
+                   less: { PotKit.withdraw(g, L, store, router, amount: min(step, saved)) },
+                   more: { PotKit.deposit(g, L, store, router, amount: step) })
+            .sensoryFeedback(.success, trigger: depBurst)
+            .rise(1)
+        MSRowsCard(cap: "On its own") {
+            SwitchRow(title: g.monthly > 0 ? "Auto-save \(L.money.f(g.monthly))" : "Auto-save",
+                      sub: g.monthly > 0 ? "Right after each payday" : "Set how much in Edit goal, then switch it on",
+                      isOn: Binding(get: { g.auto ?? false }, set: { store.setGoalAuto(g.id, $0) }), first: true)
+                .disabled(g.monthly <= 0 && !(g.auto ?? false))
+            SwitchRow(title: "Round-ups and the sweep go here", sub: extraSub(g, L),
+                      isOn: Binding(get: { L.roundUpPot?.id == g.id }, set: { store.setRoundUpPot($0 ? g.id : nil) }))
+        }
+        .rise(2)
+        movesCard(g, L).rise(3)
+        MSActions(items: [
+            MSAction("Edit goal") { router.form = .pot(g) },
+            MSAction("Rename") { router.form = .pot(g) },
+            MSAction("Delete") { deleteId = g.id },
+        ])
+    }
 
-    /// The picked pot's latest deposits and withdrawals (list card, 12 × 18).
+    private func extraSub(_ g: Goal, _ L: Ledger) -> String {
+        let roundOn = L.household.roundUps ?? false
+        let sweepOn = L.household.sweep ?? false
+        if L.roundUpPot?.id != g.id {
+            return "Now going to \(L.roundUpPot?.name ?? "another pot")"
+        }
+        if !roundOn && !sweepOn { return "Both are off; switch them on in All pots" }
+        return roundOn && sweepOn ? "Spare change and what's left each month" : roundOn ? "Spare change from each spend" : "What's left in the budget each month"
+    }
+
+    /// The pot's latest deposits and withdrawals.
     private func movesCard(_ g: Goal, _ L: Ledger) -> some View {
         let moves: [Tx] = Array(L.tx.filter { $0.type == .transfer && $0.pot == g.id }.prefix(5))
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Recent moves").padding(.vertical, 4)
+        return MSRowsCard(cap: "Recent moves") {
             ForEach(Array(moves.enumerated()), id: \.element.id) { i, t in
                 EntryButton(tx: t, ledger: L, first: i == 0)
             }
             if moves.isEmpty {
-                Text("Deposits and withdrawals for \(g.name) will show here.")
-                    .font(.geist(12)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4).padding(.bottom, 8)
+                MSKit.note("Deposits and withdrawals for \(g.name) will show here.")
             }
         }
-        .glassCard(vertical: 12, horizontal: 18)
+    }
+
+    /// A deposit landed: "Added" for a moment, with a tap of feedback.
+    private func landed() {
+        depBurst += 1
+        withAnimation(Motion.fade) { flashing = true }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1200))
+            withAnimation(Motion.fade) { flashing = false }
+        }
     }
 
     // MARK: Delete
@@ -405,54 +462,15 @@ struct PotsView: View {
     private func delete(_ g: Goal, _ L: Ledger) {
         store.deleteGoal(g.id)
         if L.household.roundUpPot == g.id { store.setRoundUpPot(nil) }
-        if selId == g.id { selId = "" }
+        if selected == g.id { selected = nil }
         deleteId = nil
     }
 }
 
 // MARK: - Pieces
 
-/// A pot tile's glass. Night: unpicked has no fill, only the card's top light and tucked
-/// shadow; picked is soft white glass (.18 → .06) with a top light, a 1.5pt mint ring
-/// (rgba(159,232,207,.55)) and an 18pt mint glow. Paper: unpicked is the white card
-/// (.92 → .74, top light, soft drop); picked is white with a 1.5pt #1B6B52 ring and a small drop.
-private struct PotTileSurface: View {
-    var on: Bool
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let paper = scheme == .light
-        if paper {
-            if on {
-                BoxSurface(shape: .rounded(24), shadows: [BoxShadow(Color(hex: 0x1B6B52), spread: 1.5),
-                                                          BoxShadow(Color(hex: 0x16201B, opacity: 0.25), y: 6, blur: 16, spread: -6)]) {
-                    Color.white
-                }
-            } else {
-                BoxSurface(shape: .rounded(24), shadows: [.inner(.white, y: 1),
-                                                          BoxShadow(Color(hex: 0x16201B, opacity: 0.35), y: 10, blur: 28, spread: -18)]) {
-                    LinearGradient(colors: [Color.white.opacity(0.92), Color.white.opacity(0.74)], startPoint: .top, endPoint: .bottom)
-                }
-            }
-        } else {
-            if on {
-                BoxSurface(shape: .rounded(24), shadows: [.inner(Color.white.opacity(0.12), y: 1),
-                                                          BoxShadow(Tok.mint(0x9FE8CF, 0.55), spread: 1.5),
-                                                          BoxShadow(Tok.mint(0x96F0C8, 0.18), blur: 18)]) {
-                    LinearGradient(colors: [Color.white.opacity(0.18), Color.white.opacity(0.06)], startPoint: .top, endPoint: .bottom)
-                }
-            } else {
-                BoxSurface(shape: .rounded(24), shadows: [.inner(Color.white.opacity(0.1), y: 1),
-                                                          BoxShadow(Color.black.opacity(0.8), y: 16, blur: 34, spread: -22)]) {
-                    Color.clear
-                }
-            }
-        }
-    }
-}
-
-/// The pot card's pills: ".gb" Deposit 46pt, 15pt semibold, 20pt sides; ".gg" 46pt, 14pt,
-/// 16pt sides; ".go" Move 36pt, 13pt, 14pt sides. Pressed: .96 (.go .95).
+/// The pills: ".gg" 46pt, 14pt semibold, 16pt sides; ".go" Move 36pt, 13pt, 14pt sides.
+/// Pressed: .96 (.go .95).
 private struct PotPillStyle: ButtonStyle {
     var kind: GlowKind = .glass
     var height: CGFloat = 46
@@ -485,45 +503,6 @@ private struct PotPillStyle: ButtonStyle {
                 .opacity(enabled ? 1 : 0.42)
                 .animation(reduce ? Motion.fade : Motion.press, value: configuration.isPressed)
         }
-    }
-}
-
-/// The burst on Deposit when money lands in the pot (".burst", .8s ease-out): a bright band
-/// grows 24pt out from the pill as it fades, over a wide soft glow. Night: rgba(230,255,243,.95)
-/// and 0 0 28px 8px rgba(150,240,200,.85) → 0 0 0 24px, 0 0 60px 22px, clear. Paper:
-/// rgba(60,190,150,.7), rgba(70,200,160,.55). Reduce Motion: none.
-private struct PotBurstRun: ViewModifier {
-    var trigger: Int
-    var still: Bool
-    @Environment(\.colorScheme) private var scheme
-
-    func body(content: Content) -> some View {
-        let isPaper = scheme == .light, isStill = still
-        return content.keyframeAnimator(initialValue: CGFloat(1), trigger: trigger) { view, t in
-            view.background {
-                if t < 1 && !isStill { PotBurst(t: t, paper: isPaper) }
-            }
-        } keyframes: { _ in
-            KeyframeTrack(\.self) {
-                MoveKeyframe(CGFloat(0))
-                LinearKeyframe(CGFloat(1), duration: 0.8, timingCurve: .easeOut)
-            }
-        }
-        .sensoryFeedback(.success, trigger: trigger)
-    }
-}
-
-private struct PotBurst: View {
-    var t: CGFloat
-    var paper: Bool
-    var body: some View {
-        let fade = Double(1 - t)
-        let ring = paper ? Color(hex: 0x3CBE96, opacity: 0.7 * fade) : Color(hex: 0xE6FFF3, opacity: 0.95 * fade)
-        let glow = paper ? Tok.mint(0x46C8A0, 0.55 * fade, paper: true) : Tok.mint(0x96F0C8, 0.85 * fade)
-        OuterShadows(shape: .capsule, shadows: [
-            BoxShadow(ring, spread: 24 * t),
-            BoxShadow(glow, blur: 28 + 32 * t, spread: 8 + 14 * t),
-        ])
     }
 }
 

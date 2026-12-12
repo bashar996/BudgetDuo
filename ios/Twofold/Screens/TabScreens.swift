@@ -15,14 +15,16 @@ private struct TabPane<Content: View>: View {
     @ViewBuilder var content: Content
     @Environment(\.halfPane) private var halfPane
     @Environment(\.barInset) private var barInset
+    /// Folded with the slim rail (Fold5Split's More list): 16 left, 6 before the rail.
+    @Environment(\.railShown) private var railShown
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) { content }
-                .padding(.leading, side)
-                .padding(.trailing, halfPane ? 8 : side)
+                .padding(.leading, !halfPane && railShown ? 16 : side)
+                .padding(.trailing, halfPane ? 8 : (railShown ? 6 : side))
                 .padding(.top, 18)
-                .padding(.bottom, 24 + barInset)
+                .padding(.bottom, (halfPane || railShown ? 24 : 20) + barInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.hidden)
@@ -33,7 +35,7 @@ private struct TabPane<Content: View>: View {
     }
 }
 
-/// Folded pages' big title ("More", 28pt, as on Fold5More).
+/// A folded page's big title (28pt, as the folded boards' tab titles).
 private struct TabBigTitle: View {
     var text: String
     var body: some View {
@@ -271,8 +273,8 @@ struct SavingsView: View {
 // MARK: - More
 
 /// More: Activity, Accounts, Reports, Us two and Settings. Open Duo (Duo5HomeMore):
-/// "Everything else" and a glass card per page. Folded and upright (Fold5More, Up5More):
-/// "More", one card of rows with icon tiles, and where Bills, Debt, Pots and Net worth live.
+/// "Everything else" and a glass card per page. Folded and upright (the More list of
+/// Fold5Split / Up5Split): "Twofold" over "More", one card of rows with icon tiles.
 @MainActor
 struct MoreView: View {
     @Environment(HouseholdStore.self) private var store
@@ -291,24 +293,25 @@ struct MoreView: View {
                     }
                 }
             } else {
+                // Fold5Split / Up5Split (the More list): "Twofold" over "More" (28pt), then one
+                // card (4 × 16) of page rows.
                 TabPane(side: 18) {
-                    TabBigTitle(text: "More")
-                    VStack(alignment: .leading, spacing: 0) {
-                        VStack(spacing: 0) {
-                            ForEach(Array(rows(L).enumerated()), id: \.offset) { _, r in
-                                MoreTileRow(icon: r.icon, title: r.title, sub: r.sub, action: r.run)
-                            }
-                        }
-                        .padding(.vertical, 6).padding(.horizontal, 12)
-                        .glassCard(padding: 0, radius: 34)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("More pages")
-                        .rise(0)
-                        Text("Bills and Debt live under Plan ahead. Pots and Net worth live under Savings.")
-                            .font(.geist(12)).foregroundStyle(Tok.sub)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 6).padding(.top, 12)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Cap("Twofold")
+                        Text("More").font(.geist(28, .semibold)).tracking(em: -0.02, size: 28).foregroundStyle(Tok.text)
+                            .accessibilityAddTraits(.isHeader)
                     }
+                    .padding(.horizontal, 4).padding(.top, 4)
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows(L).enumerated()), id: \.offset) { i, r in
+                            MoreTileRow(icon: r.icon, title: r.title, sub: r.sub, first: i == 0, action: r.run)
+                        }
+                    }
+                    .padding(.vertical, 4).padding(.horizontal, 16)
+                    .glassCard(padding: 0, radius: 34)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("More pages")
+                    .rise(0)
                 }
             }
         }
@@ -316,12 +319,11 @@ struct MoreView: View {
 
     private typealias MoreRow = (icon: String, title: String, sub: String, run: () -> Void)
 
-    /// The five pages. Open: the board's fuller notes; folded: the shorter ones.
+    /// The five pages. Open (Duo5HomeMore): the fuller notes; folded and upright (Fold5Split,
+    /// Up5Split): the shorter ones.
     private func rows(_ L: Ledger) -> [MoreRow] {
-        let n = L.accounts.count
-        let accts: String = halfPane ? "Balances, cards, balance history"
-            : "\(n) account\(n == 1 ? "" : "s"), balance history"
-        let us: String = halfPane ? "Pay, pocket money, settle up, money date" : "Pay, pocket money, settle up"
+        let accts = "Balances, cards, balance history"
+        let us: String = halfPane ? "Pay, pocket money, settle up, money date" : "Split rule, settle up, money date"
         let settings: String = halfPane ? "Names, currency, budget style, Night or Paper" : "Names, currency, Night or Paper"
         return [
             (icon: "🧾", title: "Activity", sub: "Search, filters, import a statement", run: { router.open(.activity(account: nil)) }),
@@ -350,7 +352,7 @@ private struct MoreCardRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
+                LineGlyph(name: "chevron.right", size: 14, weight: 2.4)
                     .foregroundStyle(Color(hex: 0x9AA39F))
                     .frame(width: 14, height: 14)
                     .accessibilityHidden(true)
@@ -364,38 +366,34 @@ private struct MoreCardRow: View {
     }
 }
 
-/// Folded: a page row (".mrow", 50pt) with its icon tile (".ti", 36pt), title, note and ›.
+/// Folded and upright (Fold5Split / Up5Split ".mrow"): 14 × 4 padding, the 36pt icon tile,
+/// the title (16pt; Paper #2C3A33) with its note (12pt, 3 below) and ›; a hairline above every
+/// row but the first (Night rgba(255,255,255,.08), Paper rgba(22,32,27,.1)).
 private struct MoreTileRow: View {
     var icon: String
     var title: String
     var sub: String
+    var first = false
     var action: () -> Void
 
-    private static let titleColor = Color.dyn(0xD6DEDA, 0x2C3A33)
-    private static let tileTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 1)
-    private static let tileBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.7)
-    private static let tileBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.1, paper: 0.1)
+    private static let titleColor = Color.dyn(0xF2F5F3, 0x2C3A33)
+    private static let rule = Color.dyn(0xFFFFFF, 0x16201B, night: 0.08, paper: 0.1)
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                Text(icon).font(.system(size: 17))
-                    .frame(width: 36, height: 36)
-                    .background {
-                        let s = RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        s.fill(LinearGradient(colors: [MoreTileRow.tileTop, MoreTileRow.tileBottom], startPoint: .top, endPoint: .bottom))
-                            .overlay(s.strokeBorder(MoreTileRow.tileBorder, lineWidth: 1))
-                    }
-                    .accessibilityHidden(true)
+                IconTile(icon: icon)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.geist(15, .medium)).foregroundStyle(MoreTileRow.titleColor).lineLimit(1)
+                    Text(title).font(.geist(16)).foregroundStyle(MoreTileRow.titleColor).lineLimit(1)
                     Text(sub).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                Text("›").font(.geist(15, .medium)).foregroundStyle(Tok.sub).accessibilityHidden(true)
+                Text("›").font(.geist(16)).foregroundStyle(Tok.sub).accessibilityHidden(true)
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 50)
+            .padding(.vertical, 14).padding(.horizontal, 4)
+            .overlay(alignment: .top) {
+                if !first { Rectangle().fill(MoreTileRow.rule).frame(height: 1) }
+            }
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(PressStyle(scale: 0.96))

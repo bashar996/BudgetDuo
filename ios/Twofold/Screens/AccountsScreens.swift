@@ -4,223 +4,419 @@ import UniformTypeIdentifiers
 
 // MARK: - Accounts
 
-/// Duo5MoreAccounts / Duo5MoreAccountsMany: the balance across all accounts with its history
-/// (worked out from the entries, never stored), 3M / 6M / 1Y, the + for a new account, card or
-/// investment; then the accounts: a flat list, or with many accounts a search field and the
-/// accounts folded by owner (Joint, each of you, Cash) with each group's total; the line
-/// "4 accounts · AED 48,210 · Cards show as money owed" under it. Cards flow in the boards'
-/// two balanced columns (`ColumnFlow`).
-///
-/// Picking an account (open Duo) lights its row and turns the first card into that account:
-/// its history, + Entry, Transfer out, Edit, Entries, Import and a card's installment plans;
-/// the × on it goes back to all accounts. Folded, an account opens its own Activity page.
+/// Accounts (Duo5SplitAccounts / Duo5SplitAccountsMany; folded Fold5Split, upright Up5Split):
+/// the list on the left, the details on the right.
+/// The list: All accounts (the total and how it moved over the chart's range), with many
+/// accounts a search field, then the accounts in groups (".grph": caption and the group's
+/// total), each its own glass card; credit cards are drawn as payment cards. A few accounts
+/// group by kind (Bank accounts, Investments, Cards, Cash), many by owner (Joint, each of you,
+/// Cash). "+ Add an account" adds an account, a credit card or an investment, or moves money
+/// between accounts.
+/// The details: All accounts shows the balance history (3M / 6M / 1Y) and who holds what. An
+/// account: its balance, owner, its own history, the latest entries (See all in Activity),
+/// Add entry, Transfer, Edit and Import statement. A card: its face, what's owed, Pay (in full,
+/// the minimum or another amount, each opening the keypad), its installment plans, Add entry,
+/// Edit card, Add a plan and Import statement. Touch and hold an account for Edit and Entries.
+/// Open Duo: a tap shows the item on the right (tap it again for All accounts). Folded and
+/// upright (Fold5Split): a tap opens the details in place of the list, with Back to the list.
 @MainActor
 struct AccountsView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
+    @Environment(\.halfPane) private var halfPane
     @Environment(\.accessibilityReduceMotion) private var reduce
-    /// Open Duo: the account shown in the first card (nil = all accounts).
+    /// The account whose details show (nil: All accounts).
     @State private var selected: String?
-    /// Owner groups folded shut.
-    @State private var folded: Set<String> = []
     @State private var query = ""
+    @State private var range: MSRange = .six
+    /// Folded and upright: the details are open in place of the list.
+    @State private var narrowOpen = false
+
+    private var wide: Bool { router.isWide && !halfPane }
 
     var body: some View {
         if let L = store.ledger() {
-            Page(title: "Accounts", cap: "More", route: .accounts) {
-                if L.accounts.isEmpty {
-                    AcctEmptyCard(icon: "🏦", title: "No accounts yet",
-                                  text: "Add your current account, cash, cards and savings. Balances follow from what you log.",
-                                  label: "Add an account") { router.form = .account(nil) }
-                        .rise(0)
-                } else {
-                    content(L)
+            let hist = history(L, ids: L.accounts.map(\.id))
+            if !wide && narrowOpen {
+                MSNarrowDetail(cap: "Accounts", line: detailLine(L), back: { closeDetail() }) {
+                    details(L, hist)
+                }
+                .transition(.opacity)
+            } else {
+                SplitPage(title: "Accounts", cap: "More", route: .accounts, note: MSKit.count(L.accounts.count, "account"),
+                          spacing: 0) {
+                    list(L, hist)
+                } detail: {
+                    if wide { details(L, hist) }
                 }
             }
         }
     }
 
-    private func content(_ L: Ledger) -> some View {
-        let gs = groups(L)
-        let many = isMany(L, gs)
-        return ColumnFlow {
-            topCard(L).rise(0)
-            if many {
-                SearchField(text: $query, prompt: "Search \(L.accounts.count) accounts")
-                    .accessibilityLabel("Search accounts")
-                    .rise(1)
-            }
-            listCard(L, gs, many: many).rise(2)
-            footnote(L, gs, many: many)
-        }
-    }
-
-    // MARK: First card
-
-    /// All accounts together, or (open Duo) the picked account.
-    @ViewBuilder
-    private func topCard(_ L: Ledger) -> some View {
-        if router.isWide, let id = selected, let a = L.accounts.first(where: { $0.id == id }) {
-            AcctDetail(account: a, ledger: L, showEntries: true, onClose: { pick(nil) })
-                .glassCard()
-                .id(a.id)
-                .transition(.opacity)
-        } else {
-            AcctHistory(ledger: L, ids: L.accounts.map(\.id), title: "Across all accounts", current: L.accountsTotal) {
-                AcctAddMenu(canMove: L.accounts.count > 1) { router.add(store, L) { $0.type = .transfer } }
-            }
-            .glassCard()
-            .transition(.opacity)
-        }
+    /// The balance of `ids` from the first of the range's first month to today.
+    private func history(_ L: Ledger, ids: [String]) -> MSHistory {
+        let today: Date = DateKit.date(L.todayIso)
+        let firstYm: String = DateKit.addMonths(DateKit.ym(today), -(range.months - 1))
+        let start: Date = DateKit.date(firstYm + "-01")
+        let s: (base: Double, values: [Double]) = acctSeries(L, ids: Set(ids), from: start, to: today)
+        return MSHistory(base: s.base, values: s.values, since: DateKit.monthName(firstYm),
+                         labels: msMonthLabels(today: today, months: range.months))
     }
 
     // MARK: List
 
-    /// Joint, each of you, then Cash; empty groups left out.
-    private func groups(_ L: Ledger) -> [AcctGroup] {
-        let cash = L.accounts.filter { $0.type == .cash }
-        let rest = L.accounts.filter { $0.type != .cash }
-        var out: [AcctGroup] = []
-        for w in [Who.joint, .a, .b] {
-            let list = rest.filter { $0.who == w }
-            if !list.isEmpty { out.append(AcctGroup(id: w.rawValue, name: L.name(w), accounts: list)) }
+    @ViewBuilder
+    private func list(_ L: Ledger, _ hist: MSHistory) -> some View {
+        if L.accounts.isEmpty {
+            AcctEmptyCard(icon: "🏦", title: "No accounts yet",
+                          text: "Add your current account, cash, cards and savings. Balances follow from what you log.",
+                          label: "Add an account") { router.form = .account(nil) }
+                .rise(0)
+        } else {
+            let many = isMany(L)
+            let all = groups(L, many: many)
+            let shown = filtered(all, L, many: many)
+            MSOverviewCard(cap: "All accounts", big: L.money.f(L.accountsTotal),
+                           note: overviewNote(L, hist, many: many, groups: all.count), on: selected == nil) {
+                pick(nil)
+            }
+            .rise(0)
+            if many {
+                SearchField(text: $query, prompt: "Search \(L.accounts.count) accounts")
+                    .accessibilityLabel("Search accounts")
+                    .padding(.bottom, 10)
+            }
+            ForEach(shown) { g in
+                let whole: AcctGroup = all.first { $0.id == g.id } ?? g
+                MSGroupHead(title: g.name, sum: L.money.f(groupSum(whole, L)))
+                ForEach(g.accounts) { a in item(a, L) }
+            }
+            if shown.isEmpty {
+                Text("No accounts match “\(query)”")
+                    .font(.geist(14)).foregroundStyle(Tok.sub)
+                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.bottom, 10)
+            }
+            AcctAddMenu(canMove: L.accounts.count > 1) { router.add(store, L) { $0.type = .transfer } }
+                .padding(.top, 4)
         }
-        if !cash.isEmpty { out.append(AcctGroup(id: "cash", name: "Cash", accounts: cash)) }
+    }
+
+    /// A few accounts: by kind (Bank accounts, Investments, Cards), then Cash. Many: by owner
+    /// (Joint, each of you), then Cash. Empty groups are left out.
+    private func groups(_ L: Ledger, many: Bool) -> [AcctGroup] {
+        var out: [AcctGroup] = []
+        func add(_ id: String, _ name: String, _ list: [Account]) {
+            if !list.isEmpty { out.append(AcctGroup(id: id, name: name, accounts: list)) }
+        }
+        if many {
+            let rest: [Account] = L.accounts.filter { $0.type != .cash }
+            for w in [Who.joint, .a, .b] { add(w.rawValue, L.name(w), rest.filter { $0.who == w }) }
+        } else {
+            add("bank", "Bank accounts", L.accounts.filter { $0.type == .current || $0.type == .save })
+            add("invest", "Investments", L.accounts.filter { $0.type == .invest })
+            add("cards", "Cards", L.accounts.filter { $0.type == .card })
+        }
+        add("cash", "Cash", L.accounts.filter { $0.type == .cash })
         return out
     }
 
-    /// The board shows a flat list for a few accounts and the folding owner groups (with the
-    /// search field) once there are many.
-    private func isMany(_ L: Ledger, _ gs: [AcctGroup]) -> Bool {
-        L.accounts.count > 5 && gs.count > 1
+    /// Duo5SplitAccountsMany: the search field and the owner groups once there are many accounts.
+    private func isMany(_ L: Ledger) -> Bool {
+        let owners: Int = Set(L.accounts.filter { $0.type != .cash }.map(\.who)).count
+        let cash: Int = L.accounts.contains { $0.type == .cash } ? 1 : 0
+        return L.accounts.count > 5 && owners + cash > 1
     }
 
-    private func matches(_ a: Account, _ L: Ledger) -> Bool {
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private func filtered(_ gs: [AcctGroup], _ L: Ledger, many: Bool) -> [AcctGroup] {
+        guard many && searching else { return gs }
         let q = query.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { return true }
-        let hay: [String] = [a.name, a.bank ?? "", a.last4 ?? "", a.type.label, L.name(a.who)]
-        return hay.contains { $0.localizedCaseInsensitiveContains(q) }
-    }
-
-    /// ".card" with 8 × 18 padding. Few: rows only, a hairline above each (the first too, as
-    /// on the board). Many: a ".grp" header per owner, then its rows while it's open.
-    private func listCard(_ L: Ledger, _ gs: [AcctGroup], many: Bool) -> some View {
-        let searching = many && !query.trimmingCharacters(in: .whitespaces).isEmpty
-        let shown: [AcctGroup] = gs.compactMap { g in
-            let list = searching ? g.accounts.filter { matches($0, L) } : g.accounts
+        return gs.compactMap { (g: AcctGroup) -> AcctGroup? in
+            let list: [Account] = g.accounts.filter { a in
+                let hay: [String] = [a.name, a.bank ?? "", a.last4 ?? "", a.type.label, L.name(a.who)]
+                return hay.contains { $0.localizedCaseInsensitiveContains(q) }
+            }
             return list.isEmpty ? nil : AcctGroup(id: g.id, name: g.name, accounts: list)
         }
-        return VStack(alignment: .leading, spacing: 0) {
-            if many {
-                ForEach(Array(shown.enumerated()), id: \.element.id) { gi, g in
-                    let open = searching || !folded.contains(g.id)
-                    let whole: AcctGroup = gs.first(where: { $0.id == g.id }) ?? g
-                    groupHeader(g, L, first: gi == 0, open: open, whole: whole)
-                    if open {
-                        ForEach(g.accounts) { a in accountRow(a, L) }
-                    }
-                }
-                if shown.isEmpty {
-                    Text("No accounts match “\(query)”")
-                        .font(.geist(14)).foregroundStyle(Tok.sub)
-                        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-                }
+    }
+
+    private func groupSum(_ g: AcctGroup, _ L: Ledger) -> Double {
+        g.accounts.reduce(0.0) { $0 + L.balance($1) }
+    }
+
+    /// "4 accounts · up AED 6,480 since July" (many: "11 accounts · 4 groups · …").
+    private func overviewNote(_ L: Ledger, _ hist: MSHistory, many: Bool, groups: Int) -> String {
+        var parts: [String] = [MSKit.count(L.accounts.count, "account")]
+        if many { parts.append(MSKit.count(groups, "group")) }
+        parts.append(MSKit.moved(hist.change, since: hist.since, money: L.money))
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func item(_ a: Account, _ L: Ledger) -> some View {
+        let on = selected == a.id
+        Group {
+            if a.type == .card {
+                Button { pick(a.id) } label: { cardFace(a, L, on: on) }
+                    .buttonStyle(PressStyle(scale: 0.98))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(cardSpoken(a, L))
             } else {
-                ForEach(L.accounts) { a in accountRow(a, L) }
-            }
-        }
-        .glassCard(vertical: 8, horizontal: 18)
-    }
-
-    /// ".grp": the 14pt chevron (stroke 2.6, turned down while open), the owner (15 semibold)
-    /// with "3 accounts" under it, and the group's total (15 medium). `whole` is the group
-    /// before a search narrowed it (its count and total stay the same).
-    private func groupHeader(_ g: AcctGroup, _ L: Ledger, first: Bool, open: Bool, whole: AcctGroup) -> some View {
-        let sum: Double = whole.accounts.map { L.balance($0) }.reduce(0, +)
-        let n = whole.accounts.count
-        let count = "\(n) account" + (n == 1 ? "" : "s")
-        return Button {
-            withAnimation(Motion.pick(reduce, Motion.quick)) {
-                if folded.contains(g.id) { _ = folded.remove(g.id) } else { _ = folded.insert(g.id) }
-            }
-        } label: {
-            HStack(spacing: 12) {
-                LineGlyph(name: "chevron.right", size: 14, weight: 2.6)
-                    .foregroundStyle(Tok.text)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .animation(reduce ? Motion.fade : .easeOut(duration: 0.25), value: open)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(g.name).font(.geist(15, .semibold)).foregroundStyle(Tok.text).lineLimit(1)
-                    Text(count).font(.geist(12)).foregroundStyle(Tok.sub)
+                let bal = L.balance(a)
+                Button { pick(a.id) } label: {
+                    MSItemFace(icon: acctIcon(a.type), title: a.name, sub: acctSub(a, L), amount: L.money.num(bal),
+                               amountColor: bal < 0 ? Tok.hot : Tok.text, on: on)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Text(L.money.f(sum)).font(.geist(15, .medium)).foregroundStyle(Tok.text)
-                    .lineLimit(1).fixedSize()
+                .buttonStyle(PressStyle(scale: 0.98))
             }
-            .padding(.vertical, 7)
-            .frame(minHeight: 50)
-            .overlay(alignment: .top) { if !first { Hairline() } }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.press)
-        .disabled(isSearching)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(g.name), \(count), \(L.money.f(sum))")
-        .accessibilityValue(open ? "Open" : "Folded")
-        .accessibilityHint(open ? "Folds the group" : "Shows its accounts")
-        .accessibilityAddTraits(.isButton)
-    }
-
-    /// While searching every group with a match stays open.
-    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
-
-    private func accountRow(_ a: Account, _ L: Ledger) -> some View {
-        let bal = L.balance(a)
-        let picked = router.isWide && selected == a.id
-        return Button { tap(a) } label: {
-            AcctRow(icon: acctIcon(a.type), title: a.name, sub: acctSub(a, L),
-                    amount: L.money.num(bal), hot: bal < 0, selected: picked)
-        }
-        .buttonStyle(.press)
-        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint(wide && on ? "Shows all accounts again. Touch and hold to edit it"
+                           : "Shows its details. Touch and hold to edit it")
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: a.type == .card ? 20 : 34, style: .continuous))
         .contextMenu {
             Button { router.form = .account(a) } label: { Label("Edit account", systemImage: "pencil") }
             Button { router.open(.activity(account: a.id)) } label: { Label("Entries", systemImage: "list.bullet") }
         }
-        .accessibilityHint(router.isWide
-            ? (picked ? "Shows all accounts again; touch and hold to edit it" : "Shows its balance history, with Edit and its entries")
-            : "Shows its entries, with Edit")
+        .padding(.bottom, 10)
     }
 
-    private func tap(_ a: Account) {
-        if router.isWide {
-            pick(selected == a.id ? nil : a.id)
-        } else {
-            router.open(.activity(account: a.id))
-        }
+    /// The card in the list: "Owed AED 3,150", the last four digits, "Due Dec 28 · 21% used"
+    /// and the limit used as the thin bar.
+    private func cardFace(_ a: Account, _ L: Ledger, on: Bool) -> some View {
+        let cs = L.cardState(a)
+        return MSPayCard(name: cardName(a, L), tagLabel: "Owed", tagValue: L.money.f(cs.owed), last4: a.last4 ?? "",
+                         foot: cardFoot(cs), ratio: cs.utilisation ?? 0, palette: palette(a, L), on: on)
     }
 
+    private func cardFoot(_ cs: CardPlanState) -> String {
+        var parts: [String] = []
+        if let d = cs.nextDue { parts.append("Due " + MSKit.monthDay(d)) }
+        if let u = cs.utilisation { parts.append("\(Int((u * 100).rounded()))% used") }
+        return parts.isEmpty ? "Credit card" : parts.joined(separator: " · ")
+    }
+
+    private func cardSpoken(_ a: Account, _ L: Ledger) -> String {
+        let cs = L.cardState(a)
+        var s = cardName(a, L)
+        if let l4 = a.last4, !l4.isEmpty { s += " ending \(l4)" }
+        s += ", \(L.money.f(cs.owed)) owed"
+        if let u = cs.utilisation { s += ", \(Int((u * 100).rounded()))% of the limit used" }
+        if let d = cs.nextDue { s += ", due \(MSKit.monthDay(d))" }
+        return s
+    }
+
+    /// With many accounts a card that doesn't say whose it is gets the owner in front ("Bashar · Card").
+    private func cardName(_ a: Account, _ L: Ledger) -> String {
+        guard isMany(L), a.who != .joint else { return a.name }
+        let owner = L.name(a.who)
+        return a.name.localizedCaseInsensitiveContains(owner) ? a.name : owner + " · " + a.name
+    }
+
+    /// Each card keeps its colour: green, blue, copper, violet, in the order the cards were added.
+    private func palette(_ a: Account, _ L: Ledger) -> Int {
+        L.cards.firstIndex { $0.id == a.id } ?? 0
+    }
+
+    /// Open Duo: show the item on the right (again: All accounts). Folded: open its details.
     private func pick(_ id: String?) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) { selected = id }
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            if wide {
+                selected = (id != nil && selected == id) ? nil : id
+            } else {
+                selected = id
+                narrowOpen = true
+            }
+        }
     }
 
-    /// "4 accounts · AED 48,210 · Cards show as money owed" (12pt, 4pt sides), and the way on
-    /// to Net worth.
-    private func footnote(_ L: Ledger, _ gs: [AcctGroup], many: Bool) -> some View {
-        let n = L.accounts.count
-        let head = "\(n) account\(n == 1 ? "" : "s")" + (many ? " in \(gs.count) groups" : "")
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("\(head) · \(L.money.f(L.accountsTotal)) · Cards show as money owed")
-                .font(.geist(12)).foregroundStyle(Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-            Button { router.go(.savings, .worth) } label: {
-                Text("The full picture is under Net worth").font(.geist(12, .medium)).foregroundStyle(Tok.cap)
-                    .frame(minHeight: 32).contentShape(Rectangle())
+    private func closeDetail() {
+        withAnimation(Motion.pick(reduce, Motion.quick)) { narrowOpen = false }
+    }
+
+    /// Folded: what the details show, under the page's caption.
+    private func detailLine(_ L: Ledger) -> String {
+        guard let id = selected, let a = L.accounts.first(where: { $0.id == id }) else { return "Overview" }
+        return cardOr(a, L)
+    }
+
+    // MARK: Details
+
+    @ViewBuilder
+    private func details(_ L: Ledger, _ hist: MSHistory) -> some View {
+        if !L.accounts.isEmpty {
+            let a: Account? = selected.flatMap { id in L.accounts.first { $0.id == id } }
+            MSDetailStack {
+                if let a {
+                    if a.type == .card { cardDetails(a, L) } else { accountDetails(a, L) }
+                } else {
+                    MSChartCard(title: "Balance history · all accounts", history: hist, range: $range, money: L.money)
+                        .rise(1)
+                    ownersCard(L).rise(2)
+                }
             }
-            .buttonStyle(.press)
         }
-        .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func cardOr(_ a: Account, _ L: Ledger) -> String {
+        a.type == .card ? cardName(a, L) : a.name
+    }
+
+    /// "Who holds what": Shared, then each of you, with how many accounts and their total.
+    private func ownersCard(_ L: Ledger) -> some View {
+        var rows: [(name: String, n: Int, sum: Double)] = []
+        for w in [Who.joint, .a, .b] {
+            let list: [Account] = L.accounts.filter { $0.who == w }
+            if list.isEmpty { continue }
+            rows.append((name: w == .joint ? "Shared" : L.name(w), n: list.count, sum: list.reduce(0.0) { $0 + L.balance($1) }))
+        }
+        return MSRowsCard(cap: "Who holds what") {
+            ForEach(Array(rows.enumerated()), id: \.offset) { k, r in
+                ListRow(title: r.name, sub: MSKit.count(r.n, "account"), first: k == 0, trailing: {
+                    AmountText(text: L.money.f(r.sum), color: r.sum < 0 ? Tok.hot : Tok.text)
+                })
+            }
+        }
+    }
+
+    // An account (not a card).
+
+    @ViewBuilder
+    private func accountDetails(_ a: Account, _ L: Ledger) -> some View {
+        let bal = L.balance(a)
+        let recent: [Tx] = Array(L.tx.filter { $0.acct == a.id || $0.to == a.id }.prefix(3))
+        let lead: String = (a.last4?.isEmpty == false) ? "··" + (a.last4 ?? "") : a.type.label
+        let whose: String = a.who == .joint ? "Shared by you both" : L.name(a.who) + "’s"
+        MSDetailMain(icon: acctIcon(a.type), title: a.name, sub: lead + " · " + whose, onEdit: { router.form = .account(a) },
+                     bigCap: a.type == .invest ? "Value today" : "Balance", big: L.money.f(bal),
+                     bigColor: bal < 0 ? Tok.hot : Tok.text, facts: accountFacts(a, L, recent))
+            .id(a.id)
+            .rise(0)
+        MSChartCard(title: "Over time", history: history(L, ids: [a.id]), range: $range, money: L.money)
+            .rise(1)
+        MSRowsCard(cap: "Recent", more: (label: "See all in Activity", run: { router.open(.activity(account: a.id)) })) {
+            ForEach(Array(recent.enumerated()), id: \.element.id) { k, t in recentRow(t, a, L, first: k == 0) }
+            if recent.isEmpty { MSKit.note("Nothing logged in \(a.name) yet.") }
+        }
+        .rise(2)
+        MSActions(items: [
+            MSAction("Add entry") { router.add(store, L) { $0.acct = a.id } },
+            MSAction("Transfer") { router.add(store, L) { $0.type = .transfer; $0.acct = a.id; $0.to = "" } },
+            MSAction("Edit") { router.form = .account(a) },
+            MSAction("Import statement") { router.open(.importStatement) },
+        ])
+    }
+
+    private func accountFacts(_ a: Account, _ L: Ledger, _ recent: [Tx]) -> [(String, String)] {
+        var f: [(String, String)] = [("Owner", L.name(a.who)), ("Updated", recent.first.map { dayLabel($0.date, L) } ?? "Nothing logged yet")]
+        if let g = L.gain(a) { f.append(("Gain", (g >= 0 ? "+" : "") + L.money.f(g))) }
+        if let apy = a.apy, apy > 0 { f.append(("Interest", "\(fmt(apy))% a year")) }
+        return f
+    }
+
+    private func dayLabel(_ iso: String, _ L: Ledger) -> String {
+        iso == L.todayIso ? "Today" : MSKit.monthDay(iso)
+    }
+
+    /// An entry as it moved this account: "Carrefour", "Today · Groceries", "−412" (money in, "+", mint).
+    private func recentRow(_ t: Tx, _ a: Account, _ L: Ledger, first: Bool) -> some View {
+        let d: Double = acctEffect(t, [a.id])
+        let icon: String = t.type == .transfer ? Catalog.emoji("transfer") : t.type == .income ? Catalog.emoji("income") : Catalog.emoji(t.cat)
+        let amount: String = (d > 0 ? "+" : "") + L.money.num(d)
+        return Button { router.edit(t) } label: {
+            ListRow(title: t.name, sub: dayLabel(t.date, L) + " · " + L.categoryName(t.cat), first: first) {
+                IconTile(icon: icon)
+            } trailing: {
+                AmountText(text: amount, color: d > 0 ? Tok.cap : Tok.text)
+            }
+        }
+        .buttonStyle(.press)
+        .accessibilityHint("Edits the entry")
+    }
+
+    // A credit card.
+
+    @ViewBuilder
+    private func cardDetails(_ a: Account, _ L: Ledger) -> some View {
+        let cs = L.cardState(a)
+        let name = cardName(a, L)
+        let l4: String = a.last4 ?? ""
+        let limit: Double = a.limit ?? 0
+        let limitText: String = limit > 0 ? L.money.f(limit) : "None set"
+        let use: Int = Int(((cs.utilisation ?? 0) * 100).rounded())
+        let plans: [Debt] = L.plansOnCard(a.id)
+        let bar: MSBar? = cs.utilisation.map { MSBar(ratio: $0, note: "\(use)% of the \(limitText) limit used") }
+        let facts: [(String, String)] = [("Statement due", cs.nextDue.map { MSKit.monthDay($0) } ?? "Not set"),
+                                         ("Minimum", L.money.f(cs.minDue))]
+        MSDetailMain(icon: "💳", title: l4.isEmpty ? name : "\(name) ··\(l4)",
+                     sub: limit > 0 ? "Credit card · limit \(limitText)" : "Credit card", onEdit: { router.form = .account(a) },
+                     bigCap: "Owed this statement", big: L.money.f(cs.owed), bigColor: cs.owed > 0.005 ? Tok.hot : Tok.text,
+                     bar: bar, facts: facts) {
+            MSPayCard(name: name, tagLabel: "Limit", tagValue: limitText, last4: l4,
+                      foot: a.who == .joint ? "Shared card" : L.name(a.who), ratio: cs.utilisation ?? 0,
+                      palette: palette(a, L), big: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(name)\(l4.isEmpty ? "" : " ending \(l4)"), limit \(limitText), \(use)% used")
+                .padding(.top, 14)
+        }
+        .id(a.id)
+        .rise(0)
+        payPill(a, cs, L)
+        MSRowsCard(cap: MSKit.count(plans.count, "installment plan"),
+                   more: (label: "See card entries in Activity", run: { router.open(.activity(account: a.id)) })) {
+            ForEach(Array(plans.enumerated()), id: \.element.id) { k, p in
+                PlanRowButton(plan: p, ledger: L, line: 0, topLine: k > 0)
+            }
+            if plans.isEmpty {
+                MSKit.note("Bought something in monthly installments on this card? Add it as a plan and each installment is posted here in its month.")
+            }
+        }
+        .rise(1)
+        MSActions(items: [
+            MSAction("Add entry") { router.add(store, L) { $0.acct = a.id } },
+            MSAction("Edit card") { router.form = .account(a) },
+            MSAction("Add a plan") { router.form = .cardPlan(nil, a.id) },
+            MSAction("Import statement") { router.open(.importStatement) },
+        ])
+    }
+
+    /// "Pay AED 3,150" (the board's 48pt full-width pill, ".gg" 16pt medium). Cards keep the
+    /// keypad (as Debt & cards): Pay in full, Minimum or Other amount, each opening Add entry as
+    /// a move from the everyday account to the card, the amount filled in.
+    @ViewBuilder
+    private func payPill(_ a: Account, _ cs: CardPlanState, _ L: Ledger) -> some View {
+        if cs.owedOnCard > 0.005 {
+            let text = L.money.f(cs.owedOnCard)
+            Menu {
+                Button { payCard(a, cs.owedOnCard, L) } label: { Label("Pay in full, \(text)", systemImage: "checkmark.circle") }
+                Button { payCard(a, cs.minDue, L) } label: {
+                    Label("Minimum, \(L.money.f(cs.minDue))", systemImage: "arrow.right.circle")
+                }
+                Button { payCard(a, nil, L) } label: { Label("Other amount", systemImage: "number") }
+            } label: {
+                Text("Pay \(text)").font(.geist(16, .medium)).foregroundStyle(Tok.ggText).lineLimit(1)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background { GlowFill(kind: .glass) }
+                    .contentShape(Capsule())
+            }
+            .accessibilityLabel("Pay \(a.name), \(text) on the card")
+            .accessibilityHint("Pay in full, the minimum or another amount")
+        }
+    }
+
+    /// Opens the keypad as a move from the everyday account to the card (empty for another amount).
+    private func payCard(_ a: Account, _ amount: Double?, _ L: Ledger) {
+        let from: String? = L.mainAccountId == a.id ? L.accounts.first(where: { $0.type != .card })?.id : L.mainAccountId
+        router.add(store, L) { d in
+            d.type = .transfer
+            d.acct = from ?? ""
+            d.to = a.id
+            if let amount { d.amt = EntryDraft.keypadAmount(amount) }
+            d.name = "\(a.name) payment"
+        }
     }
 }
 
@@ -228,50 +424,6 @@ private struct AcctGroup: Identifiable {
     let id: String
     let name: String
     let accounts: [Account]
-}
-
-/// An account row (".lrow" with 6pt in on the left): the 36pt glass tile, the name (15) and its
-/// line (12, soft), the balance (15 regular; owed in the warning colour). Picked: the mint wash,
-/// 14pt corners and ring, 10pt in on both sides (".lrow[aria-pressed=true]").
-private struct AcctRow: View {
-    var icon: String
-    var title: String
-    var sub: String
-    var amount: String
-    var hot: Bool
-    var selected: Bool
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let paper = scheme == .light
-        HStack(spacing: 12) {
-            IconTile(icon: icon)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.geist(15))
-                    .foregroundStyle(selected ? Color.dyn(0xFFFFFF, 0x16201B) : Tok.text).lineLimit(1)
-                if !sub.isEmpty { Text(sub).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Text(amount).font(.geist(15)).foregroundStyle(hot ? Tok.hot : Tok.text).lineLimit(1).fixedSize()
-        }
-        .padding(.vertical, 7)
-        .padding(.leading, selected ? 10 : 6)
-        .padding(.trailing, selected ? 10 : 0)
-        .frame(minHeight: 50)
-        .background {
-            if selected {
-                // Night: rgba(159,232,207,.13), inset 0 0 0 1px rgba(159,232,207,.35).
-                // Paper: rgba(27,107,82,.1), inset 0 0 0 1.5px #1B6B52.
-                let s = RoundedRectangle(cornerRadius: 14, style: .circular)
-                s.fill(paper ? Color(hex: 0x1B6B52, opacity: 0.1) : Color(hex: 0x9FE8CF, opacity: 0.13))
-                    .overlay(s.strokeBorder(paper ? Color(hex: 0x1B6B52) : Color(hex: 0x9FE8CF, opacity: 0.35), lineWidth: paper ? 1.5 : 1))
-            }
-        }
-        .overlay(alignment: .top) { if !selected { Hairline() } }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
 }
 
 private func acctIcon(_ t: AccountType) -> String {
@@ -297,7 +449,7 @@ private func acctSub(_ a: Account, _ L: Ledger) -> String {
     return parts.joined(separator: " · ")
 }
 
-/// The + in the corner of the total (".gg.rb", 44pt, the 18pt plus at stroke 2.6): a new
+/// "+ Add an account" at the end of the list (".gg" 44pt, 14pt, 18pt sides, 4pt above): a new
 /// account, credit card or investment, and Move money between accounts.
 @MainActor
 private struct AcctAddMenu: View {
@@ -314,7 +466,10 @@ private struct AcctAddMenu: View {
                 Button(action: move) { Label("Move money between accounts", systemImage: "arrow.left.arrow.right") }
             }
         } label: {
-            AcctRoundLabel(icon: "plus")
+            Text("+ Add an account").font(.geist(14, .semibold)).foregroundStyle(Tok.ggText).lineLimit(1)
+                .padding(.horizontal, 18).frame(minHeight: 44)
+                .background { GlowFill(kind: .glass) }
+                .contentShape(Capsule())
         }
         .accessibilityLabel("Add an account")
         .accessibilityHint("An account, a credit card or an investment" + (canMove ? ", or move money between accounts" : ""))
@@ -362,6 +517,636 @@ private struct AcctEmptyCard: View {
         .glassCard(padding: 18)
     }
 }
+
+// MARK: - List-and-details kit
+
+// The pieces Accounts, Net worth, Savings pots and Bills share (Duo5SplitAccounts / Networth /
+// Pots / Bills). Numbers from the boards' CSS: `.icard` (the list's cards, 14 × 16, 10 below),
+// `.grph` (group heads), `.pcard` (payment cards), the details' `.card`s, `.lrow`, `.chip`,
+// `.gg` pills and `.thin` bars.
+
+enum MSKit {
+    /// "1 account", "4 accounts".
+    static func count(_ n: Int, _ word: String) -> String { "\(n) \(word)" + (n == 1 ? "" : "s") }
+
+    /// "Dec 14", as the boards write dates.
+    static func monthDay(_ iso: String) -> String {
+        let d = Int(iso.suffix(2)) ?? 1
+        return "\(DateKit.monthName(String(iso.prefix(7)), short: true)) \(d)"
+    }
+
+    /// "up AED 6,480 since July", "down AED 120 since July" or "no change since July".
+    static func moved(_ d: Double, since: String, money: Money) -> String {
+        if abs(d) < 0.5 { return "no change since \(since)" }
+        return (d > 0 ? "up " : "down ") + money.f(abs(d)) + " since \(since)"
+    }
+
+    /// A soft 12pt line inside a list card (nothing to show yet).
+    @MainActor
+    static func note(_ s: String) -> some View {
+        Text(s).font(.geist(12)).foregroundStyle(Tok.sub)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 4).padding(.bottom, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// ".thin" track: Night rgba(255,255,255,.1), Paper rgba(22,32,27,.1).
+    static let track = Color.dyn(0xFFFFFF, 0x16201B, night: 0.1, paper: 0.1)
+}
+
+/// The chart's range (3M / 6M / 1Y). A range runs from the first of its first month: 6M in
+/// December is July to today, "since July".
+enum MSRange: String, CaseIterable, Identifiable {
+    case three = "3M", six = "6M", year = "1Y"
+    var id: String { rawValue }
+    var months: Int {
+        switch self {
+        case .three: return 3
+        case .six: return 6
+        case .year: return 12
+        }
+    }
+    var spoken: String {
+        switch self {
+        case .three: return "3 months"
+        case .six: return "6 months"
+        case .year: return "1 year"
+        }
+    }
+}
+
+/// A value over the chart's range: where it stood before the range, then each point after.
+struct MSHistory {
+    var base: Double
+    var values: [Double]
+    /// "July": the range's first month.
+    var since: String
+    var labels: [String]
+    var last: Double { values.last ?? base }
+    var change: Double { last - base }
+    var points: [Double] { [base] + values }
+}
+
+/// The list cards' face (".card.icard": 14 × 16 padding, 34pt corners, full width). Picked: a
+/// 1.5pt ring in the text colour just inside the edge (inset 0 0 0 1.5px currentColor).
+struct MSCardFace: ViewModifier {
+    var on: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.vertical, 14).padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { GlassCardBackground(radius: 34) }
+            .overlay {
+                if on {
+                    RoundedRectangle(cornerRadius: 33, style: .circular)
+                        .strokeBorder(Tok.text, lineWidth: 1.5)
+                        .padding(1)
+                        .transition(.opacity)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+    }
+}
+
+/// The list's first card, the page's summary (lit while the overview shows): a 13pt soft
+/// caption, the 28pt 600 figure (−0.02em) and a 13pt note in the caption colour, 2pt apart;
+/// 10pt below it.
+struct MSOverviewCard: View {
+    var cap: String
+    var big: String
+    var note: String
+    var noteColor: Color = Tok.cap
+    var on: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(cap).font(.geist(13)).foregroundStyle(Tok.sub2).lineLimit(1)
+                Text(big).font(.geist(28, .semibold)).tracking(em: -0.02, size: 28).foregroundStyle(Tok.text)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                if !note.isEmpty {
+                    Text(note).font(.geist(13)).foregroundStyle(noteColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .modifier(MSCardFace(on: on))
+        }
+        .buttonStyle(PressStyle(scale: 0.98))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint(on ? "" : "Shows the overview")
+        .padding(.bottom, 10)
+    }
+}
+
+/// A group's head (".grph": 6pt above, 8pt below, 4pt sides): the caption and, on the right,
+/// the group's total (12pt, soft).
+struct MSGroupHead: View {
+    var title: String
+    var sum: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Cap(title).lineLimit(1)
+            Spacer(minLength: 8)
+            if !sum.isEmpty {
+                Text(sum).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
+            }
+        }
+        .padding(.horizontal, 4).padding(.top, 6).padding(.bottom, 8)
+    }
+}
+
+/// One item as its own glass card: the 36pt tile, the 16pt name, the 12pt note 3pt under it,
+/// an optional 6pt bar 8pt under that, and the 16pt 500 figure on the right; 12pt gaps.
+struct MSItemFace: View {
+    var icon: String
+    var title: String
+    var sub: String = ""
+    var amount: String = ""
+    var amountColor: Color = Tok.text
+    var ratio: Double? = nil
+    var hot = false
+    var on = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            IconTile(icon: icon)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).font(.geist(16)).foregroundStyle(Tok.text).lineLimit(1)
+                if !sub.isEmpty {
+                    Text(sub).font(.geist(12)).foregroundStyle(hot ? Tok.hot : Tok.sub).lineLimit(1).padding(.top, 3)
+                }
+                if let ratio {
+                    MSThinBar(ratio: ratio).padding(.top, 8)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !amount.isEmpty {
+                Text(amount).font(.geist(16, .medium)).foregroundStyle(amountColor)
+                    .lineLimit(1).fixedSize()
+                    .contentTransition(.numericText())
+            }
+        }
+        .modifier(MSCardFace(on: on))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// ".thin": a 6pt (or 8pt) track with the accent bar (warm when `hot`) growing in from the left.
+struct MSThinBar: View {
+    var ratio: Double
+    var hot = false
+    var height: CGFloat = 6
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(MSKit.track)
+            if hot {
+                GrowFill(ratio: Money.pct(ratio), style: Tok.hotGradient)
+            } else {
+                GrowFill(ratio: Money.pct(ratio), style: Tok.accentGradient)
+            }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A credit card drawn as a payment card (".pcard"): 20pt corners, the card's diagonal colour
+/// (135°) with a white sheen from the top left (115°, .18 → 0 at 42%), a soft drop and a 1pt
+/// light along the top. Top: the name (14pt 600) and the tag pill ("Owed" 11pt with the
+/// amount 18pt 600). Middle: the gold chip (34 × 26) and the two network circles. Foot: the
+/// last four digits in mono (15pt, .12em) with the due date (11pt) and the 5pt limit bar.
+/// The list's card is 152pt high (14 × 16 in); `big` is the details' card: 1.586 wide to high,
+/// at most 360pt, 18 × 20 in, the digits 19pt and the chip 40 × 30. Picked: a 2pt lime ring
+/// 3pt outside the edge.
+struct MSPayCard: View {
+    var name: String
+    var tagLabel: String
+    var tagValue: String
+    var last4: String
+    var foot: String
+    var ratio: Double
+    var palette: Int
+    var big = false
+    var on = false
+
+    /// The boards' card colours: 0%, 60%, 100% along the diagonal.
+    static let palettes: [[UInt32]] = [
+        [0x2A7A62, 0x0F3A2E, 0x0A231C], [0x3E6596, 0x1B2F4D, 0x0F1A2C],
+        [0xB07650, 0x5A3420, 0x2E1A10], [0x8A72C9, 0x4A3A7E, 0x231B40],
+    ]
+    private static let ink = Color(hex: 0xF7FAF8)
+    private static let soft = Color(hex: 0xF7FAF8, opacity: 0.75)
+    private static let tagFill = Color.dyn(0xFFFFFF, 0x16201B, night: 0.08, paper: 0.07)
+
+    var body: some View {
+        let p: [UInt32] = MSPayCard.palettes[((palette % 4) + 4) % 4]
+        let face = VStack(alignment: .leading, spacing: 0) {
+            top
+            Spacer(minLength: 6)
+            middle
+            Spacer(minLength: 6)
+            bottom
+        }
+        .padding(.vertical, big ? 18 : 14).padding(.horizontal, big ? 20 : 16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background { surface(p) }
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .circular))
+        if big {
+            face.aspectRatio(1.586, contentMode: .fit)
+                .frame(maxWidth: 360, alignment: .leading)
+        } else {
+            face.frame(height: 152)
+                .overlay {
+                    if on {
+                        RoundedRectangle(cornerRadius: 24, style: .circular)
+                            .stroke(Color(hex: 0xD8F59A), lineWidth: 2)
+                            .padding(-4)
+                            .transition(.opacity)
+                    }
+                }
+        }
+    }
+
+    private var top: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(name).font(.geist(14, .semibold)).foregroundStyle(MSPayCard.ink).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(alignment: .center, spacing: 0) {
+                Text(tagLabel).font(.geist(11, .medium)).foregroundStyle(MSPayCard.soft)
+                Text(tagValue).font(.geist(18, .semibold)).foregroundStyle(MSPayCard.ink).lineLimit(1)
+                    .padding(.top, 2)
+            }
+            .fixedSize()
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(Capsule().fill(MSPayCard.tagFill))
+        }
+    }
+
+    private var middle: some View {
+        HStack(spacing: 0) {
+            let chip = RoundedRectangle(cornerRadius: 6, style: .circular)
+            chip.fill(LinearGradient(colors: [Color(hex: 0xE9D49A), Color(hex: 0xB8964F)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(chip.strokeBorder(Color.black.opacity(0.25), lineWidth: 1))
+                .frame(width: big ? 40 : 34, height: big ? 30 : 26)
+            Spacer(minLength: 0)
+            ZStack(alignment: .leading) {
+                Circle().fill(Color(hex: 0xF7FAF8, opacity: 0.55)).frame(width: 24, height: 24)
+                Circle().fill(Color(hex: 0xF7FAF8, opacity: 0.3)).frame(width: 24, height: 24).offset(x: 14)
+            }
+            .frame(width: 38, height: 24, alignment: .leading)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var bottom: some View {
+        let size: CGFloat = big ? 19 : 15
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(last4.isEmpty ? "••••" : "•••• " + last4)
+                    .font(.system(size: size, weight: .medium, design: .monospaced))
+                    .tracking(em: 0.12, size: size)
+                    .foregroundStyle(MSPayCard.ink)
+                    .lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
+                Text(foot).font(.geist(11)).foregroundStyle(MSPayCard.soft).lineLimit(1)
+            }
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color(hex: 0xF7FAF8, opacity: 0.22))
+                GrowFill(ratio: Money.pct(ratio), style: MSPayCard.ink)
+            }
+            .frame(height: 5)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func surface(_ p: [UInt32]) -> some View {
+        BoxSurface(shape: .rounded(20), shadows: [BoxShadow(Color.black.opacity(0.35), y: 10, blur: 24),
+                                                  .inner(Color.white.opacity(0.22), y: 1)]) {
+            ZStack {
+                LinearGradient(stops: [.init(color: Color(hex: p[0]), location: 0),
+                                       .init(color: Color(hex: p[1]), location: 0.6),
+                                       .init(color: Color(hex: p[2]), location: 1)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(stops: [.init(color: Color.white.opacity(0.18), location: 0),
+                                       .init(color: Color.white.opacity(0), location: 0.42)],
+                               startPoint: UnitPoint(x: 0, y: 0.27), endPoint: UnitPoint(x: 1, y: 0.73))
+            }
+        }
+    }
+}
+
+/// The details' cards, 12pt apart. (The open board has them touching, a board slip; the
+/// folded boards and the other pages keep 12.)
+struct MSDetailStack<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Folded and upright (Fold5Split / Up5Split, the details view): the details on their own in
+/// place of the list. Back (the 50pt nav-glass circle) beside the page's caption over what's
+/// open (15pt soft), 14pt above the cards; the page's padding (18 top; 16 left and 8 before the
+/// folded rail, else 18; 24 below with the rail, else 20).
+@MainActor
+struct MSNarrowDetail<Content: View>: View {
+    var cap: String
+    var line: String
+    var back: () -> Void
+    @ViewBuilder var content: Content
+    @Environment(\.barInset) private var barInset
+    @Environment(\.railShown) private var railShown
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    Button(action: back) {
+                        LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
+                            .foregroundStyle(Tok.text)
+                            .frame(width: 50, height: 50)
+                            .navGlass(radius: 25)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(PressStyle(scale: 0.94))
+                    .accessibilityLabel("Back to \(cap)")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Cap(cap)
+                        Text(line).font(.geist(15)).foregroundStyle(Tok.sub2).lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.bottom, 14)
+                content
+            }
+            .padding(.top, 18)
+            .padding(.leading, railShown ? 16 : 18)
+            .padding(.trailing, railShown ? 8 : 18)
+            .padding(.bottom, (railShown ? 24 : 20) + barInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .pageBackground()
+        .foregroundStyle(Tok.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+/// The bar under the big figure (8pt) and its 12pt note.
+struct MSBar {
+    var ratio: Double
+    var note: String
+    var hot = false
+}
+
+/// The details' first card (".card", 22pt): the tile with the name (17pt 600) and its line
+/// (12pt, 2 below), Edit (".gg" 38pt, 13pt, 14pt sides); then anything extra (a card's face);
+/// the caption (13pt soft, 16 above), the figure (32pt 600, −0.02em), the optional bar with
+/// its note, and the facts two to a row (12pt label, 15pt value; 10pt apart, 14 above).
+struct MSDetailMain<Extra: View>: View {
+    var icon: String
+    var title: String
+    var sub: String
+    var onEdit: (() -> Void)? = nil
+    var editLabel = "Edit"
+    var bigCap: String
+    var big: String
+    var bigColor: Color = Tok.text
+    var bar: MSBar? = nil
+    var facts: [(String, String)] = []
+    @ViewBuilder var extra: Extra
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                IconTile(icon: icon)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.geist(17, .semibold)).foregroundStyle(Tok.text).lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                    if !sub.isEmpty {
+                        Text(sub).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let onEdit {
+                    GlowButton(editLabel, compact: true, height: 38, fontSize: 13, hPad: 14, action: onEdit)
+                        .accessibilityLabel("\(editLabel) \(title)")
+                }
+            }
+            extra
+            Text(bigCap).font(.geist(13)).foregroundStyle(Tok.sub2).padding(.top, 16)
+            Text(big).font(.geist(32, .semibold)).tracking(em: -0.02, size: 32).foregroundStyle(bigColor)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
+            if let bar {
+                MSThinBar(ratio: bar.ratio, hot: bar.hot, height: 8).padding(.top, 8)
+                Text(bar.note).font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
+            if !facts.isEmpty {
+                MSFacts(facts: facts).padding(.top, 14)
+            }
+        }
+        .glassCard()
+    }
+}
+
+extension MSDetailMain where Extra == EmptyView {
+    init(icon: String, title: String, sub: String, onEdit: (() -> Void)? = nil, editLabel: String = "Edit",
+         bigCap: String, big: String, bigColor: Color = Tok.text, bar: MSBar? = nil, facts: [(String, String)] = []) {
+        self.init(icon: icon, title: title, sub: sub, onEdit: onEdit, editLabel: editLabel, bigCap: bigCap, big: big,
+                  bigColor: bigColor, bar: bar, facts: facts, extra: { EmptyView() })
+    }
+}
+
+/// Facts two to a row (`grid-template-columns: 1fr 1fr; gap: 10px`).
+struct MSFacts: View {
+    var facts: [(String, String)]
+
+    var body: some View {
+        let rows: [Int] = Array(stride(from: 0, to: facts.count, by: 2))
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(rows, id: \.self) { k in
+                HStack(alignment: .top, spacing: 10) {
+                    cell(facts[k])
+                    if k + 1 < facts.count {
+                        cell(facts[k + 1])
+                    } else {
+                        Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                    }
+                }
+            }
+        }
+    }
+
+    private func cell(_ f: (String, String)) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(f.0).font(.geist(12)).foregroundStyle(Tok.sub)
+            Text(f.1).font(.geist(15)).foregroundStyle(Tok.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A list card in the details (".card" 12 × 18): the caption (4pt above and below), rows
+/// (".lrow", ".sw-row") and an optional link pill (".gg" 40pt, 14pt, 16pt sides; 8 above, 4 below).
+struct MSRowsCard<Content: View>: View {
+    var cap: String
+    var more: (label: String, run: () -> Void)? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Cap(cap).padding(.vertical, 4)
+            content
+            if let more {
+                GlowButton(more.label, compact: true, height: 40, fontSize: 14, hPad: 16, action: more.run)
+                    .padding(.top, 8).padding(.bottom, 4)
+            }
+        }
+        .glassCard(vertical: 12, horizontal: 18)
+    }
+}
+
+/// A link on its own under a card (".gg" 40pt, 14pt, 16pt sides).
+struct MSLink: View {
+    var title: String
+    var action: () -> Void
+    var body: some View {
+        GlowButton(title, compact: true, height: 40, fontSize: 14, hPad: 16, action: action)
+    }
+}
+
+/// "Move money" (".card" 22pt): the label (15pt), − (".gg.rb" 40pt), the step (16pt 600, at
+/// least 80pt wide) and +; the note under it (12pt soft, 8 above).
+struct MSStepCard: View {
+    var label: String
+    var value: String
+    var note: String
+    var lessLabel: String
+    var moreLabel: String
+    var canLess = true
+    var less: () -> Void
+    var more: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text(label).font(.geist(15)).foregroundStyle(Tok.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                RoundButton(icon: "minus", label: lessLabel, size: 40, action: less)
+                    .disabled(!canLess)
+                    .opacity(canLess ? 1 : 0.42)
+                Text(value).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(minWidth: 80)
+                    .contentTransition(.opacity)
+                    .accessibilityAddTraits(.updatesFrequently)
+                RoundButton(icon: "plus", label: moreLabel, size: 40, action: more)
+            }
+            Text(note).font(.geist(12)).foregroundStyle(Tok.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+        }
+        .glassCard()
+    }
+}
+
+struct MSAction {
+    var title: String
+    var run: () -> Void
+    init(_ title: String, _ run: @escaping () -> Void) { self.title = title; self.run = run }
+}
+
+/// The actions under the details (".gg" 44pt, 14pt, 18pt sides, 8pt apart, wrapping).
+struct MSActions: View {
+    var items: [MSAction]
+    var body: some View {
+        FlowRow(spacing: 8) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, x in
+                GlowButton(x.title, compact: true, height: 44, fontSize: 14, hPad: 18, action: x.run)
+            }
+        }
+    }
+}
+
+/// A chart card (".card" 22pt): the caption, the 110pt line chart (12 below), the month labels
+/// spread edge to edge (11pt, 4 below) and the 3M / 6M / 1Y chips (36pt, 14pt, 14pt sides;
+/// 12 below).
+struct MSChartCard: View {
+    var title: String
+    var history: MSHistory
+    @Binding var range: MSRange
+    var money: Money
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Cap(title)
+            MSLineChart(values: history.points)
+                .frame(height: 110)
+                .padding(.top, 12)
+                .accessibilityElement()
+                .accessibilityLabel("\(title), \(range.spoken)")
+                .accessibilityValue("From \(money.f(history.base)) to \(money.f(history.last))")
+            HStack(spacing: 0) {
+                ForEach(Array(history.labels.enumerated()), id: \.offset) { k, l in
+                    if k > 0 { Spacer(minLength: 4) }
+                    Text(l)
+                }
+            }
+            .font(.geist(11)).foregroundStyle(Tok.sub)
+            .padding(.top, 4)
+            .accessibilityHidden(true)
+            HStack(spacing: 8) {
+                ForEach(MSRange.allCases) { r in
+                    Chip(r.rawValue, on: range == r, height: 36, fontSize: 14, hPad: 14) {
+                        withAnimation(Motion.pick(reduce, Motion.quick)) { range = r }
+                    }
+                    .accessibilityLabel(r.spoken)
+                }
+            }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Range")
+        }
+        .glassCard()
+    }
+}
+
+/// The boards' chart (`viewBox 0 0 300 96` stretched to 110pt): a 2.4pt line (mint; deep mint
+/// on Paper) over a mint fill (.35 → 0), keeping 16/96 of the height clear above and 18/96 below.
+struct MSLineChart: View {
+    var values: [Double]
+    var body: some View {
+        GeometryReader { g in
+            let pts: [CGPoint] = acctPoints(values, size: g.size, top: g.size.height * 16 / 96, bottom: g.size.height * 18 / 96)
+            ZStack {
+                acctArea(pts, height: g.size.height)
+                    .fill(LinearGradient(colors: [Color(hex: 0x9FE8CF, opacity: 0.35), Color(hex: 0x9FE8CF, opacity: 0)],
+                                         startPoint: .top, endPoint: .bottom))
+                acctLine(pts)
+                    .stroke(Color.dyn(0x9FE8CF, 0x1F7A5C), style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+            }
+        }
+    }
+}
+
+// MARK: - One account (Activity)
 
 /// One account: its balance history, + Entry, Transfer out, Edit, Entries, Import statement
 /// and, for a card, its installment plans. Accounts (open Duo, the picked account, with the ×
@@ -433,25 +1218,6 @@ struct AcctDetail: View {
     }
 }
 
-private enum AcctRange: String, CaseIterable, Identifiable {
-    case three = "3M", six = "6M", year = "1Y"
-    var id: String { rawValue }
-    var months: Int {
-        switch self {
-        case .three: return 3
-        case .six: return 6
-        case .year: return 12
-        }
-    }
-    var spoken: String {
-        switch self {
-        case .three: return "3 months"
-        case .six: return "6 months"
-        case .year: return "1 year"
-        }
-    }
-}
-
 /// The top of the board's first card: "Across all accounts" (15, soft), the balance (34
 /// semibold, −0.02em), how it moved since the range began (13, mint), the 44pt corner button;
 /// the 96pt line chart (12 below), the month labels spread edge to edge (11, 4 below) and the
@@ -463,7 +1229,7 @@ private struct AcctHistory<Corner: View>: View {
     var title: String
     var current: Double
     @ViewBuilder var corner: Corner
-    @State private var range: AcctRange = .six
+    @State private var range: MSRange = .six
 
     var body: some View {
         let L = ledger
@@ -473,7 +1239,7 @@ private struct AcctHistory<Corner: View>: View {
         let hist: (base: Double, values: [Double]) = acctSeries(L, ids: Set(ids), from: start, to: today)
         let last: Double = hist.values.last ?? current
         let change: Double = last - hist.base
-        let labels: [String] = acctMonthLabels(today: today, months: range.months)
+        let labels: [String] = msMonthLabels(today: today, months: range.months)
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -497,7 +1263,7 @@ private struct AcctHistory<Corner: View>: View {
                 .accessibilityValue("From \(L.money.f(hist.base)) to \(L.money.f(last))")
             monthRow(labels)
             HStack(spacing: 8) {
-                ForEach(AcctRange.allCases) { r in
+                ForEach(MSRange.allCases) { r in
                     Chip(r.rawValue, on: range == r, height: 36, fontSize: 14, hPad: 14) { range = r }
                         .accessibilityLabel(r.spoken)
                 }
@@ -571,7 +1337,7 @@ private func acctSeries(_ L: Ledger, ids: Set<String>, from: Date, to: Date) -> 
 }
 
 /// "Oct Nov Dec" for 3M, six months for 6M, and for 1Y "Jan Apr Jul Oct Dec" (as the board).
-private func acctMonthLabels(today: Date, months: Int) -> [String] {
+func msMonthLabels(today: Date, months: Int) -> [String] {
     let ym = DateKit.ym(today)
     let all: [String] = (0..<months).reversed().map { DateKit.monthName(DateKit.addMonths(ym, -$0), short: true) }
     if all.count <= 6 { return all }
@@ -596,7 +1362,7 @@ private struct AcctLineChart: View {
     }
 }
 
-private func acctPoints(_ values: [Double], size: CGSize) -> [CGPoint] {
+private func acctPoints(_ values: [Double], size: CGSize, top: CGFloat = 16, bottom: CGFloat = 18) -> [CGPoint] {
     guard !values.isEmpty, size.width > 0 else { return [] }
     // About 30 points (the last day always included), so the curve reads as a trend.
     let step: Int = max(1, Int((Double(values.count) / 30).rounded(.up)))
@@ -606,8 +1372,7 @@ private func acctPoints(_ values: [Double], size: CGSize) -> [CGPoint] {
     let hi: Double = picked.max() ?? 0
     let span: Double = hi - lo
     let n = picked.count
-    let top: CGFloat = 16
-    let usable: CGFloat = max(0, size.height - 34)
+    let usable: CGFloat = max(0, size.height - top - bottom)
     var pts: [CGPoint] = []
     for k in 0..<n {
         let x: CGFloat = n > 1 ? size.width * CGFloat(k) / CGFloat(n - 1) : 0

@@ -268,10 +268,14 @@ struct SettleLogRow: View {
         return "\(ledger.name(payer)) paid \(ledger.name(other)) \(ledger.money.f(amt.rounded()))"
     }
 
-    /// "Marked by Eman at 10:05 · December budget"
+    /// "Marked by Eman · November budget"; today's with the time ("Marked by Bashar at 10:05 ·
+    /// December budget"), as on Duo5WideSettle. The board's "split 50 / 50" isn't kept with a
+    /// settle-up, so the budget month stands in its place.
     private var sub: String {
-        let time: String = record.at.formatted(date: .omitted, time: .shortened)
-        return "Marked by \(ledger.name(record.by)) at \(time) · \(DateKit.monthName(record.ym)) budget"
+        let by = "Marked by \(ledger.name(record.by))"
+        let time: String = Calendar.current.isDateInToday(record.at)
+            ? " at " + record.at.formatted(date: .omitted, time: .shortened) : ""
+        return by + time + " · \(DateKit.monthName(record.ym)) budget"
     }
 
     /// "Today", "Yesterday", "Nov 30" (with the year when it isn't this year).

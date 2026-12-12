@@ -4,21 +4,24 @@ import UniformTypeIdentifiers
 
 // MARK: - Us two
 
-/// How you share money (joint pot, 50/50, by income or a custom split), settle up with its
-/// latest history, who paid for shared things, the invite code; then pay and payday, pocket
-/// money and the money-date checklist. As on Duo5MoreUstwo (+Paper); partner not joined yet
-/// as on Duo5StatesJoining.
-///
-/// Open Duo: the board's two columns (split + settle on the left; settled before, who paid and
-/// the invite code on the right) are kept exactly, so the cards the board has no place for
-/// (pay, pocket money, money date) go under them, pay and pocket money on the left, the money
-/// date on the right. Folded: one column in the board's order, then those three.
+/// How you share money, as the list-and-details page (Duo5SplitUstwo, Fold5Split, Up5Split).
+/// The list: shared this month and who owes whom, then Settle up; How you share (the split
+/// rule, pay, pocket money, the money date); Together (the invite code). The details: for the
+/// summary, what each of you paid and who paid for what; Settle up with hold to settle, Undo,
+/// the settle-up record and Full view (Settle up full width); the split rule's chips (with the
+/// custom share); each of your pay; each of your pocket money; the money-date checklist; the
+/// invite code with Copy and Share. Partner not joined yet (Duo5StatesJoining): the summary's
+/// details start with the invite and the setup steps. Folded and upright: the list, then the
+/// details under it.
 @MainActor
 struct UsTwoView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var copied = false
+    @State private var sel: UsItem?
+    @State private var jump = 0
 
     private static let splitOptions: [String] = ["One joint pot"] + Household.splitRules
 
@@ -27,69 +30,270 @@ struct UsTwoView: View {
     var body: some View {
         if let L = store.ledger() {
             let s = L.settleUp
-            Page(title: "Us two", cap: "More", route: .us) {
-                if wide {
-                    HStack(alignment: .top, spacing: 16) {
-                        VStack(alignment: .leading, spacing: 14) { leftColumn(s, L) }
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                        VStack(alignment: .leading, spacing: 14) { rightColumn(s, L) }
-                            .frame(maxWidth: .infinity, alignment: .topLeading)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 14) { oneColumn(s, L) }
+            ScrollViewReader { proxy in
+                SplitPage(title: "Us two", cap: "More", route: .us, note: "Split rule, settle up, invite", spacing: 0) {
+                    listPane(s, L)
+                } detail: {
+                    detailPane(s, L)
+                }
+                .onChange(of: jump) { _, _ in
+                    withAnimation(Motion.pick(reduce)) { proxy.scrollTo(MpAnchor.detail, anchor: .top) }
                 }
             }
         }
     }
 
-    // MARK: Arrangement
-
-    @ViewBuilder
-    private func leftColumn(_ s: SettleUp, _ L: Ledger) -> some View {
-        if !store.partnerJoined { waitingCard(L).rise(0) }
-        splitCard(s, L).rise(1)
-        if s.split { settleCard(s, L).rise(2) }
-        incomeCard(L).rise(3)
-        pocketCard(L).rise(4)
-    }
-
-    @ViewBuilder
-    private func rightColumn(_ s: SettleUp, _ L: Ledger) -> some View {
-        if !store.partnerJoined { setupCard(L).rise(0) }
-        if s.split {
-            historyCard(L).rise(1)
-            whoPaidCard(s, L).rise(2)
+    private func pick(_ item: UsItem?) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            sel = (item != nil && sel == item) ? nil : item
         }
-        if store.partnerJoined { inviteCard.rise(3) }
-        moneyDateCard(L).rise(4)
+        if !wide { jump += 1 }
+    }
+
+    // MARK: List
+
+    private func listPane(_ s: SettleUp, _ L: Ledger) -> some View {
+        let h = L.household
+        let shared: Double = (s.paid[.a] ?? 0) + (s.paid[.b] ?? 0) + (s.paid[.joint] ?? 0)
+        let note: String = !s.split ? "One joint pot, nothing to settle" : s.square ? "All square" : s.line
+        return VStack(alignment: .leading, spacing: 0) {
+            MpOverviewCard(cap: "Shared this month", big: L.money.f(shared), note: note, selected: sel == nil) { pick(nil) }
+                .rise(0)
+            MpGroupHead(title: "Settle up")
+            MpItemCard(icon: "⚖️", title: "Settle up", sub: settleSub(s, L),
+                       amount: s.split ? (s.square ? "0" : L.money.num(abs(s.owe).rounded())) : "",
+                       amountColor: s.square ? Tok.cap : Tok.text, selected: sel == .settle) { pick(.settle) }
+                .rise(1)
+            MpGroupHead(title: "How you share")
+            MpItemCard(icon: "➗", title: "Split rule", sub: splitLabel(h), selected: sel == .rule) { pick(.rule) }
+                .rise(2)
+            MpItemCard(icon: "💼", title: "Pay", sub: paySub(L), selected: sel == .pay) { pick(.pay) }
+                .rise(3)
+            MpItemCard(icon: "👛", title: "Pocket money", sub: pocketSub(L), selected: sel == .pocket) { pick(.pocket) }
+                .rise(4)
+            MpItemCard(icon: "☕", title: "Money date", sub: dateSub(L), selected: sel == .date) { pick(.date) }
+                .rise(5)
+            MpGroupHead(title: "Together")
+            MpItemCard(icon: "🔗", title: "Invite code",
+                       sub: store.partnerJoined ? "For a new phone or partner" : "Waiting for \(partnerName(L))",
+                       selected: sel == .invite) { pick(.invite) }
+                .rise(5)
+        }
+    }
+
+    private func settleSub(_ s: SettleUp, _ L: Ledger) -> String {
+        guard s.split else { return "One joint pot · nothing to settle" }
+        let last: String = L.settleHistory.first.map { "last on " + SettleLogRow.dayText($0.at) } ?? "not settled yet"
+        return "Split \(s.rule.replacingOccurrences(of: " ", with: "")) · \(last)"
+    }
+
+    /// "One joint pot", "50/50", "By income", "65/35".
+    private func splitLabel(_ h: Household) -> String {
+        let choice = splitChoice(h)
+        if choice == "Custom" {
+            let a = Int(min(100, max(0, h.splitPct ?? 50)).rounded())
+            return "\(a)/\(100 - a)"
+        }
+        return choice
+    }
+
+    private func paySub(_ L: Ledger) -> String {
+        let a: Double = L.household.incomes.filter { $0.who == .a }.reduce(0) { $0 + $1.amt }
+        let b: Double = L.household.incomes.filter { $0.who == .b }.reduce(0) { $0 + $1.amt }
+        if a <= 0 && b <= 0 { return "Set your monthly pay" }
+        return "\(L.name(.a)) \(L.money.f(a)) · \(L.name(.b)) \(L.money.f(b))"
+    }
+
+    private func pocketSub(_ L: Ledger) -> String {
+        let a: Double = L.rows.first { $0.id == "allowA" }?.avail ?? 0
+        let b: Double = L.rows.first { $0.id == "allowB" }?.avail ?? 0
+        if abs(a - b) < 0.5 { return "\(L.money.f(a)) each" }
+        return "\(L.name(.a)) \(L.money.f(a)) · \(L.name(.b)) \(L.money.f(b))"
+    }
+
+    private func dateSub(_ L: Ledger) -> String {
+        let n = Catalog.moneyDateChecks.count
+        let done = checksDone(L)
+        return done == n ? "All \(n) done for \(L.monthName)" : "\(done) of \(n) done for \(L.monthName)"
+    }
+
+    private func checksDone(_ L: Ledger) -> Int {
+        Catalog.moneyDateChecks.indices.filter { L.household.checks["\(L.ym):\($0)"] ?? false }.count
+    }
+
+    private func partnerName(_ L: Ledger) -> String {
+        store.me == .b ? L.household.nameA : L.household.nameB
+    }
+
+    // MARK: Details
+
+    private func detailPane(_ s: SettleUp, _ L: Ledger) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !wide {
+                MpDetailTitle(cap: "Us two", title: sel?.title ?? "Overview")
+            }
+            switch sel {
+            case .none: overviewDetail(s, L)
+            case .settle?: settleDetail(s, L)
+            case .rule?: ruleDetail(s, L)
+            case .pay?: payDetail(L)
+            case .pocket?: pocketDetail(L)
+            case .date?: dateDetail(L)
+            case .invite?: inviteDetail(L)
+            }
+        }
+        .id(MpAnchor.detail)
+    }
+
+    private var syncText: String {
+        if store.offline { return "offline, changes sync when you’re back" }
+        return store.syncing ? "syncing" : "synced"
     }
 
     @ViewBuilder
-    private func oneColumn(_ s: SettleUp, _ L: Ledger) -> some View {
+    private func overviewDetail(_ s: SettleUp, _ L: Ledger) -> some View {
+        let h = L.household
+        let shared: Double = (s.paid[.a] ?? 0) + (s.paid[.b] ?? 0) + (s.paid[.joint] ?? 0)
         if !store.partnerJoined {
             waitingCard(L).rise(0)
             setupCard(L).rise(0)
         }
-        splitCard(s, L).rise(1)
-        if s.split {
-            settleCard(s, L).rise(2)
-            historyCard(L).rise(3)
-            whoPaidCard(s, L).rise(4)
-        }
-        if store.partnerJoined { inviteCard.rise(5) }
-        incomeCard(L).rise(5)
-        pocketCard(L).rise(5)
-        moneyDateCard(L).rise(5)
+        MpHeadCard(icon: "🤝", title: "Us two",
+                   sub: store.partnerJoined ? "\(h.nameA) and \(h.nameB) · \(syncText)" : "\(h.nameA) · \(syncText)",
+                   bigCap: "Shared this month", big: L.money.f(shared),
+                   facts: [MpFact(label: "\(L.name(.a)) paid", value: L.money.f(s.paid[.a] ?? 0)),
+                           MpFact(label: "\(L.name(.b)) paid", value: L.money.f(s.paid[.b] ?? 0))])
+            .rise(1)
+        whoPaidCard(L).rise(2)
     }
 
-    // MARK: Split
+    /// "Who paid for what": the biggest shared categories this month and how each split
+    /// (pocket money left out).
+    private func whoPaidCard(_ L: Ledger) -> some View {
+        let rows = usShares(L)
+        return MpRowsCard(title: "Who paid for what") {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { k, r in
+                ListRow(title: r.name, sub: shareText(r, L), first: k == 0) {
+                    IconTile(icon: Catalog.emoji(r.id))
+                } trailing: {
+                    AmountText(text: L.money.num(r.total))
+                }
+            }
+            if rows.isEmpty {
+                Text("Nothing shared yet this month. Pocket money is left out.")
+                    .font(.geist(14)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 10)
+            }
+        }
+    }
+
+    /// "Bashar 60% · Eman 40%", "Eman paid all", "Joint account paid all".
+    private func shareText(_ r: UsShare, _ L: Ledger) -> String {
+        let t = max(r.total, 0.01)
+        if r.a <= 0 && r.b <= 0 { return "Joint account paid all" }
+        if r.b <= 0 && r.joint <= 0 { return "\(L.name(.a)) paid all" }
+        if r.a <= 0 && r.joint <= 0 { return "\(L.name(.b)) paid all" }
+        let pa = Int((r.a / t * 100).rounded()), pb = Int((r.b / t * 100).rounded())
+        var s = "\(L.name(.a)) \(pa)% · \(L.name(.b)) \(pb)%"
+        if r.joint > 0 { s += " · Joint \(max(0, 100 - pa - pb))%" }
+        return s
+    }
+
+    // MARK: Settle up
+
+    /// The settle-up made from here this month, while it can still be undone.
+    private func undoRecord(_ L: Ledger) -> SettleRecord? {
+        guard let r = router.settleUndo, r.ym == L.ym else { return nil }
+        return r
+    }
+
+    @ViewBuilder
+    private func settleDetail(_ s: SettleUp, _ L: Ledger) -> some View {
+        let undo = undoRecord(L)
+        let done = undo != nil
+        let amount: String = L.money.f(abs(s.owe).rounded())
+        let doneAmount: String = L.money.f(abs(undo?.amount ?? s.owe).rounded())
+        let owes: String = s.owe > 0 ? "\(L.name(.b)) owes \(L.name(.a))" : "\(L.name(.a)) owes \(L.name(.b))"
+        let last: String = L.settleHistory.first.map { SettleLogRow.dayText($0.at) } ?? "Not yet"
+        let even: Bool = !s.split || s.square || done
+        let cap: String = !s.split ? "Nothing to settle" : even ? "All square" : owes
+        MpHeadCard(icon: "⚖️", title: "Settle up", sub: s.split ? "Split \(s.rule)" : "One joint pot",
+                   bigCap: cap, big: even ? L.money.f(0) : amount, bigColor: even ? Tok.cap : Tok.text,
+                   facts: [MpFact(label: "Last settled", value: last),
+                           MpFact(label: "Rule", value: s.split ? s.rule : "One joint pot")]) {
+            Button("Full view") { router.open(.settle) }
+                .buttonStyle(FlowPillStyle(height: 38, fontSize: 13, hPad: 14))
+                .accessibilityHint("Opens Settle up across the whole screen, with every settle-up so far")
+        }
+        .rise(0)
+        if s.split && (!s.square || done) {
+            VStack(alignment: .leading, spacing: 8) {
+                HoldButton("Hold to settle \(amount)", doneTitle: "Settled \(doneAmount) · tap to undo", done: done,
+                           holdingTitle: "Keep holding", kind: .glass, full: true, voiceLabel: "Settle up", height: 48,
+                           onConfirm: { if !store.offline { router.settle(s, ym: L.ym, store) } },
+                           onUndo: { undoLatest() })
+                    .disabled(store.offline && !done)
+                    .opacity(store.offline && !done ? 0.45 : 1)
+                if store.offline {
+                    Text("Settle up waits for a connection, so you both see the same total before any money moves.")
+                        .font(.geist(12)).foregroundStyle(Tok.sub).padding(.horizontal, 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .rise(1)
+        }
+        if !s.split {
+            FlowNoteCard(icon: "🤝", title: "Nothing to settle",
+                         text: "You use one joint pot, so everything you both add lands in the same budget.",
+                         button: "Change the split rule") { pick(.rule) }
+                .rise(1)
+        }
+        recordCard(L).rise(2)
+    }
+
+    /// "Settle-up record": the latest four, each with who marked it (all of them, with Undo,
+    /// on Settle up).
+    private func recordCard(_ L: Ledger) -> some View {
+        let log = Array(L.settleHistory.prefix(4))
+        return MpRowsCard(title: "Settle-up record") {
+            ForEach(Array(log.enumerated()), id: \.element.id) { k, r in
+                ListRow(title: SettleLogRow.dayText(r.at), sub: logLine(r, L), first: k == 0, leading: {
+                    IconTile(icon: "✅")
+                })
+            }
+            if log.isEmpty {
+                Text("Nothing settled yet. Each settle-up shows here with who marked it.")
+                    .font(.geist(14)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 10)
+            }
+        }
+    }
+
+    /// "Bashar paid Eman AED 610 · marked by Eman", or "All square, nothing moved".
+    private func logLine(_ r: SettleRecord, _ L: Ledger) -> String {
+        let amt = abs(r.amount)
+        if amt < 1 { return "All square, nothing moved" }
+        let payer = r.payer
+        let other: Who = payer == .b ? .a : .b
+        return "\(L.name(payer)) paid \(L.name(other)) \(L.money.f(amt.rounded())) · marked by \(L.name(r.by))"
+    }
+
+    private func undoLatest() {
+        guard let r = router.settleUndo else { return }
+        store.undoSettle(r)
+        router.settleUndo = nil
+    }
+
+    // MARK: Split rule
 
     private func splitChoice(_ h: Household) -> String {
         if (h.splitMode ?? "One joint pot") == "One joint pot" { return "One joint pot" }
         return h.splitRule ?? "50/50"
     }
 
-    private func pick(_ choice: String, _ h: Household) {
+    private func choose(_ choice: String, _ h: Household) {
         if choice == "One joint pot" {
             store.updateHousehold(["splitMode": "One joint pot"])
         } else if choice == "Custom" {
@@ -102,6 +306,60 @@ struct UsTwoView: View {
     private func setPct(_ v: Int) {
         let x = max(0, min(100, v))
         store.updateHousehold(["splitMode": "Split shared costs", "splitRule": "Custom", "splitPct": Double(x)])
+    }
+
+    @ViewBuilder
+    private func ruleDetail(_ s: SettleUp, _ L: Ledger) -> some View {
+        let h = L.household
+        let choice = splitChoice(h)
+        MpHeadCard(icon: "➗", title: "Split rule", sub: "How shared costs divide",
+                   bigCap: "Now", big: choice == "One joint pot" ? "One pot" : s.rule)
+            .rise(0)
+        VStack(alignment: .leading, spacing: 0) {
+            Cap("Pick a rule")
+            FlowRow(spacing: 8) {
+                ForEach(Self.splitOptions, id: \.self) { o in
+                    Chip(o, on: choice == o, compact: true) { choose(o, h) }
+                }
+            }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Split rule")
+            Text(ruleNote(choice, s, L)).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 10)
+                .fixedSize(horizontal: false, vertical: true)
+            if choice == "Custom" {
+                let pct = Int(min(100, max(0, h.splitPct ?? 50)).rounded())
+                MpStepper(label: "\(L.name(.a))’s share", value: "\(pct)%",
+                          less: "Less for \(L.name(.a))", more: "More for \(L.name(.a))",
+                          canLess: pct > 0, canMore: pct < 100,
+                          onLess: { setPct(pct - 5) }, onMore: { setPct(pct + 5) })
+                    .padding(.top, 14)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(L.name(.a))’s share of shared costs")
+                    .accessibilityValue("\(pct)%. \(L.name(.b)) \(100 - pct)%")
+                    .accessibilityAdjustableAction { dir in
+                        if dir == .increment { setPct(pct + 5) } else if dir == .decrement { setPct(pct - 5) }
+                    }
+            }
+        }
+        .glassCard()
+        .rise(1)
+    }
+
+    /// What the rule means, then each of your share of this month's shared spending.
+    private func ruleNote(_ choice: String, _ s: SettleUp, _ L: Ledger) -> String {
+        let personal: Double = (s.paid[.a] ?? 0) + (s.paid[.b] ?? 0)
+        let rA: Double = shareA(s, L.household)
+        let shares = " This month: \(L.name(.a)) \(L.money.f(personal * rA)), \(L.name(.b)) \(L.money.f(personal * (1 - rA)))."
+        switch choice {
+        case "One joint pot": return "Everything shared goes through the joint account, nothing to settle."
+        case "By income":
+            return (L.income > 0 ? "Each pays in line with what they earn." : "Set your pay to split by income.") + shares
+        case "Custom":
+            let a = Int((rA * 100).rounded())
+            return "\(L.name(.a)) \(a), \(L.name(.b)) \(100 - a)." + shares
+        default: return "Half each." + shares
+        }
     }
 
     /// A's share of shared costs (0…1), as `Ledger.settleUp` works it out.
@@ -117,275 +375,135 @@ struct UsTwoView: View {
         }
     }
 
-    private var syncText: String {
-        if store.offline { return "Offline · changes sync when you’re back" }
-        return store.syncing ? "Syncing…" : "Synced"
+    // MARK: Pay
+
+    /// "Paid on day 25 · 60% of income", or a prompt when no pay is set.
+    private func payNote(_ inc: Income?, _ L: Ledger) -> String {
+        guard let inc, inc.amt > 0 else { return "Tap to set monthly pay" }
+        let share: Double = inc.amt / max(L.income, 1) * 100
+        return "Paid on day \(inc.day) · \(Int(share.rounded()))% of income"
     }
 
-    /// The two coins: B 32pt top left, E 32pt bottom right with a 2pt ring in the card colour.
-    private func coins(_ h: Household) -> some View {
-        ZStack(alignment: .topLeading) {
-            coin(h.nameA, UsTok.coinA)
-            coin(h.nameB, UsTok.coinB)
-                .overlay(Circle().strokeBorder(UsTok.coinRing, lineWidth: 2))
-                .offset(x: 14, y: 14)
+    @ViewBuilder
+    private func payDetail(_ L: Ledger) -> some View {
+        let people: [Who] = [.a, .b]
+        MpHeadCard(icon: "💼", title: "Pay", sub: "Monthly take-home pay and payday",
+                   bigCap: "Coming in each month", big: L.money.f(L.income), bigColor: Tok.cap)
+            .rise(0)
+        MpRowsCard(title: "Income coming in") {
+            ForEach(Array(people.enumerated()), id: \.offset) { k, w in
+                let inc: Income? = L.household.incomes.first(where: { $0.who == w })
+                Button { router.form = .pay(w) } label: {
+                    ListRow(title: L.name(w), sub: payNote(inc, L), first: k == 0) {
+                        IconTile(icon: "💼")
+                    } trailing: {
+                        AmountText(text: L.money.f(inc?.amt ?? 0), color: Tok.cap)
+                    }
+                }
+                .buttonStyle(PressStyle(scale: 0.98))
+                .accessibilityHint("Edits \(L.name(w))’s pay and payday")
+            }
         }
-        .frame(width: 46, height: 46, alignment: .topLeading)
-        .accessibilityHidden(true)
+        .rise(1)
     }
 
-    private func coin(_ name: String, _ color: Color) -> some View {
-        Text(String(name.trimmingCharacters(in: .whitespaces).first ?? "?").uppercased())
-            .font(.geist(13, .semibold)).foregroundStyle(UsTok.ink)
-            .frame(width: 32, height: 32)
-            .background(Circle().fill(color))
-    }
+    // MARK: Pocket money
 
-    private func splitCard(_ s: SettleUp, _ L: Ledger) -> some View {
-        let h = L.household
-        let choice = splitChoice(h)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                coins(h)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("\(h.nameA) and \(h.nameB)").font(.geist(17, .semibold)).foregroundStyle(Tok.text)
-                    Text(syncText).font(.geist(12)).foregroundStyle(Tok.sub)
+    @ViewBuilder
+    private func pocketDetail(_ L: Ledger) -> some View {
+        let ra: BudgetRow? = L.rows.first { $0.id == "allowA" }
+        let rb: BudgetRow? = L.rows.first { $0.id == "allowB" }
+        let a: Double = ra?.avail ?? 0
+        let b: Double = rb?.avail ?? 0
+        MpHeadCard(icon: "👛", title: "Pocket money", sub: "Yours to spend, no questions",
+                   bigCap: abs(a - b) < 0.5 ? "Each this month" : "This month",
+                   big: abs(a - b) < 0.5 ? L.money.f(a) : "\(L.money.f(a)) · \(L.money.f(b))",
+                   facts: [MpFact(label: "\(L.name(.a)) has left", value: leftText(ra, L)),
+                           MpFact(label: "\(L.name(.b)) has left", value: leftText(rb, L))])
+            .rise(0)
+        MpRowsCard(title: "Spent so far") {
+            ForEach(Array([ra, rb].enumerated()), id: \.offset) { k, r in
+                if let r {
+                    Button { router.form = .budget(r.id) } label: {
+                        pocketRow(r, name: r.id == "allowA" ? L.name(.a) : L.name(.b), first: k == 0, L)
+                    }
+                    .buttonStyle(PressStyle(scale: 0.98))
+                    .accessibilityHint("Changes the pocket money amount")
                 }
             }
-            .accessibilityElement(children: .combine)
-            Cap("How you split shared spending").padding(.top, 16)
-            FlowRow(spacing: 8) {
-                ForEach(Self.splitOptions, id: \.self) { o in
-                    Chip(o, on: choice == o, height: 38, hPad: 14) { pick(o, h) }
-                }
-            }
-            .padding(.top, 8)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Split rule")
-            if s.split {
-                if choice == "Custom" { customRow(h, L) }
-                sharesBlock(s, L)
-            } else {
-                Text("One joint pot. Everything you both add lands in the same budget, so there is nothing to settle.")
-                    .font(.geist(15)).foregroundStyle(UsTok.soft).lineSpacing(3.5).padding(.top, 14)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
-        .glassCard()
+        .rise(1)
+        Menu {
+            if let ra { Button(L.name(.a)) { router.form = .budget(ra.id) } }
+            if let rb { Button(L.name(.b)) { router.form = .budget(rb.id) } }
+        } label: {
+            Text("Change amount").font(.geist(14, .semibold)).foregroundStyle(GlowKind.text(.glass))
+                .padding(.horizontal, 18).frame(minHeight: 44)
+                .background { GlowFill(kind: .glass) }
+                .contentShape(Capsule())
+        }
+        .rise(2)
     }
 
-    /// Custom: A's share in steps of 5% (the board shows only the result; the stepper sets it).
-    private func customRow(_ h: Household, _ L: Ledger) -> some View {
-        let pct = Int(min(100, max(0, h.splitPct ?? 50)).rounded())
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("\(L.name(.a)) pays \(pct)%").font(.geist(15)).foregroundStyle(Tok.text)
-                Text("\(L.name(.b)) pays \(100 - pct)%").font(.geist(12)).foregroundStyle(Tok.sub)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            MoStepper(value: "\(pct)%", less: "Less for \(L.name(.a))", more: "More for \(L.name(.a))",
-                      canLess: pct > 0, canMore: pct < 100,
-                      onLess: { setPct(pct - 5) }, onMore: { setPct(pct + 5) })
-        }
-        .padding(.top, 14)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(L.name(.a))’s share of shared costs")
-        .accessibilityValue("\(pct)%. \(L.name(.b)) \(100 - pct)%")
-        .accessibilityAdjustableAction { dir in
-            if dir == .increment { setPct(pct + 5) } else if dir == .decrement { setPct(pct - 5) }
-        }
+    private func leftText(_ r: BudgetRow?, _ L: Ledger) -> String {
+        guard let r else { return L.money.f(0) }
+        return r.left < 0 ? "\(L.money.f(-r.left)) over" : L.money.f(r.left)
     }
 
-    /// "Bashar **AED 4,935**": the name regular, the amount 600.
-    private func shareText(_ name: String, _ amount: String) -> Text {
-        Text(name + " ").font(.geist(15)) + Text(amount).font(.geist(15, .semibold))
-    }
-
-    private func sharesBlock(_ s: SettleUp, _ L: Ledger) -> some View {
-        let h = L.household
-        let rA = shareA(s, h)
-        let personal: Double = (s.paid[.a] ?? 0) + (s.paid[.b] ?? 0)
-        let a = Int((rA * 100).rounded())
-        let note: String
-        switch h.splitRule ?? "50/50" {
-        case "By income": note = L.income > 0 ? "Based on take-home pay, \(a)% and \(100 - a)%." : "Set your pay below to split by income."
-        case "Custom": note = "You set \(a)% and \(100 - a)%."
-        default: note = "Shared spending split down the middle."
-        }
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline) {
-                shareText(h.nameA, L.money.f(personal * rA))
+    private func pocketRow(_ r: BudgetRow, name: String, first: Bool, _ L: Ledger) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .lastTextBaseline) {
+                Text(name).font(.geist(15)).foregroundStyle(Tok.text)
                 Spacer(minLength: 8)
-                shareText(h.nameB, L.money.f(personal * (1 - rA)))
+                Text(r.left < 0 ? "\(L.money.f(-r.left)) over" : "\(L.money.f(r.left)) left")
+                    .font(.geist(15, .medium)).foregroundStyle(r.left < 0 ? Tok.hot : Tok.text)
             }
-            .foregroundStyle(Tok.text)
-            .lineLimit(1).minimumScaleFactor(0.8)
-            Text(note + " \(L.money.f(personal)) shared from personal cards in \(L.monthName).")
-                .font(.geist(12)).foregroundStyle(Tok.sub).fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.top, 14)
-        .accessibilityElement(children: .combine)
-    }
-
-    // MARK: Settle up
-
-    /// The settle-up made from here this month, while it can still be undone.
-    private func undoRecord(_ L: Ledger) -> SettleRecord? {
-        guard let r = router.settleUndo, r.ym == L.ym else { return nil }
-        return r
-    }
-
-    private func settleCard(_ s: SettleUp, _ L: Ledger) -> some View {
-        let undo = undoRecord(L)
-        let done = undo != nil
-        let amount: String = L.money.f(abs(s.owe).rounded())
-        let doneAmount: String = L.money.f(abs(undo?.amount ?? s.owe).rounded())
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: 10) {
-                Cap("Settle up · split \(s.rule)")
-                Spacer(minLength: 8)
-                Button { router.open(.settle) } label: {
-                    Text("Full view").font(.geist(13)).foregroundStyle(Tok.cap).lineLimit(1)
-                        .frame(minHeight: 32).contentShape(Rectangle())
-                }
-                .buttonStyle(.press)
-                .accessibilityHint("Opens Settle up with every settle-up so far")
-            }
-            Text(s.line).font(.geist(20, .semibold)).foregroundStyle(Tok.text).padding(.top, 8)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(s.sub).font(.geist(14)).foregroundStyle(UsTok.soft).lineSpacing(3.5).padding(.top, 4)
-                .fixedSize(horizontal: false, vertical: true)
-            if !s.square || done {
-                HoldButton("Hold to settle \(amount)", doneTitle: "Settled \(doneAmount) · tap to undo", done: done,
-                           holdingTitle: "Keep holding", kind: .glass, full: true, voiceLabel: "Settle up", height: 48,
-                           onConfirm: { if !store.offline { router.settle(s, ym: L.ym, store) } },
-                           onUndo: { undoLatest() })
-                    .disabled(store.offline && !done)
-                    .opacity(store.offline && !done ? 0.45 : 1)
-                    .padding(.top, 12)
-                Text(store.offline ? "Settle up waits for a connection, so you both see the same total before any money moves."
-                                   : "Hold once the money has moved between you. Shared spending after this still counts.")
-                    .font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .glassCard()
-    }
-
-    private func undoLatest() {
-        guard let r = router.settleUndo else { return }
-        store.undoSettle(r)
-        router.settleUndo = nil
-    }
-
-    /// The latest settle-ups; all of them (with Undo) on Settle up, through Full view.
-    private func historyCard(_ L: Ledger) -> some View {
-        let log = Array(L.settleHistory.prefix(4))
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Settled before")
-            ForEach(log) { r in historyRow(r, L) }
-            if log.isEmpty {
-                Text("Nothing settled yet. Each settle-up shows here with who marked it.")
-                    .font(.geist(14)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 10)
-                    .overlay(alignment: .bottom) { UsRule() }
-            }
-            Text("You both see this list, and each entry says who marked it.")
-                .font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .glassCard()
-    }
-
-    /// One entry: the day (58pt, 13pt soft), then what moved (14pt) and who marked it (12pt).
-    private func historyRow(_ r: SettleRecord, _ L: Ledger) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(Self.dayText(r.at)).font(.geist(13)).foregroundStyle(Tok.sub)
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(width: 58, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Self.logTitle(r, L)).font(.geist(14)).foregroundStyle(Tok.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(Self.markedBy(r, L)).font(.geist(12)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            GlowBar(ratio: r.ratio, hot: r.left < 0 || r.ratio > 0.9).padding(.top, 8)
+            Text("\(L.money.f(r.spent)) of \(L.money.f(r.avail)) spent").font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 6)
         }
         .padding(.vertical, 10)
-        .overlay(alignment: .bottom) { UsRule() }
+        .overlay(alignment: .top) { if !first { Hairline() } }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
 
-    /// "Bashar paid Eman AED 610", or "All square, nothing moved".
-    private static func logTitle(_ r: SettleRecord, _ L: Ledger) -> String {
-        let amt = abs(r.amount)
-        if amt < 1 { return "All square, nothing moved" }
-        let payer = r.payer
-        let other: Who = payer == .b ? .a : .b
-        return "\(L.name(payer)) paid \(L.name(other)) \(L.money.f(amt.rounded()))"
-    }
+    // MARK: Money date
 
-    /// "Marked by Eman", with the time for today's ("Marked by Bashar at 10:05").
-    private static func markedBy(_ r: SettleRecord, _ L: Ledger) -> String {
-        let base = "Marked by \(L.name(r.by))"
-        guard Calendar.current.isDateInToday(r.at) else { return base }
-        return base + " at " + r.at.formatted(date: .omitted, time: .shortened)
-    }
-
-    /// "Today", "Yesterday", "Nov 30" (with the year when it isn't this year).
-    private static func dayText(_ d: Date) -> String {
-        let cal = Calendar.current
-        if cal.isDateInToday(d) { return "Today" }
-        if cal.isDateInYesterday(d) { return "Yesterday" }
-        let m = cal.component(.month, from: d)
-        let day = cal.component(.day, from: d)
-        let y = cal.component(.year, from: d)
-        let name: String = (1...12).contains(m) ? String(DateKit.months[m - 1].prefix(3)) : ""
-        let thisYear = y == cal.component(.year, from: Date())
-        return "\(name) \(day)" + (thisYear ? "" : " \(y)")
-    }
-
-    /// Who paid for shared things this month (pocket money left out).
-    private func whoPaidCard(_ s: SettleUp, _ L: Ledger) -> some View {
-        let order: [Who] = [.a, .b, .joint]
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Who paid for shared things")
-            paidBar(s).padding(.top, 12)
-            ForEach(order, id: \.self) { w in
-                HStack {
-                    Text(L.name(w) + (w == .joint ? " account" : "")).font(.geist(14)).foregroundStyle(Tok.text)
-                    Spacer(minLength: 8)
-                    Text(L.money.f(s.paid[w] ?? 0)).font(.geist(14)).foregroundStyle(UsTok.soft).lineLimit(1)
-                }
-                .padding(.vertical, 9)
-                .overlay(alignment: .bottom) { UsRule() }
-                .accessibilityElement(children: .combine)
-            }
-            Text("Pocket money is left out.").font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
-        }
-        .glassCard()
-    }
-
-    /// One 12pt bar, round ends, the shares 2pt apart: A mint, B peach, joint soft white.
-    private func paidBar(_ s: SettleUp) -> some View {
-        let parts: [(value: Double, color: Color)] = [(s.paid[.a] ?? 0, UsTok.coinA), (s.paid[.b] ?? 0, UsTok.coinB),
-                                                      (s.paid[.joint] ?? 0, UsTok.jointBar)]
-        let shown = parts.filter { $0.value > 0 }
-        let total: Double = shown.reduce(0) { $0 + $1.value }
-        return GeometryReader { g in
-            let avail: CGFloat = max(0, g.size.width - 2 * CGFloat(max(0, shown.count - 1)))
-            HStack(spacing: 2) {
-                ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
-                    Rectangle().fill(p.color).frame(width: avail * CGFloat(p.value / max(total, 1)))
-                }
+    @ViewBuilder
+    private func dateDetail(_ L: Ledger) -> some View {
+        let checks = Catalog.moneyDateChecks
+        let done = checksDone(L)
+        MpHeadCard(icon: "☕", title: "Money date", sub: "A short look at the month together",
+                   bigCap: L.monthName, big: "\(done) of \(checks.count) done", bigColor: done == checks.count ? Tok.cap : Tok.text)
+            .rise(0)
+        MpRowsCard(title: "What you look at") {
+            ForEach(Array(checks.enumerated()), id: \.offset) { k, t in
+                checkRow(key: "\(L.ym):\(k)", text: t, on: L.household.checks["\(L.ym):\(k)"] ?? false, first: k == 0)
             }
         }
-        .frame(height: 12)
-        .background { if shown.isEmpty { Capsule().fill(Tok.line) } }
-        .clipShape(Capsule())
-        .accessibilityHidden(true)
+        .rise(1)
+    }
+
+    private func checkRow(key: String, text: String, on: Bool, first: Bool) -> some View {
+        Button { store.toggleCheck(key) } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(on ? AnyShapeStyle(Tok.litGradient) : AnyShapeStyle(Color.clear))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(on ? Color.clear : Tok.stroke, lineWidth: 1.5)
+                    if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Tok.onLit) }
+                }
+                .frame(width: 24, height: 24)
+                Text(text).font(.geist(15)).foregroundStyle(on ? Tok.sub : Tok.text).strikethrough(on)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, 7)
+            .frame(minHeight: 50)
+            .overlay(alignment: .top) { if !first { Hairline() } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     // MARK: Invite
@@ -401,33 +519,31 @@ struct UsTwoView: View {
         }
     }
 
-    private var inviteCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Cap("Invite code")
-            Text(store.householdId).font(.custom("GeistMono-Medium", fixedSize: 26))
-                .tracking(em: 0.08, size: 26)
-                .foregroundStyle(Tok.text).textSelection(.enabled)
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .frame(height: 26)
-                .padding(.top, 10)
-            HStack(spacing: 8) {
-                Button { copyCode() } label: { Text(copied ? "Copied" : "Copy code") }
-                    .buttonStyle(UsPillStyle())
-                    .accessibilityLabel(copied ? "Invite code copied" : "Copy the invite code")
-                // The board's second button is "Make a new code"; the code is the household's
-                // id and can't be changed, so this slot shares the invite instead.
-                ShareLink(item: inviteText) { Text("Share") }
-                    .buttonStyle(UsPillStyle())
-                    .accessibilityLabel("Share the invite")
-            }
-            .padding(.top, 14)
+    @ViewBuilder
+    private func inviteDetail(_ L: Ledger) -> some View {
+        let h = L.household
+        let joined: String = store.partnerJoined ? "\(h.nameA), \(h.nameB)" : L.name(store.me)
+        MpHeadCard(icon: "🔗", title: "Invite code", sub: "For a new phone or partner",
+                   bigCap: "Code", big: copied ? "Copied" : store.householdId,
+                   facts: [MpFact(label: "Joined", value: joined),
+                           MpFact(label: "Works for", value: "This budget, any phone")])
+            .rise(0)
+        FlowRow(spacing: 8) {
+            Button(copied ? "Copied" : "Copy code") { copyCode() }
+                .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                .accessibilityLabel(copied ? "Invite code copied" : "Copy the invite code")
+            // The board's second button is "New code"; the code is the household's id and
+            // can't be changed, so this slot shares the invite instead.
+            ShareLink(item: inviteText) { Text("Share") }
+                .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                .accessibilityLabel("Share the invite")
         }
-        .glassCard()
+        .rise(1)
     }
 
     /// Partner not joined yet (Duo5StatesJoining): the code, what that means, Share.
     private func waitingCard(_ L: Ledger) -> some View {
-        let partner = store.me == .b ? L.household.nameA : L.household.nameB
+        let partner = partnerName(L)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 10) {
                 Cap("Waiting for \(partner)")
@@ -470,146 +586,54 @@ struct UsTwoView: View {
         }
         .glassCard(vertical: 8, horizontal: 18)
     }
+}
 
-    // MARK: Pay, pocket money, money date (not on the board: its list-card pattern)
+// MARK: - Private parts
 
-    /// "Paid on day 25 · 60% of income", or a prompt when no pay is set.
-    private func payNote(_ inc: Income?, _ L: Ledger) -> String {
-        guard let inc, inc.amt > 0 else { return "Tap to set monthly pay" }
-        let share: Double = inc.amt / max(L.income, 1) * 100
-        let pct = Int(share.rounded())
-        return "Paid on day \(inc.day) · \(pct)% of income"
-    }
+/// The items in Us two's list.
+private enum UsItem: Hashable {
+    case settle, rule, pay, pocket, date, invite
 
-    private func incomeCard(_ L: Ledger) -> some View {
-        let people: [Who] = [.a, .b]
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Income coming in").padding(.top, 10).padding(.bottom, 4)
-            ForEach(people, id: \.self) { w in
-                let inc: Income? = L.household.incomes.first(where: { $0.who == w })
-                Button { router.form = .pay(w) } label: {
-                    ListRow(title: L.name(w), sub: payNote(inc, L)) {
-                        IconTile(icon: "💼")
-                    } trailing: {
-                        AmountText(text: L.money.f(inc?.amt ?? 0), color: Tok.cap)
-                    }
-                }
-                .buttonStyle(.press)
-                .accessibilityHint("Edits \(L.name(w))’s pay and payday")
-            }
+    var title: String {
+        switch self {
+        case .settle: return "Settle up"
+        case .rule: return "Split rule"
+        case .pay: return "Pay"
+        case .pocket: return "Pocket money"
+        case .date: return "Money date"
+        case .invite: return "Invite code"
         }
-        .glassCard(vertical: 8, horizontal: 18)
-    }
-
-    private func pocketCard(_ L: Ledger) -> some View {
-        let ids: [String] = ["allowA", "allowB"]
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Pocket money").padding(.top, 10).padding(.bottom, 4)
-            ForEach(ids, id: \.self) { id in
-                if let r = L.rows.first(where: { $0.id == id }) {
-                    Button { router.form = .budget(id) } label: { pocketRow(r, name: id == "allowA" ? L.household.nameA : L.household.nameB, L) }
-                        .buttonStyle(.press)
-                        .accessibilityHint("Edits the pocket money limit")
-                }
-            }
-        }
-        .glassCard(vertical: 8, horizontal: 18)
-    }
-
-    private func pocketRow(_ r: BudgetRow, name: String, _ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .lastTextBaseline) {
-                Text(name).font(.geist(15)).foregroundStyle(Tok.text)
-                Spacer(minLength: 8)
-                Text(r.left < 0 ? "\(L.money.f(-r.left)) over" : "\(L.money.f(r.left)) left")
-                    .font(.geist(15, .medium)).foregroundStyle(r.left < 0 ? Tok.hot : Tok.text)
-            }
-            GlowBar(ratio: r.ratio, hot: r.left < 0 || r.ratio > 0.9).padding(.top, 8)
-            Text("\(L.money.f(r.spent)) of \(L.money.f(r.avail)) spent").font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 6)
-        }
-        .padding(.vertical, 10)
-        .overlay(alignment: .top) { Hairline() }
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-
-    private func moneyDateCard(_ L: Ledger) -> some View {
-        let checks = Catalog.moneyDateChecks
-        let done = checks.indices.filter { L.household.checks["\(L.ym):\($0)"] ?? false }.count
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Money date · \(done) of \(checks.count) done").padding(.top, 10).padding(.bottom, 4)
-            ForEach(Array(checks.enumerated()), id: \.offset) { k, t in
-                checkRow(key: "\(L.ym):\(k)", text: t, on: L.household.checks["\(L.ym):\(k)"] ?? false)
-            }
-        }
-        .glassCard(vertical: 8, horizontal: 18)
-    }
-
-    private func checkRow(key: String, text: String, on: Bool) -> some View {
-        Button { store.toggleCheck(key) } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(on ? AnyShapeStyle(Tok.litGradient) : AnyShapeStyle(Color.clear))
-                    RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(on ? Color.clear : Tok.stroke, lineWidth: 1.5)
-                    if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Tok.onLit) }
-                }
-                .frame(width: 24, height: 24)
-                Text(text).font(.geist(15)).foregroundStyle(on ? Tok.sub : Tok.text).strikethrough(on)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 7)
-            .frame(minHeight: 50)
-            .overlay(alignment: .top) { Hairline() }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.press)
-        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
-// MARK: - Private look
+/// One category's shared spending this month by who paid.
+private struct UsShare: Identifiable {
+    let id: String
+    let name: String
+    var a: Double = 0
+    var b: Double = 0
+    var joint: Double = 0
+    var total: Double { a + b + joint }
+}
 
-/// Colours the Us two board sets inline (the same in Night and Paper unless two are given).
+/// The four categories with the most shared spending this month (pocket money left out).
+@MainActor
+private func usShares(_ L: Ledger) -> [UsShare] {
+    var by: [String: UsShare] = [:]
+    for t in L.monthExpenses where !Catalog.isPocketMoney(t.cat) {
+        var s = by[t.cat] ?? UsShare(id: t.cat, name: L.categoryName(t.cat))
+        switch t.who {
+        case .a: s.a += t.amt
+        case .b: s.b += t.amt
+        case .joint: s.joint += t.amt
+        }
+        by[t.cat] = s
+    }
+    return Array(by.values.sorted { $0.total > $1.total }.prefix(4))
+}
+
+/// Colours the Us two boards set inline (the same in Night and Paper unless two are given).
 private enum UsTok {
-    /// The coins and the who-paid bar: #C8F3E1 and #F7C9B8 with #08110D letters.
-    static let coinA = Color(hex: 0xC8F3E1)
-    static let coinB = Color(hex: 0xF7C9B8)
-    static let ink = Color(hex: 0x08110D)
-    /// The ring on the second coin (--k10).
-    static let coinRing = Color.dyn(0x1B201E, 0xF4F2EA)
     /// Body text on the cards (--k11).
     static let soft = Color.dyn(0xBAC3BE, 0x46504A)
-    /// The rule under each history and who-paid row (--k12).
-    static let rowLine = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.084)
-    /// The joint share of the bar (--k13).
-    static let jointBar = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.3, paper: 0.92)
-}
-
-/// The 1pt rule under a history or who-paid row.
-private struct UsRule: View {
-    var body: some View { Rectangle().fill(UsTok.rowLine).frame(height: 1) }
-}
-
-/// The invite card's glass pills (".gg": 42pt, 14pt semibold, 16pt sides).
-private struct UsPillStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        UsPill(configuration: configuration)
-    }
-
-    private struct UsPill: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.accessibilityReduceMotion) private var reduce
-        var body: some View {
-            configuration.label
-                .font(.geist(14, .semibold)).lineLimit(1)
-                .foregroundStyle(GlowKind.text(.glass))
-                .padding(.horizontal, 16)
-                .frame(minHeight: 42)
-                .background { GlowFill(kind: .glass) }
-                .contentShape(Capsule())
-                .scaleEffect(configuration.isPressed && !reduce ? 0.96 : 1)
-                .animation(reduce ? Motion.fade : Motion.press, value: configuration.isPressed)
-        }
-    }
 }

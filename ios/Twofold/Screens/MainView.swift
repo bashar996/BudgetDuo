@@ -1,10 +1,16 @@
 import SwiftUI
 
-/// The app's frame. Open Duo, iPad and wide windows (700pt and up): a tab's first page sits in
-/// the right half beside the still Overview scene (left half), pages opened on top span the
-/// width, and the rail sits in the phone's side strip. Folded, upright and ordinary iPhones:
-/// the pages fill the screen with the glass bottom bar. Each tab keeps its own stack of pages (in the
-/// router), so switching tabs and back returns to where you were.
+/// The app's frame, in one of three postures by window width (`ShellPosture`):
+/// - open (700pt and up: the open Duo, iPad, wide windows): a tab's first page sits in the
+///   right half beside the still Overview scene (left half), pages opened on top span the
+///   width, and the slim rail sits in the phone's side strip.
+/// - folded (under 560pt: the folded Duo and every ordinary iPhone in portrait): the same slim
+///   rail on the right of the screen (Cover5, Fold5*), pages fill the rest, Back is at the top
+///   of the rail, Log spending floats over the bottom of the page.
+/// - upright (560–700pt: the Duo held upright, Up5*): pages fill the screen over the glass
+///   bottom bar with names; Back is at the top left of the page.
+/// Each tab keeps its own stack of pages (in the router), so switching tabs and back returns to
+/// where you were.
 @MainActor
 struct MainView: View {
     @Environment(HouseholdStore.self) private var store
@@ -17,8 +23,9 @@ struct MainView: View {
     var body: some View {
         @Bindable var router = router
         GeometryReader { geo in
-            let wide = geo.size.width >= 700
-            shell(wide: wide, height: geo.size.height, homeIndicator: geo.safeAreaInsets.bottom > 0,
+            let posture = ShellPosture.of(width: geo.size.width)
+            let wide = posture == .open
+            shell(posture: posture, height: geo.size.height, homeIndicator: geo.safeAreaInsets.bottom > 0,
                   strip: geo.safeAreaInsets.trailing,
                   half: (geo.size.width + max(geo.safeAreaInsets.trailing, 72) + geo.safeAreaInsets.leading) / 2 - geo.safeAreaInsets.leading)
                 .onAppear {
@@ -59,55 +66,101 @@ struct MainView: View {
     private var showsLogPill: Bool { !(router.tab == .today && router.path.isEmpty) }
 
     @ViewBuilder
-    private func shell(wide: Bool, height: CGFloat, homeIndicator: Bool, strip: CGFloat, half: CGFloat) -> some View {
-        if wide {
-            // The rail lives in the phone's own side strip (on the open Duo, the column under
-            // the clock and status icons, where the system tab bar used to sit), not on top of
-            // the app. Pages only give up whatever the rail needs beyond that strip (on iPad,
-            // with no strip, the rail's full width).
-            let railWidth: CGFloat = 72
-            let extra = max(0, railWidth - strip)
-            // A tab's first page: the still scene on the left half (the same on every tab, so it
-            // stays put when you switch), the tab in the right half, each scrolling on its own.
-            // Pages opened on top span the width.
-            let scene = router.path.isEmpty
-            HStack(spacing: 0) {
-                if scene {
-                    OverviewScene()
-                        .frame(width: max(300, half))
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-                ShellTabContent()
-                    .frame(maxWidth: .infinity)
-            }
-            .animation(Motion.pick(reduce), value: scene)
-                .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
-                .safeAreaPadding(.trailing, extra)
-                .overlay(alignment: .bottomTrailing) { ShellToasts(wide: true).padding(.trailing, extra) }
-                .environment(\.barInset, 0)
-                .overlay(alignment: .trailing) {
-                    // In the phone's strip the clock and battery sit at the top (about 104pt), so
-                    // the rail starts under them (elsewhere 14pt down, as on the board) and ends
-                    // 14pt above the bottom. When the strip is short the rail drops the days
-                    // ring, then the streak (ShellRail decides).
-                    let clear: CGFloat = strip > 0 ? 104 : 14
-                    ShellRail(offline: offlineShown)
-                        .padding(.top, clear)
-                        .padding(.bottom, 14)
-                        .frame(width: max(strip, railWidth))
-                        .frame(maxHeight: .infinity)
-                        .ignoresSafeArea(.container, edges: .trailing)
-                }
-        } else {
-            let pill = showsLogPill
-            ShellTabContent()
-                .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
-                .environment(\.barInset, ShellBottom.inset(pill: pill, homeIndicator: homeIndicator))
-                .overlay(alignment: .bottom) {
-                    ShellBottom(showPill: pill, homeIndicator: homeIndicator)
-                        .ignoresSafeArea(.keyboard, edges: .bottom)
-                }
+    private func shell(posture: ShellPosture, height: CGFloat, homeIndicator: Bool, strip: CGFloat, half: CGFloat) -> some View {
+        switch posture {
+        case .open:
+            openShell(strip: strip, half: half)
+        case .folded:
+            foldedShell(homeIndicator: homeIndicator)
+        case .upright:
+            uprightShell(homeIndicator: homeIndicator)
         }
+    }
+
+    /// Open: the still scene, the tab and the rail in the side strip.
+    @ViewBuilder
+    private func openShell(strip: CGFloat, half: CGFloat) -> some View {
+        // The rail lives in the phone's own side strip (on the open Duo, the column under
+        // the clock and status icons, where the system tab bar used to sit), not on top of
+        // the app. Pages only give up whatever the rail needs beyond that strip (on iPad,
+        // with no strip, the rail's full width).
+        let railWidth: CGFloat = 72
+        let extra = max(0, railWidth - strip)
+        // A tab's first page: the still scene on the left half (the same on every tab, so it
+        // stays put when you switch), the tab in the right half, each scrolling on its own.
+        // Pages opened on top span the width, and so does Budget's first page (Bud5Blend: its
+        // own header across both halves, the plan up to the hinge, the details on the right).
+        let scene = router.path.isEmpty && ShellTabStack.besideScene(router.tab)
+        HStack(spacing: 0) {
+            if scene {
+                OverviewScene()
+                    .frame(width: max(300, half))
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+            ShellTabContent()
+                .frame(maxWidth: .infinity)
+        }
+        .animation(Motion.pick(reduce), value: scene)
+            .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
+            .safeAreaPadding(.trailing, extra)
+            .overlay(alignment: .bottomTrailing) { ShellToasts(wide: true).padding(.trailing, extra) }
+            .environment(\.barInset, 0)
+            .overlay(alignment: .trailing) {
+                // In the phone's strip the clock and battery sit at the top (about 104pt), so
+                // the rail starts under them (elsewhere 14pt down, as on the board) and ends
+                // 14pt above the bottom. When the strip is short the rail drops the days
+                // ring, then the streak (ShellRail decides).
+                let clear: CGFloat = strip > 0 ? 104 : 14
+                ShellRail(offline: offlineShown)
+                    .padding(.top, clear)
+                    .padding(.bottom, 14)
+                    .frame(width: max(strip, railWidth))
+                    .frame(maxHeight: .infinity)
+                    .ignoresSafeArea(.container, edges: .trailing)
+            }
+    }
+
+    /// Folded (Cover5, Fold5*) and ordinary iPhones: the pages give up the rail's 72pt on the
+    /// right (64pt rail, 8pt to the edge) as safe area, so their backgrounds still run on behind
+    /// the rail. The rail runs from 14pt under the top of the safe area to 14pt above its bottom
+    /// (2pt over a home indicator). Pages have no Back of their own (`railShown`); Log spending
+    /// and the toasts float over the bottom of the page, left of the rail.
+    @ViewBuilder
+    private func foldedShell(homeIndicator: Bool) -> some View {
+        let pill = showsLogPill
+        ShellTabContent()
+            .environment(\.barInset, ShellFoldedBottom.inset(pill: pill, homeIndicator: homeIndicator))
+            .environment(\.railShown, true)
+            .overlay(alignment: .bottom) {
+                ShellFoldedBottom(showPill: pill, homeIndicator: homeIndicator)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
+            .safeAreaPadding(.trailing, ShellRail.foldedReserve)
+            .overlay(alignment: .trailing) {
+                ShellRail(offline: offlineShown, folded: true)
+                    .padding(.top, 14)
+                    .padding(.bottom, homeIndicator ? 2 : 14)
+                    .padding(.trailing, ShellRail.foldedReserve - 64)
+                    .frame(maxHeight: .infinity)
+                    .ignoresSafeArea(.container, edges: .trailing)
+                    // The keyboard (a search field, a name) slides over the rail's foot rather
+                    // than squeezing it.
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+            }
+    }
+
+    /// Upright (Up5*): the page over the glass bottom bar with names.
+    @ViewBuilder
+    private func uprightShell(homeIndicator: Bool) -> some View {
+        let pill = showsLogPill
+        ShellTabContent()
+            .safeAreaInset(edge: .top, spacing: 0) { ShellBanners(offline: offlineShown) }
+            .environment(\.barInset, ShellBottom.inset(pill: pill, homeIndicator: homeIndicator))
+            .overlay(alignment: .bottom) {
+                ShellBottom(showPill: pill, homeIndicator: homeIndicator)
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
+            }
     }
 }
 
@@ -134,12 +187,17 @@ private struct ShellTabStack: View {
     let tab: AppTab
     @Environment(Router.self) private var router
 
+    /// On the open Duo, this tab's first page sits in the right half beside the still scene.
+    /// Every tab but Budget, whose blend (Bud5Blend) takes the whole width beside the rail.
+    static func besideScene(_ tab: AppTab) -> Bool { tab != .budget }
+
     var body: some View {
         NavigationStack(path: Binding(get: { router.paths[tab] ?? [] }, set: { router.paths[tab] = $0 })) {
             // On the open Duo a tab's first page sits in the right half beside the still scene,
-            // so it lays out as one column; pages opened on top of it span the width.
+            // so it lays out as one column (Budget's spans the width); pages opened on top of it
+            // span the width.
             root
-                .environment(\.halfPane, router.isWide)
+                .environment(\.halfPane, router.isWide && ShellTabStack.besideScene(tab))
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
     }
@@ -173,6 +231,7 @@ struct RouteView: View {
         case .loan(let id): LoanPage(id: id)
         case .pots: PotsView()
         case .worth: NetWorthView()
+        case .debtJars: DebtView(jars: true)
         }
     }
 }

@@ -9,14 +9,21 @@ import UIKit
 /// categories, who and the account scroll in between, and the keypad and Save are pinned at
 /// the bottom, so Save is never pushed off, even on an iPhone SE. While the name is being
 /// typed the keypad steps aside, so the system keyboard never covers Save.
+/// Save saves the entry and closes the screen (the owner kept "after Save, the keypad closes"
+/// on the Compare board); VoiceOver hears "Saved AED 64 to Dining out".
 @MainActor
 struct AddEntryView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.colorScheme) private var scheme
     @State private var d: EntryDraft
     @State private var confirmDelete = false
+    /// "Saved AED 64 to Dining out" in the status pill, for 2.6s after a save.
+    @State private var savedNote: String?
+    /// Counts saves that keep the screen open: plays Save's burst and a success tap.
+    @State private var saves = 0
     /// "All" categories (24 or more categories): the board's sheet inside the left half on the
     /// open Duo, a system sheet on a phone.
     @State private var allCategories = false
@@ -59,6 +66,13 @@ struct AddEntryView: View {
         }
         .overlayPreferenceValue(AddDateAnchor.self) { a in datePopover(a) }
         .sensoryFeedback(.impact(weight: .light), trigger: d.amt)
+        .sensoryFeedback(.success, trigger: saves)
+        .task(id: saves) {
+            guard saves > 0 else { return }
+            do { try await Task.sleep(for: .seconds(2.6)) } catch { return }
+            savedNote = nil
+        }
+        .animation(Motion.pick(reduce, Motion.quick), value: savedNote)
         .animation(Motion.pick(reduce, Motion.quick), value: naming)
         .animation(Motion.pick(reduce, Motion.quick), value: dateOpen)
         .animation(Motion.pick(reduce, Motion.quick), value: d.error)
@@ -180,9 +194,13 @@ struct AddEntryView: View {
     }
 
     /// Folded / phone: one column. Top fixed, the middle scrolls, keypad and Save pinned.
+    /// The board's own key size off the open Duo (`.key`: 56pt, 24pt digits, 10 apart), 48pt
+    /// on short screens; the board's 132pt amount screen when there's room for it (800pt and
+    /// up), else a shorter one, so the categories, Who and Paid from keep some room between.
     private func narrow(_ L: Ledger, _ geo: GeometryProxy) -> some View {
-        let compact = geo.size.height < 760
-        let keyH: CGFloat = compact ? 48 : 56
+        let compact = geo.size.height < 800
+        let shortKeys = geo.size.height < 700
+        let keyH: CGFloat = shortKeys ? 48 : 56
         // Where the name field's top lands, so the pedestal sits behind it as on the board (232).
         let fieldTop: CGFloat = compact ? 172 : 214
         return VStack(spacing: 0) {
@@ -206,9 +224,9 @@ struct AddEntryView: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.immediately)
             .frame(maxHeight: .infinity)
-            VStack(spacing: compact ? 10 : 14) {
+            VStack(spacing: shortKeys ? 10 : 14) {
                 if !naming {
-                    keypad(keyH: keyH, font: compact ? 24 : 26, gap: compact ? 8 : 10)
+                    keypad(keyH: keyH, font: 24, gap: shortKeys ? 8 : 10)
                         .transition(.opacity)
                 }
                 saveButton(L)
@@ -445,11 +463,19 @@ struct AddEntryView: View {
             .accessibilityLabel(d.type == .expense ? "What was it?" : placeholder)
     }
 
-    /// Errors show in the board's status pill (where it says "Saved").
+    /// The board's status pill (`.pill`, 10 × 18, 14pt): "Saved AED 64 to Dining out" after a
+    /// save, or what's missing (in the warm colour).
     @ViewBuilder
     private var errorPill: some View {
         if !d.error.isEmpty {
             Text(d.error).font(.geist(14, .medium)).foregroundStyle(Tok.hot)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 18).padding(.vertical, 10)
+                .background { AddPillFill(shape: Capsule()) }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+                .accessibilityAddTraits(.updatesFrequently)
+        } else if let savedNote {
+            Text(savedNote).font(.geist(14)).foregroundStyle(Tok.text)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 18).padding(.vertical, 10)
                 .background { AddPillFill(shape: Capsule()) }
@@ -498,9 +524,10 @@ struct AddEntryView: View {
         }
     }
 
-    /// Income has no budget category: the one lit "Income" tile says so in the board's grid.
+    /// Income has no budget category: the one lit "Income" tile says so in the board's grid
+    /// (16pt from the caption, as the expense grid sits under its 16pt header row).
     private var incomeSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 16) {
             Cap("Category")
             LazyVGrid(columns: AddEntryView.grid6, spacing: 12) {
                 AddTile(icon: Catalog.emoji("income"), name: "Income", on: true) {}
@@ -548,7 +575,7 @@ struct AddEntryView: View {
     /// Move: where the money goes, in the place the categories take for an expense.
     private func moveToSection(_ L: Ledger) -> some View {
         let dests = L.accounts.filter { $0.id != d.acct }
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 10) {
             Cap("To")
             if dests.isEmpty {
                 Text("Add a second account to move money between them.").font(.geist(13)).foregroundStyle(Tok.sub)
@@ -575,8 +602,9 @@ struct AddEntryView: View {
 
     // MARK: Who, account
 
+    /// "Who" (cap), 16pt, the three chips (Duo5Add: 22 → 50).
     private func whoSection(_ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
+        VStack(alignment: .leading, spacing: 16) {
             Cap("Who")
             HStack(spacing: 8) {
                 ForEach([Who.a, .b, .joint]) { w in
@@ -590,8 +618,9 @@ struct AddEntryView: View {
 
     @ViewBuilder
     private func accountSection(_ L: Ledger) -> some View {
+        // "Paid from" (cap), 10pt, the chips (Duo5Add: 112 → 134).
         if L.accounts.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Cap("Paid from")
                 GlowButton("Add an account first", icon: "plus", compact: true) {
                     dismiss()
@@ -601,7 +630,7 @@ struct AddEntryView: View {
         } else if pot != nil {
             let liquid = L.accounts.filter { $0.type == .current || $0.type == .cash }
             let out = d.potDir == .out
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Cap(out ? "Into" : "From")
                 accountChips(L, options: liquid, selected: out ? d.to : d.acct, purpose: .pot) { id in
                     if out { d.to = id } else { d.acct = id }
@@ -609,7 +638,7 @@ struct AddEntryView: View {
                 }
             }
         } else if d.type == .transfer {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Cap("From")
                 accountChips(L, options: L.accounts, selected: d.acct, purpose: .from) { id in
                     d.acct = id; d.error = ""
@@ -617,7 +646,7 @@ struct AddEntryView: View {
                 }
             }
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 Cap(d.type == .income ? "Paid into" : "Paid from")
                 accountChips(L, options: L.accounts.filter { $0.type != .invest }, selected: d.acct, purpose: .paidFrom) { id in
                     d.acct = id; d.error = ""
@@ -711,6 +740,7 @@ struct AddEntryView: View {
             .buttonStyle(AddSaveStyle())
             .disabled(!has)
             .glowPulse(has)
+            .glowBurst(trigger: saves, paper: scheme == .light, reduceMotion: reduce)
     }
 
     private func key(_ k: String) {
@@ -751,7 +781,21 @@ struct AddEntryView: View {
                    debtId: d.type == .expense ? d.debtId : nil, debtPart: d.type == .expense ? d.debtPart : nil,
                    importId: existing?.importId, source: existing?.source)
         store.save(t)
+        // After Save the keypad closes, for every entry (the owner's decision on the Compare
+        // board: "after Save, the keypad closes (keep current)"), rather than the board's
+        // stay-open-and-clear prototype.
+        AccessibilityNotification.Announcement("Saved \(L.money.f(amt)) to \(savedTarget(t, L))").post()
         dismiss()
+    }
+
+    /// Where the money went, for "Saved AED 64 to …": the category, the account income went
+    /// into, or the account money moved to.
+    private func savedTarget(_ t: Tx, _ L: Ledger) -> String {
+        switch t.type {
+        case .expense: return L.categoryName(t.cat)
+        case .income: return L.accountName(t.acct)
+        case .transfer: return L.accountName(t.to ?? "")
+        }
     }
 
     // MARK: All categories / all accounts
@@ -1144,14 +1188,10 @@ private struct AddLCDGlass: View {
     }
 }
 
-/// The board sets the digits in Geist Mono 500. The app bundles Geist only, so until
-/// GeistMono-Medium is missing it falls back to Geist Medium with tabular figures.
+/// The board sets the digits in Geist Mono 500 (`font: 500 66px/1 'Geist Mono'`), bundled
+/// with the app (its zero has the slash the board shows).
 private enum AddLCDFont {
-    static let mono: String? = ["GeistMono-Medium", "GeistMono-Regular"].first { UIFont(name: $0, size: 12) != nil }
-    static func font(_ s: CGFloat) -> Font {
-        if let mono { return .custom(mono, fixedSize: s) }
-        return Font.custom(GeistWeight.medium.rawValue, fixedSize: s).monospacedDigit()
-    }
+    static func font(_ s: CGFloat) -> Font { .geistMono(s, .medium) }
 }
 
 // MARK: - Chips, tiles, keys, buttons

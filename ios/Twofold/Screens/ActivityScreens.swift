@@ -4,20 +4,23 @@ import UniformTypeIdentifiers
 
 // MARK: - Activity
 
-/// Every entry of a budget month (Duo5MoreActivity / Fold5MoreActivity / Up5MoreActivity).
-/// Open Duo: the boards' two flowing columns: search, the who chips, the count line (with
-/// Import), then a card per day. Folded: the search card with Import, one list card, and the
-/// count line under it. The count line is a sentence whose words work: the month opens the
-/// month menu (previous / next / any month), "category", "account", "amount" (and "person"
-/// folded) open their filters, and "Export CSV" shares the entries shown. Tap an entry to
-/// edit it; touch and hold for Edit and Delete (with Undo). Opened for one account
-/// (Accounts), it starts filtered to it with the account's card above the days.
+/// Every entry of a budget month, as the list-and-details page (Duo5SplitActivity, Fold5Split,
+/// Up5Split). The list: the month's summary card, the search, then a glass card per entry under
+/// each day ("Today −AED 371"), and + Add an entry. The details: for the summary, the month
+/// (spent, came in, how many), who to show (All, each of you, Joint), the filters (category,
+/// account, amount and the month, each a menu on its chip), the biggest entries, Import a
+/// statement and Export CSV; for an entry, what it was, who, the account, the category, whether
+/// it's shared, the same place before, then Edit, Split it and Delete. An entry card can also be
+/// touched and held for Edit and Delete (with Undo). Opened for one account (Accounts), it starts
+/// filtered to that account. Folded and upright: the list, then the details under it (picking an
+/// item scrolls down to them).
 @MainActor
 struct ActivityView: View {
     var account: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var query = ""
     @State private var who: Who?
     @State private var acct: String?
@@ -26,6 +29,10 @@ struct ActivityView: View {
     /// The budget month shown (its key, "yyyy-MM"; see `Period`).
     @State private var month = DateKit.ym(Date())
     @State private var seeded = false
+    /// The entry whose details show (nil: the month).
+    @State private var sel: String?
+    /// Folded: bumped on each pick, to scroll down to the details.
+    @State private var jump = 0
 
     init(account: String? = nil) {
         self.account = account
@@ -35,19 +42,19 @@ struct ActivityView: View {
 
     var body: some View {
         if let L = store.ledger() {
-            let shown = Period(key: month, start: L.cycleStart)
-            let total = L.tx.filter { shown.contains($0.date) }.count
-            let list = filtered(L, shown)
-            Page(title: "Activity", cap: "More", route: .activity(account: account), spacing: wide ? 14 : 12) {
-                if L.tx.isEmpty {
-                    ColumnFlow {
-                        accountCard(L)
-                        emptyCard.rise(0)
-                    }
-                } else if wide {
-                    wideLayout(L, shown, list, total)
-                } else {
-                    foldedLayout(L, shown, list, total)
+            let p = Period(key: month, start: L.cycleStart)
+            let inMonth: [Tx] = L.tx.filter { p.contains($0.date) && (acct == nil || $0.acct == acct || $0.to == acct) }
+            let list = filtered(L, p)
+            let picked: Tx? = sel.flatMap { id in L.tx.first { $0.id == id } }
+            ScrollViewReader { proxy in
+                SplitPage(title: "Activity", cap: "More", route: .activity(account: account),
+                          note: headNote(L, p, inMonth.count), spacing: 0) {
+                    listPane(L, p, inMonth, list, picked)
+                } detail: {
+                    detailPane(L, p, inMonth, picked)
+                }
+                .onChange(of: jump) { _, _ in
+                    withAnimation(Motion.pick(reduce)) { proxy.scrollTo(MpAnchor.detail, anchor: .top) }
                 }
             }
             .onAppear {
@@ -56,125 +63,93 @@ struct ActivityView: View {
         }
     }
 
-    // MARK: Open Duo (Duo5MoreActivity)
+    /// "86 entries in December"
+    private func headNote(_ L: Ledger, _ p: Period, _ n: Int) -> String {
+        "\(n) \(n == 1 ? "entry" : "entries") in \(monthWord(L))"
+    }
 
-    /// `.cols`: search, who chips, the count line and the day cards flow down the first
-    /// column and on into the second, 14pt apart.
-    private func wideLayout(_ L: Ledger, _ p: Period, _ list: [Tx], _ total: Int) -> some View {
-        let days = actDays(list)
-        return ColumnFlow {
-            SearchField(text: $query, prompt: "Search places, notes, amounts")
-                .accessibilityLabel("Search entries")
-                .rise(0)
-            whoChips(L).rise(0)
-            countRow(L, p, list, total).rise(0)
-            accountCard(L)
-            ForEach(Array(days.enumerated()), id: \.element.id) { k, d in
-                dayCard(d, L).rise(min(k + 1, 6))
+    private func monthWord(_ L: Ledger) -> String {
+        month.prefix(4) == L.ym.prefix(4) ? DateKit.monthName(month) : DateKit.monthLabel(month)
+    }
+
+    private func pick(_ id: String?) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            sel = (id != nil && sel == id) ? nil : id
+        }
+        if !wide { jump += 1 }
+    }
+
+    // MARK: List
+
+    private func listPane(_ L: Ledger, _ p: Period, _ inMonth: [Tx], _ list: [Tx], _ picked: Tx?) -> some View {
+        let spent: Double = inMonth.filter { $0.type == .expense }.reduce(0) { $0 + $1.amt }
+        let cap: String = acct.map { "\(L.accountName($0)) · \(monthWord(L))" } ?? "Spent in \(monthWord(L))"
+        let n = inMonth.count
+        return VStack(alignment: .leading, spacing: 0) {
+            MpOverviewCard(cap: cap, big: L.money.f(spent), note: compareNote(L, p, spent), selected: picked == nil) {
+                pick(nil)
             }
-            if list.isEmpty { noMatchCard.rise(1) }
-        }
-    }
-
-    /// The who chips (".chip": 38pt, 14pt medium, 14pt sides, 8pt apart).
-    private func whoChips(_ L: Ledger) -> some View {
-        FlowRow(spacing: 8) {
-            Chip("All", on: who == nil, height: 38, fontSize: 14, hPad: 14) { who = nil }
-            ForEach(Who.allCases) { w in
-                Chip(L.name(w), on: who == w, height: 38, fontSize: 14, hPad: 14) { who = w }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Who")
-    }
-
-    /// "7 of 64 entries in December · Filters: category, account, amount" (12pt, soft) and
-    /// the Import pill (".gg": 40pt, 14pt, 16pt sides), 10pt apart, 4pt in at the sides.
-    private func countRow(_ L: Ledger, _ p: Period, _ list: [Tx], _ total: Int) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            sentence(L, p, list, total, folded: false)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            importButton(height: 40, fontSize: 14, hPad: 16)
-        }
-        .padding(.horizontal, 4)
-    }
-
-    /// A day (".card" 12 × 18): the day as a caption (4pt above and below), then its entries.
-    private func dayCard(_ d: ActDay, _ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Cap(dayTitle(d.id, L))
-                .frame(height: 12, alignment: .leading)
-                .padding(.vertical, 4)
-            ForEach(Array(d.entries.enumerated()), id: \.element.id) { k, t in
-                ActEntryRow(tx: t, ledger: L, first: k == 0, folded: false)
-            }
-        }
-        .glassCard(vertical: 12, horizontal: 18)
-    }
-
-    // MARK: Folded (Fold5MoreActivity / Up5MoreActivity)
-
-    private func foldedLayout(_ L: Ledger, _ p: Period, _ list: [Tx], _ total: Int) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            searchCard.rise(0)
-            accountCard(L)
-            if list.isEmpty {
-                noMatchCard.rise(1)
+            .rise(0)
+            if L.tx.isEmpty {
+                emptyCard.padding(.bottom, 10).rise(1)
             } else {
+                SearchField(text: $query, prompt: "Search \(n) \(n == 1 ? "entry" : "entries")")
+                    .accessibilityLabel("Search entries")
+                    .padding(.bottom, 10)
+                    .rise(1)
+                if list.isEmpty {
+                    noMatchCard.padding(.bottom, 10).rise(2)
+                }
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(list.enumerated()), id: \.element.id) { k, t in
-                        ActEntryRow(tx: t, ledger: L, first: k == 0, folded: true)
+                    ForEach(actDays(list)) { d in
+                        MpGroupHead(title: dayTitle(d.id, L), sum: daySum(d, L))
+                        ForEach(d.entries) { t in
+                            ActEntryCard(tx: t, ledger: L, selected: picked?.id == t.id) { pick(t.id) }
+                        }
                     }
                 }
-                .glassCard(vertical: 6, horizontal: 18)
-                .rise(1)
             }
-            sentence(L, p, list, total, folded: true)
-                .padding(.horizontal, 6)
+            Button("+ Add an entry") { addEntry(L) }
+                .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                .padding(.top, 4)
         }
     }
 
-    /// The folded search (".card" 12 × 16): ⌕, "Search entries" (14pt), and Import (".gg"
-    /// 34pt, 13pt, 12pt sides), 10pt apart.
-    private var searchCard: some View {
-        HStack(spacing: 10) {
-            Text("⌕").font(.system(size: 16)).foregroundStyle(Tok.sub).accessibilityHidden(true)
-            TextField("", text: $query, prompt: Text("Search entries").foregroundStyle(Tok.sub))
-                .font(.geist(14)).foregroundStyle(Tok.text)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .accessibilityLabel("Search entries")
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Tok.sub)
-                        .frame(width: 30, height: 34).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            }
-            importButton(height: 34, fontSize: 13, hPad: 12)
+    /// "AED 1,180 less than November so far" (this month, at the same point of last month), or
+    /// against the whole month before for an earlier month.
+    private func compareNote(_ L: Ledger, _ p: Period, _ spent: Double) -> String {
+        let prev = p.previous
+        let prevName = DateKit.monthName(prev.key)
+        let before: [Tx] = L.tx.filter { $0.type == .expense && prev.contains($0.date) && (acct == nil || $0.acct == acct) }
+        guard !before.isEmpty else { return "" }
+        if month == L.ym {
+            let idx = L.dayIndex
+            let soFar: Double = before.filter { prev.dayIndex($0.date) <= idx }.reduce(0) { $0 + $1.amt }
+            let diff = soFar - spent
+            if abs(diff) < 1 { return "About the same as \(prevName) so far" }
+            return "\(L.money.f(abs(diff))) \(diff > 0 ? "less" : "more") than \(prevName) so far"
         }
-        .glassCard(vertical: 12, horizontal: 16)
+        let whole: Double = before.reduce(0) { $0 + $1.amt }
+        let diff = whole - spent
+        if abs(diff) < 1 { return "About the same as \(prevName)" }
+        return "\(L.money.f(abs(diff))) \(diff > 0 ? "less" : "more") than \(prevName)"
     }
 
-    // MARK: Shared parts
-
-    private func importButton(height: CGFloat, fontSize: CGFloat, hPad: CGFloat) -> some View {
-        Button("Import") { router.open(.importStatement) }
-            .buttonStyle(FlowPillStyle(height: height, fontSize: fontSize, hPad: hPad))
-            .accessibilityLabel("Import statement")
-            .accessibilityHint("Adds entries from a bank statement: CSV, Excel or PDF")
+    /// The day's net: "−AED 371", or "AED 16,954" when more came in.
+    private func daySum(_ d: ActDay, _ L: Ledger) -> String {
+        let net: Double = d.entries.reduce(0) { s, t in
+            t.type == .income ? s + t.amt : t.type == .expense ? s - t.amt : s
+        }
+        return (net < -0.5 ? "−" : "") + L.money.f(abs(net))
     }
 
-    @ViewBuilder
-    private func accountCard(_ L: Ledger) -> some View {
-        if let id = account, let a = L.accounts.first(where: { $0.id == id }) {
-            AcctDetail(account: a, ledger: L, showEntries: false).glassCard()
+    private func addEntry(_ L: Ledger) {
+        router.add(store, L) { d in
+            if let a = acct, L.accounts.contains(where: { $0.id == a && $0.type != .invest }) { d.acct = a }
         }
     }
 
-    /// Duo5StatesEmpty's "No entries yet" (".card" 18: 26pt emoji, 17pt title 8 below, 14pt
-    /// text 6 below, the 44pt pill 12 below).
+    /// Duo5StatesEmpty's "No entries yet".
     private var emptyCard: some View {
         FlowNoteCard(icon: "🧾", title: "No entries yet",
                      text: "Log what you spend, or import a bank statement to fill the month in one go.",
@@ -187,81 +162,226 @@ struct ActivityView: View {
                      button: "Clear search and filters") { clearAll() }
     }
 
-    // MARK: The count sentence
+    // MARK: Details
 
-    /// The count line as words that wrap like the board's text; the month, the filter names
-    /// and Export CSV are menus and links inside it.
-    private func sentence(_ L: Ledger, _ p: Period, _ list: [Tx], _ total: Int, folded: Bool) -> some View {
-        let n = list.count
-        let noun = total == 1 ? "entry" : "entries"
-        let lead: String = n == total ? "\(total) \(noun) in" : "\(n) of \(total) \(noun) in"
-        let anyFilter = cat != nil || acct != nil || amount != .all || (folded && who != nil)
-        return ActWords(hSpacing: 3.2, vSpacing: 1) {
-            ForEach(Array(words(lead).enumerated()), id: \.offset) { _, w in plain(w) }
-            monthMenu(L, p)
-            if !folded, let w = who {
-                plain("·")
-                plain(L.name(w))
+    private func detailPane(_ L: Ledger, _ p: Period, _ inMonth: [Tx], _ picked: Tx?) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !wide {
+                MpDetailTitle(cap: "Activity", title: picked?.name ?? "Overview")
             }
-            plain("·")
-            if folded {
-                plain("filter")
-                plain("by")
-                personMenu(L, trail: ",")
-                categoryMenu(L, trail: ",")
-                accountMenu(L, trail: "")
-                plain("or")
-                amountMenu(L, trail: "")
+            if let t = picked {
+                entryDetail(t, L)
             } else {
-                plain("Filters:")
-                categoryMenu(L, trail: ",")
-                accountMenu(L, trail: ",")
-                amountMenu(L, trail: "")
+                overviewDetail(L, p, inMonth)
             }
-            if anyFilter {
-                plain("·")
-                Button { withAnimation(Motion.fade) { clearFilters() } } label: { link("Clear", on: true) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear filters")
-            }
-            plain("·")
-            ShareLink(item: ReportFile(name: "twofold-\(month).csv", text: L.activityCSV(list)),
-                      preview: SharePreview("Twofold entries · \(p.label())")) {
-                link("Export CSV", on: false)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Export CSV")
-            .accessibilityHint("Shares the entries shown as a spreadsheet file")
         }
-        .accessibilityElement(children: .contain)
+        .id(MpAnchor.detail)
     }
 
-    private func words(_ s: String) -> [String] {
-        s.split(separator: " ").map(String.init)
+    @ViewBuilder
+    private func overviewDetail(_ L: Ledger, _ p: Period, _ inMonth: [Tx]) -> some View {
+        let spent: Double = inMonth.filter { $0.type == .expense }.reduce(0) { $0 + $1.amt }
+        let came: Double = inMonth.filter { $0.type == .income }.reduce(0) { $0 + $1.amt }
+        let n = inMonth.count
+        let title: String = month == L.ym ? "\(monthWord(L)) so far" : monthWord(L)
+        MpHeadCard(icon: "🧾", title: title,
+                   sub: "\(n) \(n == 1 ? "entry" : "entries") · search by place, note or amount",
+                   bigCap: "Spent", big: L.money.f(spent),
+                   facts: [MpFact(label: "Came in", value: L.money.f(came)), MpFact(label: "Entries", value: "\(n)")])
+            .rise(0)
+        filterCard(L, p).rise(1)
+        biggestCard(L, inMonth).rise(2)
     }
 
-    private func plain(_ s: String) -> some View {
-        Text(s).font(.geist(12)).foregroundStyle(Tok.sub).fixedSize()
+    /// "Show entries by" (All, each of you, Joint) and "Filter" (category, account, amount,
+    /// date: each chip opens its menu and lights up once set), then Clear.
+    private func filterCard(_ L: Ledger, _ p: Period) -> some View {
+        let note: String
+        if let w = who {
+            note = w == .joint ? "Only Joint entries" : "Only \(L.name(w))’s entries"
+        } else {
+            note = "Everyone"
+        }
+        let anyFilter = cat != nil || acct != nil || amount != .all || month != L.ym
+        return VStack(alignment: .leading, spacing: 0) {
+            Cap("Show entries by")
+            FlowRow(spacing: 8) {
+                Chip("All", on: who == nil, compact: true) { who = nil }
+                ForEach(Who.allCases) { w in
+                    Chip(L.name(w), on: who == w, compact: true) { who = w }
+                }
+            }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Show entries by")
+            Text(note).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 10)
+            Cap("Filter").padding(.top, 16)
+            FlowRow(spacing: 8) {
+                categoryMenu(L)
+                accountMenu(L)
+                amountMenu(L)
+                dateMenu(L, p)
+                if anyFilter {
+                    Button { withAnimation(Motion.fade) { clearFilters(L) } } label: { MpChipFace(text: "Clear", on: false) }
+                        .buttonStyle(PressStyle(scale: 0.94, animation: Motion.bounce))
+                        .accessibilityLabel("Clear filters")
+                }
+            }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Filter")
+        }
+        .glassCard()
     }
 
-    /// A word you can tap: the soft text with a dotted underline; a filter that's set shows
-    /// its value in the caption colour.
-    private func link(_ s: String, on: Bool) -> some View {
-        let color: Color = on ? Tok.cap : Tok.sub
-        return Text(s).font(.geist(12, on ? .medium : .regular))
-            .foregroundStyle(color)
-            .underline(true, pattern: .dot, color: color.opacity(0.6))
-            .fixedSize()
-            .contentShape(Rectangle().inset(by: -8))
+    /// The month's three biggest spends, then Import a statement and Export CSV.
+    private func biggestCard(_ L: Ledger, _ inMonth: [Tx]) -> some View {
+        let top: [Tx] = Array(inMonth.filter { $0.type == .expense }.sorted { $0.amt > $1.amt }.prefix(3))
+        let shown = filtered(L, Period(key: month, start: L.cycleStart))
+        return MpRowsCard(title: "Biggest this month") {
+            ForEach(Array(top.enumerated()), id: \.element.id) { k, t in
+                Button { pick(t.id) } label: {
+                    ListRow(title: t.name, sub: DateKit.dayLabel(t.date) + " · " + L.categoryName(t.cat), first: k == 0) {
+                        IconTile(icon: actIcon(t))
+                    } trailing: {
+                        AmountText(text: "−" + L.money.num(t.amt))
+                    }
+                }
+                .buttonStyle(PressStyle(scale: 0.98))
+            }
+            if top.isEmpty {
+                Text("Nothing spent yet this month.").font(.geist(14)).foregroundStyle(Tok.sub)
+                    .padding(.vertical, 10)
+            }
+            FlowRow(spacing: 8) {
+                Button("Import a statement") { router.open(.importStatement) }
+                    .buttonStyle(FlowPillStyle(height: 40, fontSize: 14, hPad: 16))
+                    .accessibilityHint("Adds entries from a bank statement: CSV, Excel or PDF")
+                ShareLink(item: ReportFile(name: "twofold-\(month).csv", text: L.activityCSV(shown)),
+                          preview: SharePreview("Twofold entries · \(DateKit.monthLabel(month))")) {
+                    Text("Export CSV")
+                }
+                .buttonStyle(FlowPillStyle(height: 40, fontSize: 14, hPad: 16))
+                .accessibilityHint("Shares the entries shown as a spreadsheet file")
+            }
+            .padding(.top, 8).padding(.bottom, 4)
+        }
     }
 
-    /// The month word: previous and next month, or any of the last two years.
-    private func monthMenu(_ L: Ledger, _ p: Period) -> some View {
+    @ViewBuilder
+    private func entryDetail(_ t: Tx, _ L: Ledger) -> some View {
+        let pending = store.pendingTx.contains(t.id)
+        let kind: String = t.type == .income ? "Income" : t.type == .transfer ? "Transfer" : L.categoryName(t.cat)
+        let sub: String = dayTitle(t.date, L) + " · " + kind + (pending ? " · ☁️ waiting to sync" : "")
+        let account: String = t.type == .transfer ? L.accountName(t.acct) + " → " + L.accountName(t.to) : L.accountName(t.acct)
+        let shared: String = t.who == .joint ? "Yes, " + L.settleUp.rule : "No"
+        let base: [MpFact] = [MpFact(label: "Who", value: L.name(t.who)), MpFact(label: "Account", value: account),
+                              MpFact(label: "Category", value: kind), MpFact(label: "Shared", value: shared)]
+        let note: String = t.note ?? ""
+        let facts: [MpFact] = note.isEmpty ? base : base + [MpFact(label: "Note", value: note)]
+        MpHeadCard(icon: actIcon(t), title: t.name, sub: sub,
+                   bigCap: t.type == .income ? "Came in" : t.type == .transfer ? "Moved" : "Spent",
+                   big: L.money.f(t.amt), bigColor: t.type == .income ? Tok.cap : Tok.text, facts: facts) {
+            Button("Edit") { router.edit(t) }
+                .buttonStyle(FlowPillStyle(height: 38, fontSize: 13, hPad: 14))
+                .accessibilityLabel("Edit \(t.name)")
+        }
+        .rise(0)
+        samePlaceCard(t, L).rise(1)
+        FlowRow(spacing: 8) {
+            Button("Edit") { router.edit(t) }
+                .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+            if t.type == .expense && t.who != .joint {
+                Button("Split it") {
+                    var u = t
+                    u.who = .joint
+                    store.save(u)
+                }
+                .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                .accessibilityHint("Makes it a shared Joint entry, split \(L.settleUp.rule)")
+            }
+            Button("Delete") {
+                withAnimation(Motion.pick(reduce, Motion.quick)) { sel = nil }
+                router.delete(t, store)
+            }
+            .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+            .accessibilityHint("Deletes it, with Undo for a few seconds")
+        }
+        .rise(2)
+    }
+
+    /// "Same place before": up to three earlier entries with the same name.
+    @ViewBuilder
+    private func samePlaceCard(_ t: Tx, _ L: Ledger) -> some View {
+        let key = t.name.trimmingCharacters(in: .whitespaces).lowercased()
+        let before: [Tx] = Array(L.tx.filter { $0.id != t.id && $0.name.trimmingCharacters(in: .whitespaces).lowercased() == key }
+            .sorted { $0.date > $1.date }.prefix(3))
+        if !before.isEmpty {
+            MpRowsCard(title: "Same place before") {
+                ForEach(Array(before.enumerated()), id: \.element.id) { k, b in
+                    Button { pick(b.id) } label: {
+                        ListRow(title: shortDay(b.date), sub: L.categoryName(b.cat), first: k == 0) {
+                            IconTile(icon: "📅")
+                        } trailing: {
+                            AmountText(text: signed(b, L), color: b.type == .income ? Tok.cap : Tok.text)
+                        }
+                    }
+                    .buttonStyle(PressStyle(scale: 0.98))
+                }
+            }
+        }
+    }
+
+    // MARK: Filter menus
+
+    private func categoryMenu(_ L: Ledger) -> some View {
+        let name: String? = cat.map { L.categoryName($0) }
+        return Menu {
+            Button { cat = nil } label: { actMenuItem("All categories", on: cat == nil) }
+            ForEach(L.rows) { r in
+                Button { cat = r.id } label: { actMenuItem(r.name, on: cat == r.id) }
+            }
+        } label: {
+            MpChipFace(text: name ?? "Category", on: name != nil)
+        }
+        .accessibilityLabel("Category filter")
+        .accessibilityValue(name ?? "All categories")
+    }
+
+    private func accountMenu(_ L: Ledger) -> some View {
+        let name: String? = acct.map { L.accountName($0) }
+        let accts = L.accounts.filter { $0.type != .invest }
+        return Menu {
+            Button { acct = nil } label: { actMenuItem("All accounts", on: acct == nil) }
+            ForEach(accts) { a in
+                Button { acct = a.id } label: { actMenuItem(a.name, on: acct == a.id) }
+            }
+        } label: {
+            MpChipFace(text: name ?? "Account", on: name != nil)
+        }
+        .accessibilityLabel("Account filter")
+        .accessibilityValue(name ?? "All accounts")
+    }
+
+    private func amountMenu(_ L: Ledger) -> some View {
+        let set = amount != .all
+        return Menu {
+            ForEach(ActAmount.allCases) { m in
+                Button { amount = m } label: { actMenuItem(m.title(L.money), on: amount == m) }
+            }
+        } label: {
+            MpChipFace(text: set ? amount.title(L.money) : "Amount", on: set)
+        }
+        .accessibilityLabel("Amount filter")
+        .accessibilityValue(amount.title(L.money))
+    }
+
+    /// The month: previous and next, or any of the last two years. Lit when it isn't this month.
+    private func dateMenu(_ L: Ledger, _ p: Period) -> some View {
         let atLatest = month >= L.ym
-        let sameYear = month.prefix(4) == L.ym.prefix(4)
-        let name = sameYear ? DateKit.monthName(month) : DateKit.monthLabel(month)
-        let label = p.start > 1 ? name + " (" + p.rangeLabel + ")" : name
         let recent: [String] = (0..<24).map { Period.shift(L.ym, -$0) }
+        let other = month != L.ym
+        let label: String = other ? (p.start > 1 ? monthWord(L) + " (" + p.rangeLabel + ")" : monthWord(L)) : "Date"
         return Menu {
             Button { month = Period.shift(month, -1) } label: { Label("Previous month", systemImage: "chevron.left") }
             if !atLatest {
@@ -272,67 +392,11 @@ struct ActivityView: View {
                 Button { month = m } label: { actMenuItem(DateKit.monthLabel(m), on: m == month) }
             }
         } label: {
-            link(label, on: false)
+            MpChipFace(text: label, on: other)
         }
         .accessibilityLabel("Month")
         .accessibilityValue(DateKit.monthLabel(month))
         .accessibilityHint("Shows another month")
-    }
-
-    private func personMenu(_ L: Ledger, trail: String) -> some View {
-        let name: String? = who.map { L.name($0) }
-        return Menu {
-            Button { who = nil } label: { actMenuItem("Everyone", on: who == nil) }
-            ForEach(Who.allCases) { w in
-                Button { who = w } label: { actMenuItem(L.name(w), on: who == w) }
-            }
-        } label: {
-            link((name ?? "person") + trail, on: name != nil)
-        }
-        .accessibilityLabel("Person filter")
-        .accessibilityValue(name ?? "Everyone")
-    }
-
-    private func categoryMenu(_ L: Ledger, trail: String) -> some View {
-        let name: String? = cat.map { L.categoryName($0) }
-        return Menu {
-            Button { cat = nil } label: { actMenuItem("All categories", on: cat == nil) }
-            ForEach(L.rows) { r in
-                Button { cat = r.id } label: { actMenuItem(r.name, on: cat == r.id) }
-            }
-        } label: {
-            link((name ?? "category") + trail, on: name != nil)
-        }
-        .accessibilityLabel("Category filter")
-        .accessibilityValue(name ?? "All categories")
-    }
-
-    private func accountMenu(_ L: Ledger, trail: String) -> some View {
-        let name: String? = acct.map { L.accountName($0) }
-        let accts = L.accounts.filter { $0.type != .invest }
-        return Menu {
-            Button { acct = nil } label: { actMenuItem("All accounts", on: acct == nil) }
-            ForEach(accts) { a in
-                Button { acct = a.id } label: { actMenuItem(a.name, on: acct == a.id) }
-            }
-        } label: {
-            link((name ?? "account") + trail, on: name != nil)
-        }
-        .accessibilityLabel("Account filter")
-        .accessibilityValue(name ?? "All accounts")
-    }
-
-    private func amountMenu(_ L: Ledger, trail: String) -> some View {
-        let set = amount != .all
-        return Menu {
-            ForEach(ActAmount.allCases) { m in
-                Button { amount = m } label: { actMenuItem(m.title(L.money), on: amount == m) }
-            }
-        } label: {
-            link((set ? amount.title(L.money) : "amount") + trail, on: set)
-        }
-        .accessibilityLabel("Amount filter")
-        .accessibilityValue(amount.title(L.money))
     }
 
     // MARK: Data
@@ -343,12 +407,26 @@ struct ActivityView: View {
         return DateKit.dayLabel(iso)
     }
 
-    /// Clears the filters named in the count line (folded, that includes the person).
-    private func clearFilters() {
+    /// "Dec 5"
+    private func shortDay(_ iso: String) -> String {
+        let parts = iso.split(separator: "-")
+        guard parts.count == 3, let m = Int(parts[1]), let d = Int(parts[2]), (1...12).contains(m) else { return iso }
+        return String(DateKit.months[m - 1].prefix(3)) + " \(d)"
+    }
+
+    private func signed(_ t: Tx, _ L: Ledger) -> String {
+        switch t.type {
+        case .income: return "+" + L.money.num(t.amt)
+        case .expense: return "−" + L.money.num(t.amt)
+        case .transfer: return L.money.num(t.amt)
+        }
+    }
+
+    private func clearFilters(_ L: Ledger) {
         cat = nil
         acct = nil
         amount = .all
-        if !wide { who = nil }
+        month = L.ym
     }
 
     private func clearAll() {
@@ -387,56 +465,38 @@ struct ActivityView: View {
     }
 }
 
+/// The entry's emoji: its category's, or income / transfer.
+private func actIcon(_ t: Tx) -> String {
+    t.type == .transfer ? Catalog.emoji("transfer") : t.type == .income ? Catalog.emoji("income") : Catalog.emoji(t.cat)
+}
+
 // MARK: - Rows
 
-/// One entry (".lrow"). Open: the glass tile, the name, "category · who" and a signed figure
-/// ("−64", money in "+18,500" in the caption colour). Folded: no tile, "who · day time" and
-/// the amount with its currency ("AED 48"). An entry not yet synced adds "☁️ waiting to sync"
-/// (Duo5StatesOffline). Tap to edit; touch and hold for Edit and Delete.
+/// One entry as its own glass card (Duo5SplitActivity): the tile, the name, "category · who"
+/// (and "☁️ waiting to sync" until it syncs, Duo5StatesOffline), and a signed figure ("−64",
+/// money in "+18,500" in the caption colour). Tap shows its details; touch and hold for Edit
+/// and Delete.
 @MainActor
-private struct ActEntryRow: View {
+private struct ActEntryCard: View {
     var tx: Tx
     var ledger: Ledger
-    var first: Bool
-    var folded: Bool
+    var selected: Bool
+    var action: () -> Void
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
 
     var body: some View {
-        Button { router.edit(tx) } label: {
-            if folded {
-                ListRow(title: tx.name, sub: sub, first: first, trailing: { amountText })
-            } else {
-                ListRow(title: tx.name, sub: sub, first: first) {
-                    IconTile(icon: icon)
-                } trailing: {
-                    amountText
-                }
+        MpItemCard(icon: actIcon(tx), title: tx.name, sub: sub, amount: amount,
+                   amountColor: tx.type == .income ? Tok.cap : Tok.text, selected: selected, action: action)
+            .contextMenu {
+                Button { router.edit(tx) } label: { Label("Edit", systemImage: "pencil") }
+                Button(role: .destructive) { router.delete(tx, store) } label: { Label("Delete", systemImage: "trash") }
             }
-        }
-        .buttonStyle(.press)
-        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .contextMenu {
-            Button { router.edit(tx) } label: { Label("Edit", systemImage: "pencil") }
-            Button(role: .destructive) { router.delete(tx, store) } label: { Label("Delete", systemImage: "trash") }
-        }
-        .accessibilityHint("Opens the entry to edit. Touch and hold to delete it.")
-    }
-
-    private var icon: String {
-        tx.type == .transfer ? Catalog.emoji("transfer") : tx.type == .income ? Catalog.emoji("income") : Catalog.emoji(tx.cat)
-    }
-
-    private var amountText: some View {
-        Text(amount).font(.geist(15)).foregroundStyle(tx.type == .income ? Tok.cap : Tok.text)
-            .lineLimit(1).fixedSize()
+            .accessibilityHint("Shows its details. Touch and hold to edit or delete it.")
     }
 
     private var amount: String {
         let m = ledger.money
-        if folded {
-            return (tx.type == .income ? "+" : "") + m.f(tx.amt)
-        }
         switch tx.type {
         case .income: return "+" + m.num(tx.amt)
         case .expense: return "−" + m.num(tx.amt)
@@ -448,36 +508,14 @@ private struct ActEntryRow: View {
         var base: String
         if tx.type == .transfer {
             base = ledger.accountName(tx.acct) + " → " + ledger.accountName(tx.to)
-            if folded { base += " · " + day }
-        } else if folded {
-            base = ledger.name(tx.who) + " · " + day
+        } else if tx.type == .income {
+            base = "Income · " + ledger.name(tx.who)
         } else {
             base = ledger.categoryName(tx.cat) + " · " + ledger.name(tx.who)
         }
         if store.pendingTx.contains(tx.id) { base += " · ☁️ waiting to sync" }
         return base
     }
-
-    /// "Today 12:40", "Yesterday", "Sat 21 Nov".
-    private var day: String {
-        let word: String
-        if tx.date == ledger.todayIso {
-            word = "Today"
-        } else if tx.date == Period.addDays(ledger.todayIso, -1) {
-            word = "Yesterday"
-        } else {
-            word = DateKit.dayLabel(tx.date)
-        }
-        guard let c = tx.createdAt, DateKit.iso(c) == tx.date else { return word }
-        return word + " " + ActEntryRow.time.string(from: c)
-    }
-
-    private static let time: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "H:mm"
-        return f
-    }()
 }
 
 private struct ActDay: Identifiable {
@@ -529,33 +567,304 @@ private func actMenuItem(_ text: String, on: Bool) -> some View {
     }
 }
 
-/// Words laid out left to right and wrapped like text: `hSpacing` is the space between
-/// words, `vSpacing` the extra room between lines.
-private struct ActWords: Layout {
-    var hSpacing: CGFloat = 3.2
-    var vSpacing: CGFloat = 1
+// MARK: - List and details parts
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxW = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, widest: CGFloat = 0
-        for s in subviews {
-            let sz = s.sizeThatFits(.unspecified)
-            if x > 0, x + sz.width > maxW { x = 0; y += rowH + vSpacing; rowH = 0 }
-            x += sz.width + hSpacing
-            rowH = max(rowH, sz.height)
-            widest = max(widest, x - hSpacing)
+// The pieces of the Duo5Split* / Fold5Split* / Up5Split* pages that Activity, Import, Us two
+// and Settings share. Numbers from the boards' CSS: `.icard` (list cards), `.grph` (group
+// heads), the details' `.card`s, `.lrow`, `.sw-row`, `.chip` and `.gg` pills.
+
+/// What the narrow layout scrolls to when an item is picked.
+enum MpAnchor {
+    static let detail = "mp.detail"
+}
+
+/// The list cards' face (".card.icard": 14 × 16 padding, 34pt corners, full width). Picked: a
+/// 1.5pt ring in the text colour just inside the edge (inset 0 0 0 1.5px currentColor).
+struct MpCardFace: ViewModifier {
+    var selected: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.vertical, 14).padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { GlassCardBackground(radius: 34) }
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 33, style: .circular)
+                        .strokeBorder(Tok.text, lineWidth: 1.5)
+                        .padding(1)
+                        .transition(.opacity)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+    }
+}
+
+/// The list's first card, the page's summary: a 13pt soft caption, the 28pt 600 figure and a
+/// 13pt note in the caption colour, 2pt apart. 10pt below it.
+struct MpOverviewCard: View {
+    var cap: String
+    var big: String
+    var note: String
+    var selected: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(cap).font(.geist(13)).foregroundStyle(Tok.sub2).lineLimit(1)
+                Text(big).font(.geist(28, .semibold)).tracking(em: -0.02, size: 28).foregroundStyle(Tok.text)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                if !note.isEmpty {
+                    Text(note).font(.geist(13)).foregroundStyle(Tok.cap)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .modifier(MpCardFace(selected: selected))
         }
-        return CGSize(width: min(widest, maxW), height: y + rowH)
+        .buttonStyle(PressStyle(scale: 0.98))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .padding(.bottom, 10)
+    }
+}
+
+/// One item as its own glass card: the 36pt tile, the 16pt name, the 12pt note 3pt under it,
+/// an optional 6pt bar 8pt under that, and the 16pt 500 figure on the right; 12pt gaps, 10pt
+/// below the card.
+struct MpItemCard: View {
+    var icon: String
+    var title: String
+    var sub: String? = nil
+    var amount: String = ""
+    var amountColor: Color = Tok.text
+    /// 0…1: the thin bar under the note (pots, budgets).
+    var bar: Double? = nil
+    var selected = false
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                IconTile(icon: icon)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title).font(.geist(16)).foregroundStyle(Tok.text).lineLimit(1)
+                    if let sub, !sub.isEmpty {
+                        Text(sub).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(2).padding(.top, 3)
+                    }
+                    if let bar {
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.1, paper: 0.1))
+                            GlowBar(ratio: min(1, max(0, bar)))
+                        }
+                        .frame(height: 6)
+                        .padding(.top, 8)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !amount.isEmpty {
+                    Text(amount).font(.geist(16, .medium)).foregroundStyle(amountColor)
+                        .lineLimit(1).fixedSize()
+                }
+            }
+            .modifier(MpCardFace(selected: selected))
+        }
+        .buttonStyle(PressStyle(scale: 0.98))
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .padding(.bottom, 10)
+    }
+}
+
+/// A group's head in the list (".grph"): the caption on the left, a 12pt soft sum on the
+/// right; 6pt above, 8pt below, 4pt in at the sides.
+struct MpGroupHead: View {
+    var title: String
+    var sum: String = ""
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Cap(title)
+            Spacer(minLength: 8)
+            if !sum.isEmpty {
+                Text(sum).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
+            }
+        }
+        .padding(.top, 6).padding(.bottom, 8).padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A fact under the big figure: 12pt soft label, 15pt value 2pt under it.
+struct MpFact: Identifiable {
+    let label: String
+    let value: String
+    var id: String { label }
+}
+
+/// The details' first card (".card" 22): the tile, the 17pt 600 name and its 12pt note, an
+/// optional button on the right (Edit); 16pt below, the 13pt caption, the 32pt 600 figure,
+/// then the facts in two columns (10pt apart) 14pt below.
+struct MpHeadCard<Trailing: View>: View {
+    var icon: String
+    var title: String
+    var sub: String
+    var bigCap: String
+    var big: String
+    var bigColor: Color = Tok.text
+    var facts: [MpFact] = []
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                IconTile(icon: icon)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.geist(17, .semibold)).foregroundStyle(Tok.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    if !sub.isEmpty {
+                        Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                trailing
+            }
+            Text(bigCap).font(.geist(13)).foregroundStyle(Tok.sub2).padding(.top, 16)
+            Text(big).font(.geist(32, .semibold)).tracking(em: -0.02, size: 32).foregroundStyle(bigColor)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
+            if !facts.isEmpty {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10, alignment: .topLeading),
+                                    GridItem(.flexible(), alignment: .topLeading)],
+                          alignment: .leading, spacing: 10) {
+                    ForEach(facts) { f in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(f.label).font(.geist(12)).foregroundStyle(Tok.sub)
+                            Text(f.value).font(.geist(15)).foregroundStyle(Tok.text)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .padding(.top, 14)
+            }
+        }
+        .glassCard()
+    }
+}
+
+extension MpHeadCard where Trailing == EmptyView {
+    init(icon: String, title: String, sub: String, bigCap: String, big: String, bigColor: Color = Tok.text,
+         facts: [MpFact] = []) {
+        self.init(icon: icon, title: title, sub: sub, bigCap: bigCap, big: big, bigColor: bigColor,
+                  facts: facts, trailing: { EmptyView() })
+    }
+}
+
+/// A details card of rows or switches (".card" 12 × 18): the caption 4pt above and below,
+/// then the rows.
+struct MpRowsCard<Content: View>: View {
+    var title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Cap(title).padding(.vertical, 4)
+            content
+        }
+        .glassCard(vertical: 12, horizontal: 18)
+    }
+}
+
+/// Folded and upright, above the details: the page's name as a caption and what's shown
+/// ("Overview", or the item) in 15pt soft text (Fold5Split's detail view).
+struct MpDetailTitle: View {
+    var cap: String
+    var title: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Cap(cap)
+            Text(title).font(.geist(15)).foregroundStyle(Tok.sub2).lineLimit(1)
+        }
+        .padding(.top, 18)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// A chip's face for menus (a `Chip` is a button, and a menu needs its own label): ".chip"
+/// at 38pt, 13pt medium, 14pt sides; lit (white-mint, Paper ink) when set.
+struct MpChipFace: View {
+    var text: String
+    var on: Bool
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let paper = scheme == .light
+        Text(text).font(.geist(13, .medium)).lineLimit(1)
+            .padding(.horizontal, 14).frame(minHeight: 38)
+            .foregroundStyle(on ? Tok.onLit : Tok.chipText)
+            .background {
+                if on {
+                    Capsule().fill(Tok.litGradient)
+                        .shadow(color: paper ? Tok.mint(0x288C6E, 0.5, paper: true) : Tok.mint(0x96F0C8, 0.3),
+                                radius: paper ? 8 : 10, y: paper ? 6 : 0)
+                } else {
+                    Capsule()
+                        .fill(LinearGradient(colors: [Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.09, paper: 1),
+                                                      Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.7)],
+                                             startPoint: .top, endPoint: .bottom))
+                        .overlay(Capsule().strokeBorder(Color.dyn(0xFFFFFF, 0x16201B, night: 0.13, paper: 0.14), lineWidth: 1))
+                }
+            }
+            .contentShape(Capsule())
+            .animation(.easeOut(duration: 0.25), value: on)
+    }
+}
+
+/// The details' stepper row (".card" with "Payday  −  1st  +"): the 15pt label, then 40pt
+/// round glass buttons with − and + (16pt 600) 10pt from the value (600, at least 80pt wide).
+struct MpStepper: View {
+    var label: String
+    var value: String
+    var less: String
+    var more: String
+    var canLess = true
+    var canMore = true
+    var onLess: () -> Void
+    var onMore: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(label).font(.geist(15)).foregroundStyle(Tok.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 10) {
+                dot("−", less, canLess, onLess)
+                Text(value).font(.geist(16, .semibold)).foregroundStyle(Tok.text).monospacedDigit()
+                    .lineLimit(1).fixedSize().frame(minWidth: 80)
+                    .contentTransition(.numericText())
+                    .accessibilityHidden(true)
+                dot("+", more, canMore, onMore)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
-        for s in subviews {
-            let sz = s.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + sz.width > bounds.maxX { x = bounds.minX; y += rowH + vSpacing; rowH = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(sz))
-            x += sz.width + hSpacing
-            rowH = max(rowH, sz.height)
+    private func dot(_ glyph: String, _ name: String, _ on: Bool, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Text(glyph).font(.geist(16, .semibold)).foregroundStyle(GlowKind.text(.glass))
+                .frame(width: 40, height: 40)
+                .background { GlowFill(kind: .glass) }
+                .contentShape(Circle())
         }
+        .buttonStyle(.press)
+        .disabled(!on)
+        .opacity(on ? 1 : 0.35)
+        .accessibilityLabel(name)
     }
 }

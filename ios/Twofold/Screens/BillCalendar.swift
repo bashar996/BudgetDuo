@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The month card on Bills (Duo5MoreBills): "December 2026" (16pt semibold) and what's due this
-/// month (12pt) above a Monday-first grid of days (".day": 34pt high, 13pt medium, 2pt apart).
+/// The month calendar, the last card of Bills' month details (Duo5SplitBills picks a day with
+/// chips; the calendar stays as the way to see the whole month): "December 2026" (16pt
+/// semibold) and what's due this month (12pt) above a Monday-first grid of days (".day": 34pt high, 13pt medium, 2pt apart).
 /// The budget month's days are full strength; the days before and after it that fill the first
 /// and last week are dim and can't be picked. A dot under a day with bills (mint: still due,
 /// red: overdue, soft: all paid), today ringed, paydays dashed, the picked day lit. Any day of

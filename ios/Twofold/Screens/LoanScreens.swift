@@ -153,6 +153,53 @@ enum DebtText {
         return parts.joined(separator: " · ")
     }
 
+    /// How much of a loan is paid, for its ring: installments made of the term ("31 of 60" →
+    /// 52%), else what's repaid; a paid-off loan is full.
+    static func paidFraction(_ st: LoanState) -> Double {
+        if st.balance <= 0.005 { return 1 }
+        if let term = st.termMonths, term > 0 { return Money.pct(Double(st.installmentsPaid) / Double(term)) }
+        return Money.pct(st.progress)
+    }
+
+    /// The loan's line in its details: "Reducing 3.9% · ends Dec 2029", "Paid off".
+    static func loanHeadLine(_ st: LoanState) -> String {
+        if st.balance <= 0.005 { return "Paid off" }
+        if st.simple { return "Add the loan details for a schedule" }
+        let rate: String = (st.rateType == "flat" ? "Flat " : "Reducing ") + pctText(st.rate) + "%"
+        guard let ends = st.endsYm else { return rate }
+        return rate + " · ends " + DateKit.monthLabel(ends, short: true)
+    }
+
+    /// The name on a card face: the card's own name; with four or more cards the owner goes in
+    /// front when the name doesn't say it already ("Bashar · Travel card", "Joint card").
+    static func cardFaceName(_ a: Account, _ L: Ledger, owner: Bool) -> String {
+        let who = L.name(a.who)
+        if owner && !a.name.localizedCaseInsensitiveContains(who) { return who + " · " + a.name }
+        return a.name
+    }
+
+    /// "Due Dec 28 · 21% used" (the face's foot line).
+    static func cardDue(_ cs: CardPlanState) -> String {
+        var parts: [String] = [cs.nextDue.map { "Due " + monthDay($0) } ?? "No due day set"]
+        if let used = cs.utilisation, (cs.limit ?? 0) > 0 { parts.append("\(Int((used * 100).rounded()))% used") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// "Car loan" → "Car", "Personal loan" → "Personal" (a jar's short name).
+    static func shortLoanName(_ s: String) -> String {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        guard t.lowercased().hasSuffix(" loan") else { return t }
+        let cut = String(t.dropLast(5)).trimmingCharacters(in: .whitespaces)
+        return cut.isEmpty ? t : cut
+    }
+
+    /// "3.9% a year", "No interest" (the payoff order and the jars).
+    static func aprLine(_ apr: Double, card: Bool = false) -> String {
+        if apr <= 0.005 { return "No interest" }
+        let p = apr >= 10 ? String(Int(apr.rounded())) : pctText((apr * 10).rounded() / 10)
+        return (card ? "Card rate " : "") + p + "% a year"
+    }
+
     /// "Phone" → "Phone installments" (as on the board).
     static func planTitle(_ p: Debt) -> String {
         p.name.lowercased().contains("installment") ? p.name : p.name + " installments"
@@ -233,6 +280,8 @@ struct LoanHoldPay: View {
     var ledger: Ledger
     var compact = true
     var full = false
+    /// Full size: the board's hold is 46pt on the loan page, 48pt on Debt & cards' details.
+    var height: CGFloat = 46
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
 
@@ -248,7 +297,7 @@ struct LoanHoldPay: View {
                    kind: .glass,
                    compact: compact, full: full, pulse: late,
                    voiceLabel: "Pay \(loan.name)",
-                   height: compact ? nil : 46, fontSize: compact ? nil : 16,
+                   height: compact ? nil : height, fontSize: compact ? nil : 16,
                    onConfirm: { store.payInstallment(loan) },
                    onUndo: {
                        if let t = paid { router.delete(t, store) }
@@ -395,6 +444,288 @@ struct LoanScheduleLine: View {
     }
 }
 
+/// A loan's extra payment: the amount field, what it saves (interest and months), and Hold to
+/// pay it (logged as an extra payment). The loan page opens it under its figure; Debt & cards
+/// under the loan's Pay extra. `topLine` draws the hairline 14pt above it (inside a card).
+@MainActor
+struct LoanExtraPanel: View {
+    var loan: Debt
+    var ledger: Ledger
+    var topLine = true
+    var onPaid: () -> Void = {}
+    @Environment(HouseholdStore.self) private var store
+    @State private var extra = ""
+
+    var body: some View {
+        let d = loan
+        let L = ledger
+        let st = L.loanState(d)
+        let amount = max(0, parseAmount(extra) ?? 0)
+        let effect = Loans.prepayEffect(d, Ledger.payments(of: d.id, in: L.tx), today: L.todayIso, amount)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                Text("Extra payment").font(.geist(15)).foregroundStyle(Tok.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                TextField("", text: $extra, prompt: Text("\(L.money.currency) 0").foregroundStyle(Tok.placeholder))
+                    .font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.decimalPad)
+                    .frame(width: 140)
+                    .glassField()
+                    .keyboardDoneBar()
+                    .accessibilityLabel("Extra payment")
+            }
+            .overlay(alignment: .top) { if topLine { Hairline().offset(y: -14) } }
+            Text(amount > 0 ? previewText(effect) : "Goes straight off what you owe; the installment stays the same.")
+                .font(.geist(12)).foregroundStyle(amount > 0 ? Tok.text : Tok.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 8)
+            if amount > st.balance + 0.005 {
+                Text("That’s more than the \(L.money.f(st.balance)) still owed. Settle early pays it off.")
+                    .font(.geist(12)).foregroundStyle(Tok.hot)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
+            if amount > 0 {
+                HoldButton("Hold to pay \(L.money.f(amount)) extra", doneTitle: "Paid", done: false, kind: .glass,
+                           full: true, voiceLabel: "Extra payment on \(d.name)", height: 46, fontSize: 16,
+                           onConfirm: {
+                               store.payLoan(d, amount: amount, part: "extra")
+                               extra = ""
+                               onPaid()
+                           })
+                    .padding(.top, 12)
+            }
+        }
+    }
+
+    /// "Saves AED 1,200 interest and 3 months"
+    private func previewText(_ e: PrepayEffect) -> String {
+        "Saves \(ledger.money.f(e.interestSaved)) interest and \(e.monthsSaved) month" + (e.monthsSaved == 1 ? "" : "s")
+    }
+}
+
+// MARK: Paid ring, loan tag, payment card (Duo5SplitDebt)
+
+/// The loan's paid ring (".ring"): a 64pt ring (r 26, 6pt stroke in a 64 box; the details' big
+/// one is 120pt with a 5-in-64 stroke), mint on a faint track, the percent (14pt / 24pt semibold)
+/// over "PAID" (9pt medium, .06em, soft), 3pt apart.
+struct DebtPaidRing: View {
+    var fraction: Double
+    var size: CGFloat = 64
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        let big = size > 80
+        let k = size / 64
+        let lw = (big ? 5 : 6) * k
+        let f = Money.pct(fraction)
+        ZStack {
+            Circle().inset(by: 6 * k)
+                .stroke(Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.12), lineWidth: lw)
+            Circle().inset(by: 6 * k)
+                .trim(from: 0, to: f)
+                .stroke(Color.dyn(0x9FE8CF, 0x1F7A5C), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(reduce ? nil : Motion.grow, value: f)
+            VStack(spacing: 3) {
+                Text("\(Int((f * 100).rounded()))%").font(.geist(big ? 24 : 14, .semibold)).foregroundStyle(Tok.text)
+                Text("PAID").font(.geist(9, .medium)).tracking(em: 0.06, size: 9).foregroundStyle(Tok.sub)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// The "LOAN" tag beside a loan's name (".ltag": 10pt semibold, .06em, 3 × 7 inside a 1pt
+/// line with 6pt corners).
+struct LoanTag: View {
+    var body: some View {
+        Text("LOAN").font(.geist(10, .semibold)).tracking(em: 0.06, size: 10)
+            .foregroundStyle(Color(hex: 0x9AA39F))
+            .padding(.vertical, 3).padding(.horizontal, 7)
+            .overlay {
+                RoundedRectangle(cornerRadius: 6, style: .circular)
+                    .strokeBorder(Color.dyn(0xFFFFFF, 0x16201B, night: 0.25, paper: 0.25), lineWidth: 1)
+            }
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+}
+
+/// The card faces' diagonal gradients (135°, stops 0 / 60% / 100%), in turn: green, blue,
+/// copper, violet. The same in Night and Paper.
+enum PayCardPalette {
+    static let stops: [(UInt32, UInt32, UInt32)] = [
+        (0x2A7A62, 0x0F3A2E, 0x0A231C),
+        (0x3E6596, 0x1B2F4D, 0x0F1A2C),
+        (0xB07650, 0x5A3420, 0x2E1A10),
+        (0x8A72C9, 0x4A3A7E, 0x231B40),
+    ]
+
+    static func colors(_ i: Int) -> [Color] {
+        let s = stops[((i % stops.count) + stops.count) % stops.count]
+        return [Color(hex: s.0), Color(hex: s.1), Color(hex: s.2)]
+    }
+}
+
+/// A credit card drawn as a payment card (".pcard"): 20pt corners, the diagonal gradient with a
+/// sheen (115°, white .18 → 0 at 42%), a 1pt light under the top edge and a soft drop shadow.
+/// Three rows, spaced apart so the chip never sits under the name or the amount: the name
+/// (14pt semibold, one line) with the "Owed AED 3,150" tag (11pt + 18pt semibold, a glass
+/// capsule 24pt high); the gold chip (34 × 26) and the two network circles; the masked number
+/// (monospaced 15pt, .12em) with the due line (11pt) and the 5pt limit bar. 152pt high in the
+/// list; `big` (the details) keeps the 1.586 card ratio, at most 360pt wide, 18 × 20 inside,
+/// a 19pt number and a 40 × 30 chip. `selected` draws the 2pt lime ring 3pt outside.
+struct PayCardFace: View {
+    var name: String
+    var tagLabel: String
+    var tagValue: String
+    var last4: String
+    var foot: String
+    /// Share of the limit used (0…1); nil hides the limit bar.
+    var used: Double?
+    var palette: Int
+    var big = false
+    var selected = false
+
+    private static let ink = Color(hex: 0xF7FAF8)
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .circular)
+        content
+            .padding(.vertical, big ? 18 : 14)
+            .padding(.horizontal, big ? 20 : 16)
+            .frame(maxWidth: .infinity, maxHeight: big ? .infinity : nil, alignment: .topLeading)
+            .frame(height: big ? nil : 152)
+            .background { face(shape) }
+            .clipShape(shape)
+            .overlay {
+                // inset 0 1px 0 rgba(255,255,255,.22)
+                shape.stroke(Color.white.opacity(0.22), lineWidth: 1)
+                    .mask(alignment: .top) { Rectangle().frame(height: 3) }
+                    .offset(y: 0.5)
+                    .clipShape(shape)
+            }
+            .background {
+                // 0 10px 24px rgba(0,0,0,.35)
+                shape.fill(Color.black.opacity(0.35)).blur(radius: 12).offset(y: 10)
+            }
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 24, style: .circular)
+                        .stroke(Color(hex: 0xD8F59A), lineWidth: 2)
+                        .padding(-4)
+                }
+            }
+            .modifier(PayCardRatio(big: big))
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 12) {
+                Text(name).font(.geist(14, .semibold)).foregroundStyle(Self.ink)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 1)
+                HStack(alignment: .center, spacing: 0) {
+                    Text(tagLabel).font(.geist(11, .medium)).foregroundStyle(Self.ink.opacity(0.75))
+                    Text(tagValue).font(.geist(18, .semibold)).foregroundStyle(Self.ink)
+                        .lineLimit(1)
+                        .padding(.top, 2)
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .background(Capsule().fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.08, paper: 0.07)))
+                .fixedSize()
+            }
+            Spacer(minLength: 8)
+            HStack(alignment: .center) {
+                let cs = RoundedRectangle(cornerRadius: 6, style: .circular)
+                cs.fill(LinearGradient(colors: [Color(hex: 0xE9D49A), Color(hex: 0xB8964F)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(cs.strokeBorder(Color.black.opacity(0.25), lineWidth: 1))
+                    .frame(width: big ? 40 : 34, height: big ? 30 : 26)
+                Spacer(minLength: 8)
+                ZStack(alignment: .leading) {
+                    Circle().fill(Self.ink.opacity(0.55)).frame(width: 24, height: 24)
+                    Circle().fill(Self.ink.opacity(0.3)).frame(width: 24, height: 24).offset(x: 14)
+                }
+                .frame(width: 38, height: 24, alignment: .leading)
+            }
+            .accessibilityHidden(true)
+            Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(last4.isEmpty ? "••••" : "•••• " + last4)
+                        .font(.system(size: big ? 19 : 15, weight: .medium, design: .monospaced))
+                        .tracking(em: 0.12, size: big ? 19 : 15)
+                        .foregroundStyle(Self.ink)
+                        .lineLimit(1).fixedSize()
+                    Spacer(minLength: 0)
+                    Text(foot).font(.geist(11)).foregroundStyle(Self.ink.opacity(0.75))
+                        .lineLimit(1).truncationMode(.tail)
+                }
+                if let used {
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Self.ink.opacity(0.22))
+                        GeometryReader { g in
+                            Capsule().fill(Self.ink)
+                                .frame(width: g.size.width * Money.pct(used))
+                        }
+                    }
+                    .frame(height: 5)
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+    }
+
+    private func face(_ shape: RoundedRectangle) -> some View {
+        GeometryReader { g in
+            let w = max(g.size.width, 1), h = max(g.size.height, 1)
+            ZStack {
+                LinearGradient(stops: [.init(color: PayCardPalette.colors(palette)[0], location: 0),
+                                       .init(color: PayCardPalette.colors(palette)[1], location: 0.6),
+                                       .init(color: PayCardPalette.colors(palette)[2], location: 1)],
+                               startPoint: Self.cssStart(135, w, h), endPoint: Self.cssEnd(135, w, h))
+                LinearGradient(stops: [.init(color: Color.white.opacity(0.18), location: 0),
+                                       .init(color: Color.white.opacity(0), location: 0.42)],
+                               startPoint: Self.cssStart(115, w, h), endPoint: Self.cssEnd(115, w, h))
+            }
+        }
+    }
+
+    /// Where a CSS `linear-gradient(<deg>, …)` starts and ends in a w × h box (its line runs
+    /// through the centre, long enough that the corners get the first and last colours).
+    static func cssStart(_ deg: Double, _ w: CGFloat, _ h: CGFloat) -> UnitPoint {
+        let a = deg * .pi / 180
+        let dx = CGFloat(sin(a)), dy = CGFloat(-cos(a))
+        let len = abs(w * dx) + abs(h * dy)
+        return UnitPoint(x: 0.5 - dx * len / (2 * w), y: 0.5 - dy * len / (2 * h))
+    }
+
+    static func cssEnd(_ deg: Double, _ w: CGFloat, _ h: CGFloat) -> UnitPoint {
+        let s = cssStart(deg, w, h)
+        return UnitPoint(x: 1 - s.x, y: 1 - s.y)
+    }
+}
+
+/// The big card keeps the payment-card ratio and never grows past 360pt (nor its pane).
+private struct PayCardRatio: ViewModifier {
+    var big: Bool
+    func body(content: Content) -> some View {
+        if big {
+            content
+                .aspectRatio(1.586, contentMode: .fit)
+                .frame(maxWidth: 360, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: Loan page (Route.loan)
 
 /// A loan or card installment plan on its own page (Debt › a loan, Accounts › a plan, or a
@@ -446,7 +777,6 @@ struct LoanDetailView: View {
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var extraOpen = false
-    @State private var extra = ""
     @State private var confirmSettle = false
     @State private var confirmDelete = false
 
@@ -562,48 +892,9 @@ struct LoanDetailView: View {
 
     /// The extra payment: the amount field, what it saves, and Hold to pay it.
     private func extraPanel(_ d: Debt, _ st: LoanState, _ L: Ledger) -> some View {
-        let amount = max(0, parseAmount(extra) ?? 0)
-        let effect = Loans.prepayEffect(d, Ledger.payments(of: d.id, in: L.tx), today: L.todayIso, amount)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) {
-                Text("Extra payment").font(.geist(15)).foregroundStyle(Tok.text)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                TextField("", text: $extra, prompt: Text("\(L.money.currency) 0").foregroundStyle(Tok.placeholder))
-                    .font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                    .multilineTextAlignment(.trailing)
-                    .keyboardType(.decimalPad)
-                    .frame(width: 140)
-                    .glassField()
-                    .keyboardDoneBar()
-                    .accessibilityLabel("Extra payment")
-            }
-            .overlay(alignment: .top) { Hairline().offset(y: -14) }
-            Text(amount > 0 ? previewText(effect, L) : "Goes straight off what you owe; the installment stays the same.")
-                .font(.geist(12)).foregroundStyle(amount > 0 ? Tok.text : Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-            if amount > st.balance + 0.005 {
-                Text("That’s more than the \(L.money.f(st.balance)) still owed. Settle early pays it off.")
-                    .font(.geist(12)).foregroundStyle(Tok.hot)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-            }
-            if amount > 0 {
-                HoldButton("Hold to pay \(L.money.f(amount)) extra", doneTitle: "Paid", done: false, kind: .glass,
-                           full: true, voiceLabel: "Extra payment on \(d.name)", height: 46, fontSize: 16,
-                           onConfirm: {
-                               store.payLoan(d, amount: amount, part: "extra")
-                               extra = ""
-                               withAnimation(Motion.pick(reduce, Motion.quick)) { extraOpen = false }
-                           })
-                    .padding(.top, 12)
-            }
+        LoanExtraPanel(loan: d, ledger: L) {
+            withAnimation(Motion.pick(reduce, Motion.quick)) { extraOpen = false }
         }
-    }
-
-    /// "Saves AED 1,200 interest and 3 months"
-    private func previewText(_ e: PrepayEffect, _ L: Ledger) -> String {
-        "Saves \(L.money.f(e.interestSaved)) interest and \(e.monthsSaved) month" + (e.monthsSaved == 1 ? "" : "s")
     }
 
     private func settleMessage(_ d: Debt, _ st: LoanState, _ L: Ledger) -> String {
