@@ -2,133 +2,260 @@ import SwiftUI
 
 // MARK: Plan ahead (tab)
 
-/// Plan ahead (Duo5HomePlan): the ways in to Bills & subscriptions and Debt & cards, "For you
-/// two" (goals and trips as picture cards: Add money / Log spending on each), the next 30 days
-/// with the cushion dashed, and planned buys with each vote coloured.
-/// Open Duo: the right half beside the still scene, no title, scrolling on its own. Folded: the
-/// same column under the page title.
+/// Plan ahead (Plan7Duo, Plan7Fold, Plan7Up): a look ahead.
+/// - Coming up: what goes out and comes in, grouped by week (This week, Next week, Week after,
+///   Later), over the next 3 weeks or through the end of the month after next, with the total
+///   going out. Bills, loan installments, card statements, the payoff plan's extra, salaries,
+///   the lowest balance, goals that fall due and planned buys you both said yes to. A bill row
+///   opens Bills & subscriptions; a debt row opens Debts.
+/// - The debt line (debt-free date, what's left, the monthly amount, cards and loans): opens
+///   Debts under More. Then the way into Bills & subscriptions.
+/// - Cash, goals and buys: goals and trips as picture cards (Add 500 with the burst, Log
+///   spending), the next 30 days with the cushion dashed, planned buys with each vote.
+/// Open Duo: two columns, the left one ending on the hinge, each scrolling on its own (the
+/// shell gives this tab the whole width). Folded and upright: one column in the same order.
 @MainActor
 struct PlanAheadView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
     @Environment(\.barInset) private var barInset
+    @Environment(\.railShown) private var railShown
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var range: PlanRange = .three
+
+    private var wide: Bool { router.isWide && !halfPane }
 
     var body: some View {
-        if halfPane {
-            // The board's pane: 18 top, 16 left, 8 right (the rail strip is beside it), 24 bottom.
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let L = store.ledger() { content(L) }
-                }
-                .padding(.leading, 16).padding(.trailing, 8)
-                .padding(.top, 18).padding(.bottom, 24 + barInset)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        Group {
+            if let L = store.ledger() {
+                if wide { wideBody(L) } else { narrowBody(L) }
             }
-            .scrollIndicators(.hidden)
-            .pageBackground()
-            .foregroundStyle(Tok.text)
-            .toolbar(.hidden, for: .navigationBar)
-        } else {
-            Page(title: "Plan ahead", route: nil) {
-                if let L = store.ledger() { content(L) }
+        }
+        .pageBackground()
+        .foregroundStyle(Tok.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    // MARK: Layouts
+
+    /// Plan7Duo: the left pane up to the hinge (18 top, 20 left, 14 right, 24 bottom), the
+    /// right pane to the rail (18 top, 14 left, 12 right), each scrolling on its own.
+    private func wideBody(_ L: Ledger) -> some View {
+        let fc = L.forecast()
+        return GeometryReader { g in
+            // The left pane ends on the hinge: half the whole screen, minus the leading inset.
+            let total: CGFloat = g.size.width + router.railReserve + g.safeAreaInsets.leading
+            let left: CGFloat = max(280, min(g.size.width - 280, total / 2 - g.safeAreaInsets.leading))
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { comingColumn(L, fc) }
+                        .padding(.top, 18).padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 24)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.hidden)
+                .frame(width: left)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Coming up")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { lookingColumn(L, fc, header: true) }
+                        .padding(.top, 18).padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 24)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Cash, goals and buys")
             }
         }
     }
 
-    @ViewBuilder private func content(_ L: Ledger) -> some View {
-        waysIn(L).rise(0)
-        forYouTwo(L).rise(1)
-        PlanForecastCard(L: L).rise(2)
-        plannedCard(L).rise(3)
+    /// Plan7Fold (16 left, the rail on the right) and Plan7Up / ordinary iPhones (18 each side,
+    /// the bottom bar under it): one column, Coming up first, then goals, cash and buys.
+    private func narrowBody(_ L: Ledger) -> some View {
+        let fc = L.forecast()
+        let tight = railShown || halfPane
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                comingColumn(L, fc)
+                lookingColumn(L, fc, header: false).padding(.top, 12)
+            }
+            .padding(.top, 18)
+            .padding(.leading, tight ? 16 : 18)
+            .padding(.trailing, tight ? 8 : 18)
+            .padding(.bottom, (tight ? 24 : 20) + barInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden)
     }
 
-    // MARK: Ways in
+    // MARK: Coming up (left column)
 
-    private func waysIn(_ L: Ledger) -> some View {
+    @ViewBuilder
+    private func comingColumn(_ L: Ledger, _ fc: Ledger.Forecast) -> some View {
+        let end = PlanAhead.end(L, range)
+        let items = PlanAhead.items(L, fc, through: end)
+        let weeks = PlanAhead.weeks(L, items)
+        let out: Double = items.filter { $0.amt < 0 }.reduce(0.0) { $0 - $1.amt }
+        PlanHead(cap: capLine(L), title: "Plan ahead", size: 28)
+        PlanLay(title: "Coming up") {
+            PlanLayText("\(L.money.f(out)) going out")
+                .contentTransition(.numericText())
+                .animation(Motion.pick(reduce), value: out)
+        }
+        rangeChips(L).padding(.horizontal, 2).padding(.bottom, 10)
+        VStack(alignment: .leading, spacing: 12) {
+            if weeks.isEmpty {
+                PlanSoftNote(range == .three ? "Nothing coming up in the next 3 weeks."
+                                             : "Nothing coming up through \(PlanAhead.lastMonthName(L)).")
+                    .glassCard(vertical: 10, horizontal: 16)
+            }
+            ForEach(weeks) { w in
+                weekCard(w, L).rise(w.index)
+            }
+            debtLine(L).rise(4)
+            billsLine(L).rise(5)
+        }
+    }
+
+    /// "December · 19 days left"
+    private func capLine(_ L: Ledger) -> String {
+        let n = L.daysLeft
+        return "\(L.monthName) · \(n) day\(n == 1 ? "" : "s") left"
+    }
+
+    /// Next 3 weeks / Through February (36 tall, 13pt, 14 sides, 8 apart).
+    private func rangeChips(_ L: Ledger) -> some View {
+        let last = PlanAhead.lastMonthName(L)
+        return HStack(spacing: 8) {
+            Chip("Next 3 weeks", on: range == .three, height: 36, fontSize: 13, hPad: 14) { pick(.three) }
+            Chip("Through \(last)", on: range == .all, height: 36, fontSize: 13, hPad: 14) { pick(.all) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("How far ahead")
+    }
+
+    private func pick(_ r: PlanRange) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) { range = r }
+    }
+
+    /// A week (".card", 10 × 16 × 6): its caption (4 above and below), then its rows.
+    private func weekCard(_ w: PlanWeek, _ L: Ledger) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Cap(w.title).padding(.vertical, 4)
+            ForEach(Array(w.rows.enumerated()), id: \.element.id) { k, r in
+                PlanUpRow(item: r, L: L, first: k == 0, open: opener(r))
+            }
+        }
+        .padding(.top, 4)
+        .glassCard(vertical: 6, horizontal: 16)
+    }
+
+    /// Bills open Bills & subscriptions; loans, cards and the payoff plan open Debts. Pay,
+    /// the lowest balance, goals and buys are notes.
+    private func opener(_ r: PlanItem) -> (() -> Void)? {
+        switch r.kind {
+        case .bill: return { router.open(.bills) }
+        case .debt: return { router.openDebts() }
+        default: return nil
+        }
+    }
+
+    /// "Debt-free by Mar 2029" over "AED 92,860 left · AED 3,758 a month · 3 cards · 2 loans",
+    /// "Debts" and the chevron: opens Debts under More.
+    private func debtLine(_ L: Ledger) -> some View {
+        let debts = L.allDebts
+        let none = debts.isEmpty
+        let owed: Double = debts.reduce(0.0) { $0 + $1.balance }
+        let monthly: Double = L.debtMonthly + L.extraPayment
+        let free = L.debtFreeLabel
+        let stuck = !none && free == "Not at this rate"
+        let title: String = none ? "No debts" : stuck ? "Not debt-free at this rate" : "Debt-free by \(free)"
+        let counts = PlanAhead.debtCounts(L)
+        let money = "\(L.money.f(owed)) left · \(L.money.f(monthly)) a month"
+        let sub: String = none ? (counts.isEmpty ? "Nothing owed" : "Nothing owed · " + counts)
+            : (counts.isEmpty ? money : money + " · " + counts)
+        let what: String = none ? "nothing owed" : stuck ? "not debt-free at this rate" : "debt-free by \(free)"
+        let aria: String = none ? "Debts, \(what). Opens Debts in More"
+            : "Debts, \(what), \(L.money.f(owed)) left, \(L.money.f(monthly)) a month. Opens Debts in More"
+        return PlanLinkCard(icon: "💳", title: title, sub: sub, label: "Debts", titleColor: stuck ? Tok.hot : Tok.text,
+                            aria: aria, hint: "Opens Debts") { router.openDebts() }
+    }
+
+    /// "Bills & subscriptions" over "AED 383 due this week · calendar".
+    private func billsLine(_ L: Ledger) -> some View {
         let unpaid = L.unpaidBills
         let week: Double = unpaid.filter { L.daysUntil($0.due) <= 7 }.reduce(0.0) { $0 + $1.bill.amt }
-        let billsSub: String
+        let sub: String
         if L.bills.isEmpty {
-            billsSub = "Add your monthly bills · calendar"
+            sub = "Add your monthly bills · calendar"
         } else if unpaid.isEmpty {
-            billsSub = "All paid this month · calendar"
+            sub = "All paid this month · calendar"
         } else if week > 0 {
-            billsSub = "\(L.money.f(week)) due this week · calendar"
+            sub = "\(L.money.f(week)) due this week · calendar"
         } else {
-            billsSub = "\(L.money.f(L.unpaidTotal)) still due · calendar"
+            sub = "\(L.money.f(L.unpaidTotal)) still due · calendar"
         }
-        // Duo5HomePlan: the Debt & cards card now leads to the debt jars (Debt5Blend).
-        let debtSub = "Debt jars, one steady payment"
-        return HStack(alignment: .top, spacing: 12) {
-            wayIn(icon: "📅", title: "Bills & subscriptions", sub: billsSub) { router.open(.bills) }
-            wayIn(icon: "💳", title: "Debt & cards", sub: debtSub) { router.open(.debtJars) }
+        return PlanLinkCard(icon: "📅", title: "Bills & subscriptions", sub: sub,
+                            aria: "Bills & subscriptions, \(sub)", hint: "Opens Bills & subscriptions") {
+            router.open(.bills)
         }
-        .fixedSize(horizontal: false, vertical: true)
     }
 
-    /// A ".card" link: 16 × 18 padding, radius 34, emoji 20, title 16/600, line 13 grey.
-    private func wayIn(icon: String, title: String, sub: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(icon).font(.system(size: 20)).frame(height: 26).accessibilityHidden(true)
-                Text(title).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-                Text(sub).font(.geist(13)).foregroundStyle(Tok.sub)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .padding(.horizontal, 2)
-            .glassCard(padding: 16, radius: 34)
-            .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+    // MARK: Cash, goals and buys (right column)
+
+    @ViewBuilder
+    private func lookingColumn(_ L: Ledger, _ fc: Ledger.Forecast, header: Bool) -> some View {
+        if header {
+            PlanHead(cap: "Looking ahead", title: "Cash, goals and buys", size: 22)
         }
-        .buttonStyle(.press)
-        .accessibilityHint("Opens \(title)")
+        forYouTwo(L)
+        PlanForecastCard(L: L, fc: fc).padding(.top, 12).rise(3)
+        plannedCard(L).padding(.top, 12).rise(4)
     }
 
-    // MARK: For you two
-
+    /// "FOR YOU TWO … 4 GOALS · ADD", then the picture cards two across, 10 apart.
+    @ViewBuilder
     private func forYouTwo(_ L: Ledger) -> some View {
         let items: [PlanPictureItem] = L.goals.map { PlanPictureItem.goal($0) } + L.trips.map { PlanPictureItem.trip($0) }
-        return VStack(alignment: .leading, spacing: 14) {
-            Text("For you two").font(.geist(18, .semibold)).foregroundStyle(Tok.text)
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, 4).padding(.top, 4)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // Not on the board: adding sits over the row's end, so it takes no room.
-                .overlay(alignment: .trailing) { addPictureMenu.padding(.top, 4) }
-            if items.isEmpty {
-                EmptyState(icon: "🎯", title: "Nothing planned yet",
-                           text: "Add a goal you’re saving towards, or a trip or event with its own budget.",
-                           action: (label: "New goal", run: { router.form = .pot(nil) }))
-                    .glassCard(padding: 22, radius: 34)
-            } else {
-                pictureGrid(items, L)
+        PlanLay(title: "For you two") {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                if !items.isEmpty { PlanLayText(PlanAhead.pictureCount(L)) }
+                addPictureMenu
             }
+        }
+        if items.isEmpty {
+            EmptyState(icon: "🎯", title: "Nothing planned yet",
+                       text: "Add a goal you’re saving towards, or a trip or event with its own budget.",
+                       action: (label: "New goal", run: { router.form = .pot(nil) }))
+                .glassCard(padding: 22, radius: 34)
+                .rise(2)
+        } else {
+            pictureGrid(items, L).rise(2)
         }
     }
 
+    /// Not on the board: "Add" (in the caption green) after the count, taking no more room
+    /// than the caption line; its tap area is 44 tall.
     private var addPictureMenu: some View {
         Menu {
             Button { router.form = .pot(nil) } label: { Label("New goal", systemImage: "target") }
             Button { router.form = .trip(nil) } label: { Label("New trip or event", systemImage: "airplane") }
         } label: {
-            Text("Add").font(.geist(14)).foregroundStyle(Tok.cap)
-                .padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+            PlanLayText("Add", color: Tok.cap)
+                .padding(.vertical, 16).padding(.horizontal, 8)
+                .contentShape(Rectangle())
         }
+        .padding(.vertical, -16).padding(.horizontal, -8)
         .accessibilityLabel("Add a goal, trip or event")
     }
 
-    /// Two columns, 12 apart. Plain stacks (not lazy) so each card keeps its Added state.
+    /// Two columns, 10 apart. Plain stacks (not lazy) so each card keeps its Added state.
     private func pictureGrid(_ items: [PlanPictureItem], _ L: Ledger) -> some View {
         let starts: [Int] = Array(stride(from: 0, to: items.count, by: 2))
-        return VStack(spacing: 12) {
+        return VStack(spacing: 10) {
             ForEach(starts, id: \.self) { k in
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 10) {
                     picture(items[k], k, L)
                     if k + 1 < items.count {
                         picture(items[k + 1], k + 1, L)
@@ -150,12 +277,12 @@ struct PlanAheadView: View {
         }
     }
 
-    // MARK: Planned buys
-
+    /// "Planned buys · you both vote" (15pt) with Add at its end, then a row per buy.
     private func plannedCard(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Planned buys · you both vote").font(.geist(16)).foregroundStyle(Tok.sub2)
+            Text("Planned buys · you both vote").font(.geist(15)).foregroundStyle(Tok.sub2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // Not on the board: adding sits over the title's end, so it takes no room.
                 .overlay(alignment: .trailing) {
                     Button { router.form = .planned(nil) } label: {
                         Text("Add").font(.geist(14)).foregroundStyle(Tok.cap)
@@ -173,27 +300,532 @@ struct PlanAheadView: View {
     }
 }
 
+// MARK: Headings
+
+/// A pane's heading (4 in, 4 down, 12 under): the caption, then the title 2 under it
+/// (28pt on the left, 22pt on the right; 600, -0.02em).
+private struct PlanHead: View {
+    var cap: String
+    var title: String
+    var size: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Cap(cap)
+            Text(title).font(.geist(size, .semibold)).tracking(em: -0.02, size: size)
+                .foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// The ".lay" line: 11pt medium uppercase, .08em, grey; 16 above, 6 in, 10 below.
+private struct PlanLay<Trailing: View>: View {
+    var title: String
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            PlanLayText(title).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.top, 16).padding(.horizontal, 6).padding(.bottom, 10)
+    }
+}
+
+/// The ".lay" type. Its box is 11pt tall, as on the board (`11px/1`).
+private struct PlanLayText: View {
+    var text: String
+    var color: Color = Tok.sub
+    /// Half of what Geist adds to an 11pt line, scaled with Dynamic Type like the text.
+    @ScaledMetric(relativeTo: .body) private var trim: CGFloat = 1.65
+    init(_ text: String, color: Color = Tok.sub) { self.text = text; self.color = color }
+
+    var body: some View {
+        Text(text.uppercased()).font(.geist(11, .medium)).tracking(em: 0.08, size: 11)
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.vertical, -trim)
+    }
+}
+
+// MARK: Coming up rows
+
+private enum PlanRange { case three, all }
+
+/// What a row is; also its order on a day.
+private enum PlanKind: Int { case debt = 0, bill, income, low, goal, buy }
+
+private struct PlanItem: Identifiable {
+    let id: String
+    /// "yyyy-MM-dd"
+    let iso: String
+    let name: String
+    let note: String
+    /// Positive comes in, negative goes out, 0 has no amount (the lowest balance).
+    let amt: Double
+    let kind: PlanKind
+    /// The lowest balance below the cushion.
+    var hot: Bool = false
+}
+
+private struct PlanWeek: Identifiable {
+    let index: Int
+    let title: String
+    var rows: [PlanItem]
+    var id: Int { index }
+}
+
+/// A row (".urow", 10 above and below, 12 apart): the date (15/600 over the weekday 10pt,
+/// 46 wide), the 8pt dot, the name (14) over its note (12, grey), the amount (14/500) and,
+/// when it opens a page, the chevron (18, at 60%). The line above every row but the first.
+@MainActor
+private struct PlanUpRow: View {
+    var item: PlanItem
+    var L: Ledger
+    var first: Bool
+    var open: (() -> Void)?
+
+    var body: some View {
+        if let open {
+            Button(action: open) { content }
+                .buttonStyle(.press)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(aria)
+                .accessibilityHint(item.kind == .bill ? "Opens Bills & subscriptions" : "Opens Debts")
+                .accessibilityAddTraits(.isButton)
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(aria)
+        }
+    }
+
+    /// Paper draws the rows that open a page in the link green (".paper a"); Night in white.
+    private var ink: Color { open == nil ? Tok.text : PlanInk.link }
+
+    private var dot: Color {
+        switch item.kind {
+        case .debt: return PlanInk.debtDot
+        case .bill: return Tok.text
+        case .income: return Tok.cap
+        case .low: return item.hot ? Tok.hot : Tok.cap
+        case .goal: return PlanInk.goalDot
+        case .buy: return PlanInk.buyDot
+        }
+    }
+
+    /// "−3,758", "+31,500", or nothing.
+    private var amount: String? {
+        if item.amt == 0 { return nil }
+        return item.amt > 0 ? "+" + L.money.num(item.amt) : L.money.num(item.amt)
+    }
+
+    /// "Tue 15, Debt payments, out AED 3,758, From your payoff plan"
+    private var aria: String {
+        let date: String = PlanAhead.weekday(item.iso) + " " + PlanAhead.dayText(L, item.iso)
+        let head: String = date + ", " + item.name
+        let money: String = item.amt == 0 ? "" : (item.amt > 0 ? ", in " : ", out ") + L.money.f(abs(item.amt))
+        return head + money + ", " + item.note
+    }
+
+    private var content: some View {
+        HStack(spacing: 12) {
+            VStack(spacing: 2) {
+                Text(PlanAhead.dayText(L, item.iso)).font(.geist(15, .semibold)).foregroundStyle(ink)
+                    .multilineTextAlignment(.center).lineLimit(2)
+                Text(PlanAhead.weekday(item.iso).uppercased()).font(.geist(10)).tracking(em: 0.06, size: 10)
+                    .foregroundStyle(Tok.sub).lineLimit(1)
+            }
+            .frame(width: 46)
+            Circle().fill(dot).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(.geist(14)).foregroundStyle(ink).lineLimit(2)
+                Text(item.note).font(.geist(12)).foregroundStyle(item.hot ? Tok.hot : Tok.sub).lineLimit(2)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let amount {
+                Text(amount).font(.geist(14, .medium)).foregroundStyle(item.amt > 0 ? Tok.cap : ink)
+                    .lineLimit(1).fixedSize()
+            }
+            if open != nil {
+                LineGlyph(name: "chevron.right", size: 18, weight: 2.2).foregroundStyle(ink).opacity(0.6)
+            }
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .overlay(alignment: .top) {
+            if !first { Rectangle().fill(PlanInk.upLine).frame(height: 1) }
+        }
+    }
+}
+
+/// A ".card.icard" link (14 × 16, 12 apart): the 36pt tile, the title (15/500) over its line
+/// (12/500 grey, 3 under), an optional grey word (12) and the chevron.
+private struct PlanLinkCard: View {
+    var icon: String
+    var title: String
+    var sub: String
+    var label: String? = nil
+    var titleColor: Color = Tok.text
+    var aria: String
+    var hint: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                IconTile(icon: icon)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.geist(15, .medium)).foregroundStyle(titleColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(sub).font(.geist(12, .medium)).foregroundStyle(Tok.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let label {
+                    Text(label).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1).fixedSize()
+                }
+                LineGlyph(name: "chevron.right", size: 18, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
+            }
+            .glassCard(vertical: 14, horizontal: 16)
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint(hint)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+// MARK: Coming up: the numbers
+
+/// Everything in Coming up, worked out from the ledger. Dates are "yyyy-MM-dd" strings in
+/// calendar months (as bills are marked paid and loans fall due).
+private enum PlanAhead {
+    static let weekTitles = ["This week", "Next week", "Week after", "Later"]
+
+    /// The last day shown: today and the next 20 days (3 weeks), or the last day of the month
+    /// after next (in December: February).
+    static func end(_ L: Ledger, _ r: PlanRange) -> String {
+        switch r {
+        case .three:
+            let d = DateKit.cal.date(byAdding: .day, value: 20, to: L.today) ?? L.today
+            return DateKit.iso(d)
+        case .all:
+            return day(DateKit.addMonths(L.calendarYm, 2), 31)
+        }
+    }
+
+    /// "February": the month after next.
+    static func lastMonthName(_ L: Ledger) -> String {
+        DateKit.monthName(DateKit.addMonths(L.calendarYm, 2))
+    }
+
+    /// A day of a month, clamped to the month's length.
+    static func day(_ ym: String, _ d: Int) -> String {
+        ym + "-" + DateKit.pad(min(max(d, 1), Loans.dim(ym)))
+    }
+
+    /// Whole months from one "yyyy-MM" to another.
+    static func monthsBetween(_ a: String, _ b: String) -> Int {
+        let (ya, ma) = DateKit.parts(a)
+        let (yb, mb) = DateKit.parts(b)
+        return (yb * 12 + mb) - (ya * 12 + ma)
+    }
+
+    /// This month and each one up to the end ("yyyy-MM").
+    static func months(_ L: Ledger, through end: String) -> [String] {
+        let last = String(end.prefix(7))
+        var out: [String] = []
+        var m = L.calendarYm
+        while m <= last && out.count < 4 {
+            out.append(m)
+            m = DateKit.addMonths(m, 1)
+        }
+        return out
+    }
+
+    /// "15" in this month, "Jan 1" after it.
+    static func dayText(_ L: Ledger, _ iso: String) -> String {
+        let d = Int(iso.suffix(2)) ?? 1
+        if iso.hasPrefix(L.calendarYm) { return "\(d)" }
+        return DateKit.monthName(String(iso.prefix(7)), short: true) + " \(d)"
+    }
+
+    /// "Tue"
+    static func weekday(_ iso: String) -> String {
+        let w = DateKit.cal.component(.weekday, from: DateKit.date(iso)) - 1
+        return DateKit.weekdays[max(0, min(6, w))]
+    }
+
+    /// "4 goals", "4 goals · 1 trip"
+    static func pictureCount(_ L: Ledger) -> String {
+        let g = L.goals.count
+        let t = L.trips.count
+        let goals = "\(g) goal" + (g == 1 ? "" : "s")
+        let trips = "\(t) trip" + (t == 1 ? "" : "s")
+        if t == 0 { return goals }
+        if g == 0 { return trips }
+        return goals + " · " + trips
+    }
+
+    /// "3 cards · 2 loans" (what Debts lists: every card, the loans still owing).
+    static func debtCounts(_ L: Ledger) -> String {
+        let c = L.cards.count
+        let l = L.activeLoans.count
+        var parts: [String] = []
+        if c > 0 { parts.append("\(c) card" + (c == 1 ? "" : "s")) }
+        if l > 0 { parts.append("\(l) loan" + (l == 1 ? "" : "s")) }
+        return parts.joined(separator: " · ")
+    }
+
+    /// Every row up to `end`, by date.
+    static func items(_ L: Ledger, _ fc: Ledger.Forecast, through end: String) -> [PlanItem] {
+        let ms = months(L, through: end)
+        var out: [PlanItem] = []
+        out += bills(L, ms, end)
+        out += loans(L, end)
+        out += cards(L, end)
+        out += extra(L, ms, end)
+        out += pay(L, ms, end)
+        out += lowest(L, fc, end)
+        out += goals(L, end)
+        out += buys(L, end)
+        return out.sorted(by: before)
+    }
+
+    private static func before(_ a: PlanItem, _ b: PlanItem) -> Bool {
+        if a.iso != b.iso { return a.iso < b.iso }
+        if a.kind != b.kind { return a.kind.rawValue < b.kind.rawValue }
+        return a.name < b.name
+    }
+
+    /// In 7-day blocks from today: This week, Next week, Week after, then Later.
+    static func weeks(_ L: Ledger, _ items: [PlanItem]) -> [PlanWeek] {
+        var out: [PlanWeek] = []
+        for it in items {
+            let k = min(3, max(0, L.daysUntil(it.iso)) / 7)
+            if let i = out.firstIndex(where: { $0.index == k }) {
+                out[i].rows.append(it)
+            } else {
+                out.append(PlanWeek(index: k, title: weekTitles[k], rows: [it]))
+            }
+        }
+        return out
+    }
+
+    /// Unpaid bills on their day each month (this month's late ones today, "Overdue"). A bill
+    /// that shows a loan's installment is a debt row under the loan's name ("32 of 60").
+    private static func bills(_ L: Ledger, _ ms: [String], _ end: String) -> [PlanItem] {
+        var out: [PlanItem] = []
+        let today = L.todayIso
+        for b in L.bills where !L.billEnded(b) {
+            let loan: Debt? = b.debtId.flatMap { id in L.debts.first { $0.id == id } }
+            for m in ms where !(b.paid[m] ?? false) {
+                let due = day(m, b.day)
+                let late = due < today
+                if late && m != L.calendarYm { continue }
+                let at = late ? today : due
+                guard at <= end else { continue }
+                let id = "bill-\(b.id)-\(m)"
+                if let d = loan {
+                    let note = late ? "Overdue" : loanNote(L, d, month: m)
+                    out.append(PlanItem(id: id, iso: at, name: d.name, note: note, amt: -b.amt, kind: .debt))
+                } else {
+                    let note = late ? "Overdue" : (b.sub ? "Subscription" : "Bills")
+                    out.append(PlanItem(id: id, iso: at, name: b.name, note: note, amt: -b.amt, kind: .bill))
+                }
+            }
+        }
+        return out
+    }
+
+    /// "32 of 60": which installment falls in that month.
+    private static func loanNote(_ L: Ledger, _ d: Debt, month m: String) -> String {
+        let st = L.loanState(d)
+        guard let next = st.nextDue, let term = st.termMonths ?? d.termMonths, term > 0 else { return d.kindLabel }
+        let n = st.installmentsPaid + 1 + max(0, monthsBetween(String(next.prefix(7)), m))
+        return "\(min(n, term)) of \(term)"
+    }
+
+    /// Loans no bill shows: each installment from the next one on (a late one today).
+    private static func loans(_ L: Ledger, _ end: String) -> [PlanItem] {
+        var out: [PlanItem] = []
+        let today = L.todayIso
+        for d in L.activeLoans where L.loanBill(d) == nil {
+            let st = L.loanState(d)
+            guard let next = st.nextDue, st.installment > 0 else { continue }
+            let count = max(1, min(st.installmentsLeft, 4))
+            for j in 0..<count {
+                let first: String? = d.firstDue.flatMap { $0.count >= 10 ? $0 : nil }
+                let later: String = first.map { Loans.nthDue($0, st.installmentsPaid + j) } ?? Loans.nthDue(next, j)
+                let due: String = j == 0 ? next : later
+                let late = due < today
+                let at = late ? today : due
+                guard at <= end else { break }
+                let note = late ? "Overdue" : loanNote(L, d, month: String(due.prefix(7)))
+                out.append(PlanItem(id: "loan-\(d.id)-\(j)", iso: at, name: d.name, note: note,
+                                    amt: -st.installment, kind: .debt))
+            }
+        }
+        return out
+    }
+
+    /// Each card with something on it: its next statement due, for what's on the card.
+    private static func cards(_ L: Ledger, _ end: String) -> [PlanItem] {
+        var out: [PlanItem] = []
+        for a in L.cards {
+            let cs = L.cardState(a)
+            guard cs.owedOnCard >= 0.5, let due = cs.nextDue, due <= end else { continue }
+            out.append(PlanItem(id: "card-\(a.id)", iso: due, name: "\(a.name) statement", note: cardNote(L, a),
+                                amt: -cs.owedOnCard, kind: .debt))
+        }
+        return out
+    }
+
+    /// "Shared card ··0937", "Bashar ··5512".
+    private static func cardNote(_ L: Ledger, _ a: Account) -> String {
+        let owner: String = a.who == .joint ? "Shared card" : L.name(a.who)
+        guard let last = a.last4, !last.isEmpty else { return owner }
+        return owner + " ··" + last
+    }
+
+    /// The payoff plan's extra each month ("Debt payments · From your payoff plan"), on the
+    /// payment day of the debt it goes to first.
+    private static func extra(_ L: Ledger, _ ms: [String], _ end: String) -> [PlanItem] {
+        let amt = L.extraPayment
+        guard amt > 0, !L.allDebts.isEmpty else { return [] }
+        let d = extraDay(L)
+        var out: [PlanItem] = []
+        for m in ms {
+            let at = day(m, d)
+            guard at >= L.todayIso, at <= end else { continue }
+            out.append(PlanItem(id: "extra-\(m)", iso: at, name: "Debt payments", note: "From your payoff plan",
+                                amt: -amt, kind: .debt))
+        }
+        return out
+    }
+
+    /// The first debt in the payoff order (as `Ledger.debtPlan`): its payment day; else
+    /// payday; else the 1st.
+    private static func extraDay(_ L: Ledger) -> Int {
+        let snow = L.strategy == "snowball"
+        let ordered: [DebtLine] = L.allDebts.sorted { snow ? $0.balance < $1.balance : $0.apr > $1.apr }
+        if let id = ordered.first?.id, let d = dueDay(L, id) { return d }
+        return L.household.incomes.first(where: { $0.amt > 0 })?.day ?? 1
+    }
+
+    private static func dueDay(_ L: Ledger, _ id: String) -> Int? {
+        if let a = L.cards.first(where: { $0.id == id }) {
+            return a.dueDay.flatMap { $0 > 0 ? $0 : nil }
+        }
+        guard let d = L.debts.first(where: { $0.id == id }) else { return nil }
+        if Loans.isPlan(d) {
+            return L.cards.first(where: { $0.id == d.acct })?.dueDay.flatMap { $0 > 0 ? $0 : nil }
+        }
+        return L.loanState(d).nextDue.flatMap { Int($0.suffix(2)) }
+    }
+
+    /// Pay from tomorrow on, one row a day ("Salaries in · Bashar and Eman").
+    private static func pay(_ L: Ledger, _ ms: [String], _ end: String) -> [PlanItem] {
+        var byDay: [String: [Income]] = [:]
+        for inc in L.household.incomes where inc.amt > 0 {
+            for m in ms {
+                let at = day(m, inc.day)
+                if at > L.todayIso && at <= end { byDay[at, default: []].append(inc) }
+            }
+        }
+        return byDay.map { entry -> PlanItem in
+            let list = entry.value
+            var names: [String] = []
+            for inc in list where !names.contains(L.name(inc.who)) { names.append(L.name(inc.who)) }
+            let total: Double = list.reduce(0.0) { $0 + $1.amt }
+            let title = list.count > 1 ? "Salaries in" : "Salary in"
+            return PlanItem(id: "pay-\(entry.key)", iso: entry.key, name: title,
+                            note: names.joined(separator: " and "), amt: total, kind: .income)
+        }
+    }
+
+    /// The lowest point of the 30-day forecast (when it isn't today), against the cushion.
+    private static func lowest(_ L: Ledger, _ fc: Ledger.Forecast, _ end: String) -> [PlanItem] {
+        guard !L.accounts.isEmpty, let low = fc.series.min(), let k = fc.series.firstIndex(of: low), k > 0 else { return [] }
+        let d = DateKit.cal.date(byAdding: .day, value: k, to: L.today) ?? L.today
+        let at = DateKit.iso(d)
+        guard at <= end else { return [] }
+        let cushion = L.money.f(L.cushion)
+        let below = low < L.cushion
+        let note = below ? "Below your \(cushion) cushion" : "Still above your \(cushion) cushion"
+        return [PlanItem(id: "low", iso: at, name: "Lowest balance, \(L.money.f(low))", note: note,
+                         amt: 0, kind: .low, hot: below)]
+    }
+
+    /// Goals needed by a month in range, on its last day, with what they'll have by then.
+    private static func goals(_ L: Ledger, _ end: String) -> [PlanItem] {
+        var out: [PlanItem] = []
+        for g in L.goals where g.target > 0 {
+            guard let due = g.due, due.count >= 7 else { continue }
+            let ym = String(due.prefix(7))
+            let at = day(ym, 31)
+            guard at >= L.todayIso, at <= end else { continue }
+            let n = max(0, monthsBetween(L.calendarYm, ym))
+            let reach: Double = min(g.target, L.saved(g) + g.monthly * Double(n))
+            out.append(PlanItem(id: "goal-\(g.id)", iso: at, name: g.name, note: "Goal reaches \(L.money.f(reach))",
+                                amt: -g.target, kind: .goal))
+        }
+        return out
+    }
+
+    /// Planned buys you've both said yes to, at the end of the month they fit (as
+    /// `Ledger.verdict`: this month's safe-to-spend, or saving what's unassigned).
+    private static func buys(_ L: Ledger, _ end: String) -> [PlanItem] {
+        var out: [PlanItem] = []
+        let spare = max(0, L.leftToAssign)
+        let safe = L.safeToSpend
+        for p in L.planned where p.A && p.B {
+            var ym = L.calendarYm
+            if safe < p.cost {
+                guard spare > 0 else { continue }
+                ym = DateKit.addMonths(L.calendarYm, Int((p.cost / spare).rounded(.up)))
+            }
+            let at = day(ym, 31)
+            guard at <= end else { continue }
+            out.append(PlanItem(id: "buy-\(p.id)", iso: at, name: p.name, note: "Planned buy, both said yes",
+                                amt: -p.cost, kind: .buy))
+        }
+        return out
+    }
+}
+
 // MARK: Colours from the board
 
 /// The board's values that have no shared token (Night first, Paper second).
 private enum PlanInk {
-    /// Picture card: the line under the name (--k33) and the name's shadow (--k32).
-    static let coverSub = Color.dyn(0xE6F0EB, 0x1E2A24)
+    /// A row that opens a page: Paper draws it in the link green (".paper a").
+    static let link = Color.dyn(0xF2F5F3, 0x1B6B52)
+    /// The line between rows in a week (--b9).
+    static let upLine = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.08)
+    /// Dots: debt (--k12), a goal, a planned buy (the last two the same in both looks).
+    static let debtDot = Color.dyn(0xF3E56B, 0x7A5F00)
+    static let goalDot = Color(hex: 0xD8F59A)
+    static let buyDot = Color(hex: 0xD7C6FF)
+    /// Picture card: the name, the line under it, the name's shadow (--k6), the border.
+    static let coverName = Color(hex: 0xF7FAF8)
+    static let coverSub = Color(hex: 0xE9F2ED)
     static let nameShadow = Color.dyn(0x000000, 0x16201B, night: 0.5, paper: 0.14)
-    static let coverBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.156)
-    /// The ".gg" pill on a picture card.
-    static let pillText = Color.dyn(0xF4FFF9, 0x16201B)
-    static let pillTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.11, paper: 0.96)
-    static let pillBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.04, paper: 0.72)
-    static let pillBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.16)
-    static let pillHighlight = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 1)
-    /// Paper only: the mint lift inside the bottom of the pill and its soft drop shadow.
-    static let pillLift = Color.dyn(0x3CAA8C, 0x3CAA8C, night: 0, paper: 0.3)
-    static let pillShadow = Color.dyn(0x000000, 0x16201B, night: 0, paper: 0.2)
+    static let coverBorder = Color(hex: 0xFFFFFF, opacity: 0.14)
     /// The burst (".burst" / ".paper .burst"): the ring and the glow.
     static let burstRing = Color.dyn(0xE6FFF3, 0x3CBE96, night: 0.95, paper: 0.7)
     static let burstGlow = Color.dyn(0x96F0C8, 0x46C8A0, night: 0.85, paper: 0.55)
-    /// Planned buys: the row line (--k34), both said yes (--k40), waiting (--k39).
+    /// Planned buys: the row line (--k8), both said yes (--k11), waiting (--k12).
     static let rowLine = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.084)
     static let yes = Color.dyn(0xADFFA6, 0x2B7428)
     static let waiting = Color.dyn(0xF3E56B, 0x7A5F00)
@@ -226,8 +858,9 @@ private enum PlanPictureItem: Identifiable {
     }
 }
 
-/// The cover: the gradient with the darkening at the bottom, the name (19/600) and its line
-/// (12), with room under them for the pill laid over the card.
+/// The cover (".goal": 150 tall, 26 corners, 8 in, 12 under): the gradient darkened from a
+/// quarter down to the bottom, the name (16/600) and its line (11, 3 under), with room under
+/// them for the pill laid over the card (10 above it, 36 tall).
 private struct PlanCover: View {
     var title: String
     var sub: String
@@ -236,28 +869,27 @@ private struct PlanCover: View {
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            Text(title).font(.geist(19, .semibold)).foregroundStyle(Tok.text)
+            Text(title).font(.geist(16, .semibold)).foregroundStyle(PlanInk.coverName)
                 .shadow(color: PlanInk.nameShadow, radius: 6, y: 2)
                 .lineLimit(2).multilineTextAlignment(.center)
-            Text(sub).font(.geist(12)).foregroundStyle(PlanInk.coverSub)
+            Text(sub).font(.geist(11)).foregroundStyle(PlanInk.coverSub)
                 .lineLimit(2).multilineTextAlignment(.center)
-                .padding(.top, 4)
-            // The pill: 12 above it, 40 tall.
-            Color.clear.frame(height: 52)
+                .padding(.top, 3)
+            Color.clear.frame(height: 46)
         }
-        .padding(.horizontal, 10).padding(.bottom, 16)
+        .padding(.horizontal, 8).padding(.bottom, 12)
         .frame(maxWidth: .infinity)
-        .frame(height: 214)
+        .frame(height: 150)
         .background {
             ZStack {
                 LinearGradient(gradient: fill, startPoint: .top, endPoint: .bottom)
-                LinearGradient(stops: [.init(color: Color.black.opacity(0), location: 0.3),
-                                       .init(color: Color.black.opacity(0.45), location: 1)],
+                LinearGradient(stops: [.init(color: Color.black.opacity(0), location: 0.25),
+                                       .init(color: Color.black.opacity(0.5), location: 1)],
                                startPoint: .top, endPoint: .bottom)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .circular))
+        .contentShape(RoundedRectangle(cornerRadius: 26, style: .circular))
     }
 }
 
@@ -272,7 +904,7 @@ private struct PlanPicture<Pill: View>: View {
     @ViewBuilder var pill: Pill
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 26, style: .circular)
         ZStack(alignment: .bottom) {
             Button(action: onEdit) {
                 PlanCover(title: title, sub: sub, fill: fill)
@@ -280,14 +912,14 @@ private struct PlanPicture<Pill: View>: View {
             .buttonStyle(.press)
             .accessibilityLabel("\(title), \(sub)")
             .accessibilityHint(editHint)
-            pill.padding(.bottom, 16)
+            pill.padding(.bottom, 12)
         }
         .clipShape(shape)
         .overlay(shape.strokeBorder(PlanInk.coverBorder, lineWidth: 1).allowsHitTesting(false))
     }
 }
 
-/// The ".gg" pill on a picture card (40 tall, 16 across, 14/600), with the burst behind it.
+/// The ".gg" pill on a picture card (36 tall, 14 across, 13/600), with the burst behind it.
 private struct PlanPill: View {
     var title: String
     var bursts: Int
@@ -296,35 +928,17 @@ private struct PlanPill: View {
 
     var body: some View {
         Button(action: action) {
-            Text(title).font(.geist(14, .semibold)).foregroundStyle(PlanInk.pillText)
+            Text(title).font(.geist(13, .semibold)).foregroundStyle(Tok.ggText)
                 .lineLimit(1).minimumScaleFactor(0.8)
-                .padding(.horizontal, 16)
-                .frame(height: 40)
-                .background { PlanPillFill() }
+                .padding(.horizontal, 14)
+                .frame(height: 36)
+                .background { GlowFill(kind: .glass) }
                 .contentShape(Capsule())
         }
         .buttonStyle(.press)
         .background { if !reduce { PlanBurst(trigger: bursts) } }
         .animation(Motion.pick(reduce, Motion.quick), value: title)
         .sensoryFeedback(.success, trigger: bursts)
-    }
-}
-
-private struct PlanPillFill: View {
-    var body: some View {
-        Capsule()
-            .fill(LinearGradient(colors: [PlanInk.pillTop, PlanInk.pillBottom], startPoint: .top, endPoint: .bottom))
-            .overlay {
-                Capsule().fill(LinearGradient(stops: [.init(color: PlanInk.pillLift.opacity(0), location: 0.55),
-                                                      .init(color: PlanInk.pillLift, location: 1)],
-                                              startPoint: .top, endPoint: .bottom))
-            }
-            .overlay(Capsule().strokeBorder(PlanInk.pillBorder, lineWidth: 1))
-            .overlay {
-                Capsule().strokeBorder(LinearGradient(colors: [PlanInk.pillHighlight, .clear], startPoint: .top, endPoint: .center),
-                                       lineWidth: 1)
-            }
-            .shadow(color: PlanInk.pillShadow, radius: 5, y: 6)
     }
 }
 
@@ -510,65 +1124,64 @@ private struct PlanTripCard: View {
 
 // MARK: Forecast
 
-/// Cash in current and cash accounts over the next 30 days: the line, the cushion dashed and
-/// the lowest point. "See what's coming" opens today's cash, the cash in 30 days and what's
-/// coming in and out.
+/// Cash in current and cash accounts over the next 30 days (".card", 22 in): "Next 30 days"
+/// (15, grey), the 90pt chart with the cushion dashed, and the lowest point (13). Not on the
+/// board: tapping the card shows today's cash and the cash in 30 days under it (what's coming
+/// in and out is Coming up now).
 @MainActor
 private struct PlanForecastCard: View {
     var L: Ledger
+    var fc: Ledger.Forecast
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var drawn = false
-    @State private var showEvents = false
+    @State private var showCash = false
 
     var body: some View {
-        let fc = L.forecast()
         let series = fc.series
         let cushion = L.cushion
         let minV = series.min() ?? 0
         let minIdx = series.firstIndex(of: minV) ?? 0
         let low = minV < cushion
         let noAccounts = L.accounts.isEmpty
+        let end = series.last ?? fc.cash
         let lowest: String = "Lowest \(L.money.f(minV)) on \(shortDay(minIdx)). Your cushion is \(L.money.f(cushion))."
         let line: String = noAccounts ? "Add an account and your bills, and the next 30 days appear here."
             : (low ? lowest + " That’s below your cushion." : lowest)
+        let cash: String = "Today \(L.money.f(fc.cash)) · in 30 days \(L.money.f(end))"
         let a11y: String = "Cash forecast: lowest point \(L.money.f(minV)) on \(shortDay(minIdx)), "
-            + (low ? "below" : "above") + " your \(L.money.f(cushion)) cushion"
+            + (low ? "below" : "above") + " your \(L.money.f(cushion)) cushion. " + cash
         VStack(alignment: .leading, spacing: 0) {
-            Text("Next 30 days").font(.geist(16)).foregroundStyle(Tok.sub2)
+            Text("Next 30 days").font(.geist(15)).foregroundStyle(Tok.sub2)
             chart(series, cushion: cushion)
-                .frame(height: 96)
+                .frame(height: 90)
                 .padding(.top, 10)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(a11y)
             Text(line).font(.geist(13)).foregroundStyle(low && !noAccounts ? Tok.hot : Tok.sub)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
-            if !noAccounts {
-                if showEvents {
-                    events(fc).padding(.top, 12).transition(.opacity)
-                }
-                // The board's card link (14, the caption green, 44 tall, centred).
-                Button {
-                    withAnimation(Motion.pick(reduce, Motion.quick)) { showEvents.toggle() }
-                } label: {
-                    Text(showEvents ? "Hide what’s coming" : "See what’s coming")
-                        .font(.geist(14)).foregroundStyle(Tok.cap)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.press)
-                .padding(.top, 6)
+            if showCash && !noAccounts {
+                Text(cash).font(.geist(13)).foregroundStyle(Tok.sub2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
             }
         }
         .glassCard(padding: 22, radius: 34)
+        .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+        .onTapGesture {
+            guard !noAccounts else { return }
+            withAnimation(Motion.pick(reduce, Motion.quick)) { showCash.toggle() }
+        }
         .onAppear {
             guard !drawn else { return }
             withAnimation(reduce ? nil : .easeOut(duration: 1.0)) { drawn = true }
         }
     }
 
-    /// As the board's 300 × 96 chart: the line between 20 and 78 down, the cushion on 78 when
-    /// it's the lowest value.
+    /// As the board's 300 × 96 chart drawn 90 tall: the line between 20 and 78 (of 96) down,
+    /// the cushion on 78 when it's the lowest value.
     private func chart(_ series: [Double], cushion: Double) -> some View {
         let lo: Double = min(series.min() ?? 0, cushion)
         let hi: Double = max(series.max() ?? 0, cushion)
@@ -578,27 +1191,6 @@ private struct PlanForecastCard: View {
             PlanSeriesLine(values: series, lo: lo, hi: hi)
                 .trim(from: 0, to: drawn || reduce ? 1 : 0)
                 .stroke(Tok.accentGradient, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-        }
-    }
-
-    @ViewBuilder
-    private func events(_ fc: Ledger.Forecast) -> some View {
-        let shown = Array(fc.events.prefix(6))
-        let end = fc.series.last ?? fc.cash
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Today \(L.money.f(fc.cash)) · in 30 days \(L.money.f(end))")
-                .font(.geist(13)).foregroundStyle(Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 10)
-            Cap("Coming in and out").padding(.bottom, 4)
-            ForEach(Array(shown.enumerated()), id: \.element.id) { k, e in
-                ListRow(title: e.name, sub: DateKit.dayLabel(DateKit.iso(e.date)), first: k == 0) {
-                    DateTile(day: DateKit.day(e.date), month: DateKit.monthName(DateKit.ym(e.date), short: true))
-                } trailing: {
-                    AmountText(text: (e.amt > 0 ? "+" : "") + L.money.f(e.amt), color: e.amt > 0 ? Tok.cap : Tok.text)
-                }
-            }
-            if shown.isEmpty { PlanSoftNote("Nothing scheduled in the next 30 days.") }
         }
     }
 
@@ -655,10 +1247,11 @@ private struct PlanLevelLine: Shape {
 
 // MARK: Planned buy row
 
-/// A planned purchase as the board's row: "name · cost" on the left, the vote on the right in
-/// green (both said yes) or yellow (waiting). Tap the name to edit. Tap the vote to give or take
-/// back your yes; once you've both said yes, to mark it bought (logs a Shopping expense and
-/// takes it off). Touch and hold for both votes, Mark bought, Edit, and whether it fits.
+/// A planned purchase as the board's row (10 above and below, the line under it): "name"
+/// (14) " · cost" (12, grey) on the left, the vote (12) on the right in green (both said yes)
+/// or yellow (waiting). Tap the name to edit. Tap the vote to give or take back your yes; once
+/// you've both said yes, to mark it bought (logs a Shopping expense and takes it off). Touch
+/// and hold for both votes, Mark bought, Edit, and whether it fits.
 @MainActor
 private struct PlanBuyRow: View {
     var item: Planned
@@ -680,8 +1273,8 @@ private struct PlanBuyRow: View {
         let hint: String = both ? "Marks it bought" : (mine ? "Takes back your yes" : "Says yes from you")
         HStack(alignment: .center, spacing: 10) {
             Button { router.form = .planned(p) } label: {
-                (Text(p.name).font(.geist(15)).foregroundStyle(Tok.text)
-                    + Text(" · \(L.money.num(p.cost))").font(.geist(13)).foregroundStyle(Tok.sub))
+                (Text(p.name).font(.geist(14)).foregroundStyle(Tok.text)
+                    + Text(" · \(L.money.num(p.cost))").font(.geist(12)).foregroundStyle(Tok.sub))
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .padding(.vertical, 10)
@@ -694,7 +1287,7 @@ private struct PlanBuyRow: View {
             Button {
                 if both { confirmBuy = true } else if me != .joint { store.vote(p, who: me) }
             } label: {
-                Text(status).font(.geist(13)).foregroundStyle(both ? PlanInk.yes : PlanInk.waiting)
+                Text(status).font(.geist(12)).foregroundStyle(both ? PlanInk.yes : PlanInk.waiting)
                     .lineLimit(1)
                     .padding(.vertical, 10)
                     .contentShape(Rectangle())
@@ -726,4 +1319,3 @@ private struct PlanBuyRow: View {
         }
     }
 }
-

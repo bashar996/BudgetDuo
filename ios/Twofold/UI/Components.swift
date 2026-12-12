@@ -321,7 +321,7 @@ struct BalancedColumns: Layout {
     }
 }
 
-/// The list-and-details pages (Duo5Split*: Accounts, Debt & cards and every More page).
+/// The list-and-details pages (Duo5Split*: Accounts, Debts and every More page).
 /// Open Duo: the header (caption, title, a short note on the right, the sibling chips) stays put;
 /// under it the list fills the left half up to the hinge and the details fill the rest, and each
 /// side scrolls on its own. Folded and upright (Fold5Split*, Up5Split*): one scroll — header,

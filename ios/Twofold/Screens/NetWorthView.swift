@@ -6,9 +6,9 @@ import SwiftUI
 /// accounts, savings accounts, investments, then each asset) and What you owe (loans and
 /// cards), each its own glass card; "+ Add something you own" (an asset or an investment).
 /// The details: the overview (what you own and owe, the net worth over 3M / 6M / 1Y, and the
-/// way to Debt & cards); an account group with its accounts and this month's change; the
+/// way to Debts); an account group with its accounts and this month's change; the
 /// investments with their gains, Update values and Add investment; an asset with Update value
-/// and Edit; what you owe with the debt-free date and the way to Debt & cards.
+/// and Edit; what you owe with the debt-free date and the way to Debts.
 /// Open Duo: a tap shows the item on the right (tap it again for the overview). Folded and
 /// upright (Fold5Split): a tap opens the details in place of the list, with Back to the list.
 @MainActor
@@ -204,7 +204,7 @@ struct NetWorthView: View {
             .rise(1)
         if hasOwe(L) {
             MSLink(title: "See what you owe in Debts") { router.openDebts() }
-                .accessibilityHint("Opens Debt & cards: loans, card plans and the payoff plan")
+                .accessibilityHint("Opens Debts: loans, cards and the payoff plan")
         }
     }
 

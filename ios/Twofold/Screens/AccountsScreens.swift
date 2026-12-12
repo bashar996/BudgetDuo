@@ -384,7 +384,7 @@ struct AccountsView: View {
     }
 
     /// "Pay AED 3,150" (the board's 48pt full-width pill, ".gg" 16pt medium). Cards keep the
-    /// keypad (as Debt & cards): Pay in full, Minimum or Other amount, each opening Add entry as
+    /// keypad (as Debts): Pay in full, Minimum or Other amount, each opening Add entry as
     /// a move from the everyday account to the card, the amount filled in.
     @ViewBuilder
     private func payPill(_ a: Account, _ cs: CardPlanState, _ L: Ledger) -> some View {

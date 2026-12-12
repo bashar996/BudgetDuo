@@ -88,8 +88,8 @@ struct MainView: View {
         let extra = max(0, railWidth - strip)
         // A tab's first page: the still scene on the left half (the same on every tab, so it
         // stays put when you switch), the tab in the right half, each scrolling on its own.
-        // Pages opened on top span the width, and so does Budget's first page (Bud5Blend: its
-        // own header across both halves, the plan up to the hinge, the details on the right).
+        // Pages opened on top span the width, and so do Budget's and Plan ahead's first pages
+        // (Bud6Duo, Plan7Duo: two columns, the left one ending on the hinge).
         let scene = router.path.isEmpty && ShellTabStack.besideScene(router.tab)
         HStack(spacing: 0) {
             if scene {
@@ -188,8 +188,9 @@ private struct ShellTabStack: View {
     @Environment(Router.self) private var router
 
     /// On the open Duo, this tab's first page sits in the right half beside the still scene.
-    /// Every tab but Budget, whose blend (Bud5Blend) takes the whole width beside the rail.
-    static func besideScene(_ tab: AppTab) -> Bool { tab != .budget }
+    /// Every tab but Budget (Bud6Duo) and Plan ahead (Plan7Duo), whose two columns take the
+    /// whole width beside the rail.
+    static func besideScene(_ tab: AppTab) -> Bool { tab != .budget && tab != .plan }
 
     var body: some View {
         NavigationStack(path: Binding(get: { router.paths[tab] ?? [] }, set: { router.paths[tab] = $0 })) {

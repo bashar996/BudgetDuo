@@ -35,7 +35,7 @@ func termText(_ n: Int) -> String {
 /// 1250 → "1250", 12.5 → "12.50" (what the loan form shows in its fields).
 private func loanFieldNumber(_ x: Double) -> String { x == x.rounded() ? String(Int(x)) : String(format: "%.2f", x) }
 
-// MARK: Pieces shared by Debt & cards, the loan and the card plan pages
+// MARK: Pieces shared by Debts, the loan and the card plan pages
 
 /// A soft one- or two-line note inside a card (empty lists, hints). Bills uses it too.
 struct PlanSoftNote: View {
@@ -161,6 +161,11 @@ enum DebtText {
         return Money.pct(st.progress)
     }
 
+    /// The loan's rate as Debts shows it: "Reducing 3.9%", "Flat 4.5%".
+    static func rateLabel(_ st: LoanState) -> String {
+        (st.rateType == "flat" ? "Flat " : "Reducing ") + pctText(st.rate) + "%"
+    }
+
     /// The loan's line in its details: "Reducing 3.9% · ends Dec 2029", "Paid off".
     static func loanHeadLine(_ st: LoanState) -> String {
         if st.balance <= 0.005 { return "Paid off" }
@@ -193,7 +198,7 @@ enum DebtText {
         return cut.isEmpty ? t : cut
     }
 
-    /// "3.9% a year", "No interest" (the payoff order and the jars).
+    /// "3.9% a year", "No interest" (the payoff order).
     static func aprLine(_ apr: Double, card: Bool = false) -> String {
         if apr <= 0.005 { return "No interest" }
         let p = apr >= 10 ? String(Int(apr.rounded())) : pctText((apr * 10).rounded() / 10)
@@ -280,7 +285,7 @@ struct LoanHoldPay: View {
     var ledger: Ledger
     var compact = true
     var full = false
-    /// Full size: the board's hold is 46pt on the loan page, 48pt on Debt & cards' details.
+    /// Full size: the board's hold is 46pt on the loan page, 48pt in Debts' loan details.
     var height: CGFloat = 46
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
@@ -445,8 +450,8 @@ struct LoanScheduleLine: View {
 }
 
 /// A loan's extra payment: the amount field, what it saves (interest and months), and Hold to
-/// pay it (logged as an extra payment). The loan page opens it under its figure; Debt & cards
-/// under the loan's Pay extra. `topLine` draws the hairline 14pt above it (inside a card).
+/// pay it (logged as an extra payment). The loan page opens it under its figure; Debts
+/// under the loan's Pay extra once. `topLine` draws the hairline 14pt above it (inside a card).
 @MainActor
 struct LoanExtraPanel: View {
     var loan: Debt
@@ -505,11 +510,11 @@ struct LoanExtraPanel: View {
     }
 }
 
-// MARK: Paid ring, loan tag, payment card (Duo5SplitDebt)
+// MARK: Paid ring, payment card (Debt7)
 
-/// The loan's paid ring (".ring"): a 64pt ring (r 26, 6pt stroke in a 64 box; the details' big
-/// one is 120pt with a 5-in-64 stroke), mint on a faint track, the percent (14pt / 24pt semibold)
-/// over "PAID" (9pt medium, .06em, soft), 3pt apart.
+/// The loan's paid ring (Debt7's ".ring"): a 64pt ring (r 26, 5pt stroke in a 64 box; the
+/// details' big one is the same drawing at 120pt), mint on a faint track, the percent (14pt /
+/// 24pt semibold) over "PAID" (9pt medium, .06em, soft), 3pt apart.
 struct DebtPaidRing: View {
     var fraction: Double
     var size: CGFloat = 64
@@ -518,7 +523,7 @@ struct DebtPaidRing: View {
     var body: some View {
         let big = size > 80
         let k = size / 64
-        let lw = (big ? 5 : 6) * k
+        let lw = 5 * k
         let f = Money.pct(fraction)
         ZStack {
             Circle().inset(by: 6 * k)
@@ -534,22 +539,6 @@ struct DebtPaidRing: View {
             }
         }
         .frame(width: size, height: size)
-    }
-}
-
-/// The "LOAN" tag beside a loan's name (".ltag": 10pt semibold, .06em, 3 × 7 inside a 1pt
-/// line with 6pt corners).
-struct LoanTag: View {
-    var body: some View {
-        Text("LOAN").font(.geist(10, .semibold)).tracking(em: 0.06, size: 10)
-            .foregroundStyle(Color(hex: 0x9AA39F))
-            .padding(.vertical, 3).padding(.horizontal, 7)
-            .overlay {
-                RoundedRectangle(cornerRadius: 6, style: .circular)
-                    .strokeBorder(Color.dyn(0xFFFFFF, 0x16201B, night: 0.25, paper: 0.25), lineWidth: 1)
-            }
-            .fixedSize()
-            .accessibilityHidden(true)
     }
 }
 
@@ -574,9 +563,10 @@ enum PayCardPalette {
 /// Three rows, spaced apart so the chip never sits under the name or the amount: the name
 /// (14pt semibold, one line) with the "Owed AED 3,150" tag (11pt + 18pt semibold, a glass
 /// capsule 24pt high); the gold chip (34 × 26) and the two network circles; the masked number
-/// (monospaced 15pt, .12em) with the due line (11pt) and the 5pt limit bar. 152pt high in the
-/// list; `big` (the details) keeps the 1.586 card ratio, at most 360pt wide, 18 × 20 inside,
-/// a 19pt number and a 40 × 30 chip. `selected` draws the 2pt lime ring 3pt outside.
+/// (monospaced 15pt, .12em) with the due line (11pt) and the 5pt limit bar. `height` high in
+/// the list (Debt7's ".pcard.mini" is 136pt); `big` (the details) keeps the 1.586 card ratio,
+/// at most 360pt wide, 18 × 20 inside, a 19pt number and a 40 × 30 chip. `selected` draws the
+/// 2pt lime ring 3pt outside.
 struct PayCardFace: View {
     var name: String
     var tagLabel: String
@@ -588,6 +578,8 @@ struct PayCardFace: View {
     var palette: Int
     var big = false
     var selected = false
+    /// The list card's height (not `big`).
+    var height: CGFloat = 152
 
     private static let ink = Color(hex: 0xF7FAF8)
 
@@ -597,7 +589,7 @@ struct PayCardFace: View {
             .padding(.vertical, big ? 18 : 14)
             .padding(.horizontal, big ? 20 : 16)
             .frame(maxWidth: .infinity, maxHeight: big ? .infinity : nil, alignment: .topLeading)
-            .frame(height: big ? nil : 152)
+            .frame(height: big ? nil : height)
             .background { face(shape) }
             .clipShape(shape)
             .overlay {
@@ -746,7 +738,7 @@ struct LoanPage: View {
                     LoanDetailView(id: id)
                 }
             } else {
-                Page(title: "Loan", cap: "Debt & cards", route: .loan(id)) {
+                Page(title: "Loan", cap: "Debts", route: .loan(id)) {
                     ColumnFlow {
                         DebtNoteCard(emoji: "🧾", title: "This loan has been deleted", text: "Payments already logged stay in Activity.")
                     }
@@ -800,7 +792,7 @@ struct LoanDetailView: View {
         if embedded {
             card
         } else {
-            Page(title: "Loan", cap: "Debt & cards", route: .loan(id)) {
+            Page(title: "Loan", cap: "Debts", route: .loan(id)) {
                 ColumnFlow { card }
             }
         }
@@ -830,7 +822,7 @@ struct LoanDetailView: View {
                 cards(d, st, L)
             }
         } else {
-            Page(title: d.name, cap: "Debt & cards", route: .loan(id)) {
+            Page(title: d.name, cap: "Debts", route: .loan(id)) {
                 ColumnFlow { cards(d, st, L) }
             }
         }
