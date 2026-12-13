@@ -23,7 +23,7 @@ struct MainView: View {
     var body: some View {
         @Bindable var router = router
         GeometryReader { geo in
-            let posture = ShellPosture.of(width: geo.size.width)
+            let posture = ShellPosture.of(width: geo.size.width, strip: geo.safeAreaInsets.trailing)
             let wide = posture == .open
             shell(posture: posture, height: geo.size.height, homeIndicator: geo.safeAreaInsets.bottom > 0,
                   strip: geo.safeAreaInsets.trailing,
@@ -71,7 +71,7 @@ struct MainView: View {
         case .open:
             openShell(strip: strip, half: half)
         case .folded:
-            foldedShell(homeIndicator: homeIndicator)
+            foldedShell(homeIndicator: homeIndicator, strip: strip)
         case .upright:
             uprightShell(homeIndicator: homeIndicator)
         }
@@ -126,19 +126,24 @@ struct MainView: View {
     /// is the round plus at the foot of the rail; the toasts float over the bottom of the page,
     /// left of the rail.
     @ViewBuilder
-    private func foldedShell(homeIndicator: Bool) -> some View {
+    private func foldedShell(homeIndicator: Bool, strip: CGFloat) -> some View {
+        // With the phone's side strip (the folded Duo), the rail lives in it as on the open Duo,
+        // under the clock and status icons, and pages give up only what the rail needs beyond
+        // it. Without one, the rail takes 72pt on the right (64pt rail, 8pt to the edge).
+        let extra: CGFloat = strip > 0 ? max(0, ShellRail.foldedReserve - strip) : ShellRail.foldedReserve
         ShellTabContent()
             .environment(\.railShown, true)
             .overlay(alignment: .bottom) {
                 ShellFoldedBottom(homeIndicator: homeIndicator)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
             }
-            .safeAreaPadding(.trailing, ShellRail.foldedReserve)
+            .safeAreaPadding(.trailing, extra)
             .overlay(alignment: .trailing) {
                 ShellRail(offline: offlineShown, folded: true)
-                    .padding(.top, 14)
+                    .padding(.top, strip > 0 ? 104 : 14)
                     .padding(.bottom, homeIndicator ? 2 : 14)
-                    .padding(.trailing, ShellRail.foldedReserve - 64)
+                    .padding(.trailing, strip > 0 ? 0 : ShellRail.foldedReserve - 64)
+                    .frame(width: strip > 0 ? max(strip, ShellRail.foldedReserve) : nil)
                     .frame(maxHeight: .infinity)
                     .ignoresSafeArea(.container, edges: .trailing)
                     // The keyboard (a search field, a name) slides over the rail's foot rather
