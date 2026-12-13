@@ -15,14 +15,18 @@ import Observation
 //   charge is paid when an entry of the bill is dated that day.
 // Undo deletes the entry (with the Undo toast), which also marks a monthly or yearly one unpaid.
 //
-// The page (list, then details): the monthly total (weekly × 52 ÷ 12, yearly ÷ 12, paused ones
-// left out) with each one's share as a colour bar, In Budget (the Subscriptions jar) and
-// Calendar (Bills); the next 30 days on one line; the yearly ones filling up (a twelfth goes in
-// at the start of each budget month, full on the charge date); "Yours · N on" as tiles with a
-// W, M or Y badge; "+ Add a subscription". The details: the price and how often it charges,
-// the next charge with its price (− / +, saved to `nextAmt`) and Hold to pay, Pause / Resume,
-// Stop after next / Keep it, Edit (name, icon, price, how often, next charge, Delete), and the
-// last charges (the three months before this one, from its entries).
+// The page (list, then details): the Subscriptions jar on top (the same jar as Budget's, drawn
+// by the shared `SubJarView`): what's left of it ("AED 432 left of AED 560"), one icon slice per
+// charge this budget month sized by what it costs (faded, dashed and ticked once it has gone
+// out; bright while it's still coming; the yearly ones' twelfths gone on the first day), and
+// "AED 128 gone · AED 427 coming · 🫙 Same jar in Budget". Tap a slice to open its subscription.
+// Then the next 30 days on one line; the yearly ones filling up (a twelfth goes in at the start
+// of each budget month, full on the charge date); "Yours · N on" as tiles with a W, M or Y
+// badge; "+ Add a subscription". The details: the price and how often it charges, the next
+// charge with its price (− / +, saved to `nextAmt`), Hold to mark paid (the next charge due this
+// month; its slice empties), Pause / Resume, Stop after next / Keep it, Edit (name, icon,
+// price, how often, next charge, Delete), and the last charges (the three months before this
+// one, from its entries).
 // Open Duo: list beside details, each scrolling on its own (Back is on the rail). Folded and
 // upright: the list; a tile opens its details in place of the list, with Back beside the title.
 
@@ -69,16 +73,81 @@ enum SubCycle: String, CaseIterable, Identifiable {
     }
 }
 
-/// Links into the page and out of it that the router has no slot for: Budget opening at the
-/// Subscriptions jar, and Budget's jar opening one subscription here. Set, then navigate; the
-/// page it's meant for takes it (and clears it) when it appears or sees it change.
+/// A link into the page the router has no slot for: Budget's Subscriptions jar opening one
+/// subscription here. Set it, then navigate; the page takes it (and clears it) when it appears
+/// or sees it change.
 @Observable
 final class SubsLink {
     static let shared = SubsLink()
-    /// Budget: open the Subscriptions jar.
-    var budgetJar = false
     /// Subscriptions: show this one.
     var sub: String?
+}
+
+/// One slice of this budget month's Subscriptions jar: a charge (gone once it's paid), the
+/// twelfth a yearly one sets aside on the first day (gone), or other spending logged in
+/// Subscriptions. When the jar is too narrow, one subscription's charges merge (`count`).
+struct SubSlice: Identifiable {
+    let id: String
+    /// Its subscription (nil: other Subscriptions spending).
+    let billId: String?
+    let icon: String
+    let name: String
+    let amount: Double
+    /// Its charge day ("yyyy-MM-dd"; a twelfth or other spending: the budget month's first day).
+    let date: String
+    let gone: Bool
+    let twelfth: Bool
+    /// Its colour (`SubTok.tint`).
+    let slot: Int
+    /// How many charges it stands for.
+    let count: Int
+
+    func merged(with x: SubSlice) -> SubSlice {
+        SubSlice(id: id, billId: billId, icon: icon, name: name, amount: amount + x.amount, date: date,
+                 gone: gone, twelfth: twelfth, slot: slot, count: count + x.count)
+    }
+}
+
+/// The Subscriptions jar this budget month, worked out once for Subscriptions and Budget so both
+/// show the same money: what it holds (the Subscriptions category's limit plus any rollover),
+/// what has gone out and what is still coming.
+struct SubJarMonth {
+    /// Gone first, then by day.
+    let slices: [SubSlice]
+    let limit: Double
+    /// The entries counted as gone (charges and other Subscriptions spending), newest first.
+    let entries: [Tx]
+    /// "December" (the budget month), for VoiceOver.
+    let monthName: String
+    let today: String
+
+    var gone: Double { slices.filter(\.gone).reduce(0) { $0 + $1.amount } }
+    var coming: Double { slices.filter { !$0.gone }.reduce(0) { $0 + $1.amount } }
+    var left: Double { limit - gone }
+    /// The empty end of the jar: what's left once everything still coming has gone too.
+    var spare: Double { max(0, limit - gone - coming) }
+    /// The yearly ones' twelfths.
+    var setAside: Double { slices.filter(\.twelfth).reduce(0) { $0 + $1.amount } }
+    var yearlyCount: Int { slices.filter(\.twelfth).count }
+
+    /// "Subscriptions jar, AED 560 this month. AED 128 gone out, AED 427 still coming in
+    /// December, AED 432 left in the jar."
+    func aria(_ m: Money) -> String {
+        "Subscriptions jar, " + m.f(limit) + " this month. " + m.f(gone) + " gone out, " + m.f(coming)
+            + " still coming in " + monthName + ", " + m.f(left) + " left in the jar"
+    }
+
+    /// "News app, AED 9, paid", "Music family, AED 33, coming Dec 18".
+    func aria(_ x: SubSlice, _ m: Money) -> String {
+        var s = x.name
+        if x.twelfth { s += ", a twelfth" }
+        if x.count > 1 { s += ", \(x.count) charges" }
+        s += ", " + m.f(x.amount)
+        if x.twelfth { return s + ", set aside" }
+        if x.gone { return s + ", paid" }
+        if x.date < today { return s + ", due since " + SubPlan.short(x.date) }
+        return s + (x.count > 1 ? ", coming from " : ", coming ") + SubPlan.short(x.date)
+    }
 }
 
 /// One subscription, worked out for today.
@@ -240,6 +309,92 @@ enum SubPlan {
         let na = a.next ?? "9999", nb = b.next ?? "9999"
         if na != nb { return na < nb }
         return a.bill.name < b.bill.name
+    }
+
+    /// Spending jars other than Subscriptions: a subscription's charge logged in one of their
+    /// categories spends from that jar, not this one.
+    static func otherJarCats(_ L: Ledger) -> Set<String> {
+        var out = Set<String>()
+        for r in L.rows where r.group != .personal && r.id != jarCat {
+            let j: String = Catalog.jar(r.id, group: r.group, variable: r.variable, L.household) ?? "bill"
+            if j != "bill" { out.insert(r.id) }
+        }
+        return out
+    }
+
+    /// This budget month's jar: each weekly and monthly charge (gone with what its entry came
+    /// to once paid; coming at its price while not; a skipped one, or one of a paused
+    /// subscription, isn't there), each yearly one's twelfth (gone on the first day; its yearly
+    /// charge pays from what was set aside, so it isn't counted again), then any other spending
+    /// in Subscriptions as one gone slice.
+    static func jarMonth(_ L: Ledger, rows: [SubRow]) -> SubJarMonth {
+        let p = L.period
+        let others = otherJarCats(L)
+        var slices: [SubSlice] = []
+        var used = Set<String>()
+        var entries: [Tx] = []
+        for r in rows {
+            let b = r.bill
+            if r.cycle == .year {
+                if r.on && r.monthly > 0 {
+                    slices.append(SubSlice(id: b.id + "~12", billId: b.id, icon: r.icon, name: b.name, amount: r.monthly,
+                                           date: p.from, gone: true, twelfth: true, slot: r.slot, count: 1))
+                }
+                continue
+            }
+            for d in charges(b, from: p.from, to: p.to, L) {
+                if let t = payment(b, d, L) {
+                    used.insert(t.id)
+                    if t.cat != jarCat && others.contains(t.cat) { continue }
+                    entries.append(t)
+                    slices.append(SubSlice(id: b.id + d, billId: b.id, icon: r.icon, name: b.name, amount: t.amt,
+                                           date: d, gone: true, twelfth: false, slot: r.slot, count: 1))
+                } else if !isPaid(b, d, L) && !r.paused {
+                    slices.append(SubSlice(id: b.id + d, billId: b.id, icon: r.icon, name: b.name, amount: r.price,
+                                           date: d, gone: false, twelfth: false, slot: r.slot, count: 1))
+                }
+            }
+        }
+        let charging = Set(rows.filter { $0.cycle != .year }.map(\.id))
+        var other = 0.0
+        for t in L.monthExpenses where !used.contains(t.id) {
+            if let bid = t.billId {
+                guard charging.contains(bid), t.cat == jarCat || !others.contains(t.cat) else { continue }
+            } else if t.cat != jarCat {
+                continue
+            }
+            other += t.amt
+            entries.append(t)
+        }
+        if other >= 0.005 {
+            slices.append(SubSlice(id: "~other", billId: nil, icon: Catalog.emoji(jarCat), name: "Other subscription spending",
+                                   amount: other, date: p.from, gone: true, twelfth: false, slot: 6, count: 1))
+        }
+        let sorted: [SubSlice] = slices.sorted { (a: SubSlice, b: SubSlice) -> Bool in
+            if a.gone != b.gone { return a.gone }
+            if a.date != b.date { return a.date < b.date }
+            return a.name < b.name
+        }
+        let limit: Double = L.rows.first { $0.id == jarCat }?.avail ?? 0
+        let newest: [Tx] = entries.sorted { (a: Tx, b: Tx) -> Bool in
+            if a.date != b.date { return a.date > b.date }
+            return (a.createdAt ?? .distantPast) > (b.createdAt ?? .distantPast)
+        }
+        return SubJarMonth(slices: sorted, limit: limit, entries: newest, monthName: L.monthName, today: L.todayIso)
+    }
+
+    /// One slice per subscription and state (gone / coming), in order of first appearance.
+    static func grouped(_ slices: [SubSlice]) -> [SubSlice] {
+        var out: [SubSlice] = []
+        for x in slices {
+            if x.billId != nil,
+               let i = out.firstIndex(where: { $0.billId == x.billId && $0.gone == x.gone && $0.twelfth == x.twelfth }) {
+                out[i] = out[i].merged(with: x)
+            } else {
+                out.append(x)
+            }
+        }
+        return out
     }
 
     /// What every subscription takes a month together (the Subscriptions jar's target).
@@ -562,7 +717,7 @@ struct SubscriptionsView: View {
         return VStack(alignment: .leading, spacing: 0) {
             listHeader.padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
             VStack(alignment: .leading, spacing: 12) {
-                totalCard(L, rows).rise(0)
+                jarCard(L, rows).rise(0)
                 if !on.isEmpty { timelineCard(L, on).rise(1) }
                 if on.contains(where: { $0.cycle == .year }) { fillCard(L, on).rise(2) }
             }
@@ -607,43 +762,59 @@ struct SubscriptionsView: View {
         }
     }
 
-    /// The month (".card" 14 × 16): "AED 558 a month" (30pt), each one's share as a colour bar
-    /// (12pt, 2pt gaps), In Budget and Calendar.
-    private func totalCard(_ L: Ledger, _ rows: [SubRow]) -> some View {
+    /// The Subscriptions jar (".card" 14 / 14 / 12): the 🫙 (20pt), what's left (30pt) and "left
+    /// of AED 560" (12pt); the jar (64pt, 12 below), each slice tapped opens its subscription;
+    /// then (10 below) what's gone and coming, and "🫙 Same jar in Budget". While the jar holds
+    /// less than the subscriptions take a month, a line says so (it's funded in Budget).
+    private func jarCard(_ L: Ledger, _ rows: [SubRow]) -> some View {
         let m = L.money
-        let total = SubPlan.monthlyTotal(rows)
-        let n = rows.filter(\.on).count
-        let aria = m.f(total) + " a month for " + MSKit.count(n, "subscription") + ", kept in the Subscriptions jar in Budget"
+        let jar = SubPlan.jarMonth(L, rows: rows)
+        let over = jar.left < -0.5
+        let need = SubPlan.monthlyTotal(rows)
+        let short = need - jar.limit >= 1
         return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(m.f(total)).font(.geist(30, .semibold)).tracking(em: -0.02, size: 30)
-                        .contentTransition(.numericText())
-                    Text(" a month").font(.geist(14, .medium)).foregroundStyle(Tok.sub)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("🫙").font(.system(size: 20)).accessibilityHidden(true)
+                Text(m.f(over ? -jar.left : jar.left)).font(.geist(30, .semibold)).tracking(em: -0.02, size: 30)
+                    .foregroundStyle(over ? Tok.hot : Tok.text)
+                    .contentTransition(.numericText())
+                    .lineBox(1.1, size: 30)
+                Text((over ? "over " : "left of ") + m.f(jar.limit)).font(.geist(12)).foregroundStyle(Tok.sub)
+            }
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .padding(.horizontal, 2)
+            .accessibilityElement(children: .combine)
+            SubJarView(jar: jar, size: .big, money: m) { id in pick(id) }
+                .padding(.top, 12)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    SubJarKey(jar: jar, money: m).fixedSize()
+                    Spacer(minLength: 0)
+                    sameJar.fixedSize()
                 }
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .lineBox(1.1, size: 30)
-                SubShareBar(parts: rows.filter { $0.monthly > 0 }.map { (w: $0.monthly, color: SubTok.tint($0.slot)) })
-                    .padding(.top, 12)
+                VStack(alignment: .leading, spacing: 6) {
+                    SubJarKey(jar: jar, money: m)
+                    HStack {
+                        Spacer(minLength: 0)
+                        sameJar
+                    }
+                }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(aria)
-            HStack(spacing: 8) {
-                SubsPill(text: "🫙 In Budget", label: "Subscriptions jar in Budget") { openJar() }
-                SubsPill(text: "📅 Calendar", label: "See renewals on the bill calendar") { router.open(.bills) }
+            .padding(.top, 10).padding(.horizontal, 2)
+            if short {
+                Text("The jar holds \(m.f(jar.limit)); your subscriptions take \(m.f(need)) a month. Fund it in Budget.")
+                    .font(.geist(12)).foregroundStyle(SubTok.amber)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8).padding(.horizontal, 2)
             }
-            .padding(.top, 12)
         }
-        .glassCard(vertical: 15, horizontal: 17)
+        .padding(.top, 15).padding(.horizontal, 15).padding(.bottom, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { GlassCardBackground() }
     }
 
-    /// Budget, at the Subscriptions jar.
-    private func openJar() {
-        SubsLink.shared.budgetJar = true
-        withAnimation(Motion.pick(reduce)) {
-            router.paths[.budget] = []
-            router.select(.budget)
-        }
+    private var sameJar: some View {
+        Text("🫙 Same jar in Budget").font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
     }
 
     /// "NEXT 30 DAYS": what renews from today on one line (".tl" 66pt): weekly ones small on the
@@ -805,6 +976,7 @@ struct SubscriptionsView: View {
         if let r = current(rows) {
             mainCard(L, r).rise(0)
             nextCard(L, r).rise(1)
+            payButton(L, r).rise(2)
             actions(r).rise(2)
             historyCard(L, r).rise(3)
         } else {
@@ -849,7 +1021,7 @@ struct SubscriptionsView: View {
     }
 
     /// "NEXT CHARGE" with its date; the price of the next charge (24pt) between − and + (44pt),
-    /// and how it differs from now; Hold to pay once it's due this month (tap Paid to undo).
+    /// and how it differs from now.
     private func nextCard(_ L: Ledger, _ r: SubRow) -> some View {
         let m = L.money
         let b = r.bill
@@ -889,13 +1061,13 @@ struct SubscriptionsView: View {
                 }
             }
             .padding(.top, 12)
-            payButton(L, r)
         }
         .glassCard(vertical: 15, horizontal: 17)
     }
 
-    /// Hold to pay the charge due this budget month; once paid (and none other is due), Paid
-    /// with its date, tap to undo.
+    /// "Hold to mark paid · Dec 13" (52pt, 15pt medium, the full width, under the next charge):
+    /// pays the next charge due this budget month, and its slice in the jar empties. Once paid
+    /// (and none other is due), Paid with its date, tap to undo.
     @ViewBuilder
     private func payButton(_ L: Ledger, _ r: SubRow) -> some View {
         let b = r.bill
@@ -906,13 +1078,14 @@ struct SubscriptionsView: View {
             let amount: String = m.f(SubPlan.price(b))
             let paidAmt: String = last.flatMap { SubPlan.payment(b, $0, L) }.map { m.f($0.amt) } ?? m.f(b.amt)
             let late = due.map { $0 < L.todayIso } ?? false
+            let title: String = "Hold to mark paid · " + (due.map { SubPlan.short($0) } ?? "")
             let doneTitle: String = "Paid " + paidAmt + (last.map { " · " + SubPlan.short($0) } ?? "") + " · tap to undo"
-            HoldButton("Hold to pay " + amount, doneTitle: doneTitle, done: due == nil, holdingTitle: "Keep holding",
-                       full: true, pulse: late, voiceLabel: "Pay " + b.name + (due.map { ", due " + SubPlan.spoken($0) } ?? ""),
-                       height: 48, fontSize: 16,
+            let voice: String = due.map { "Mark the " + b.name + " charge on " + SubPlan.spoken($0) + " as paid, " + amount }
+                ?? b.name + " charge"
+            HoldButton(title, doneTitle: doneTitle, done: due == nil, holdingTitle: "Keep holding",
+                       full: true, pulse: late, voiceLabel: voice, height: 52, fontSize: 15,
                        onConfirm: { if let d = due { SubPlan.pay(b, on: d, L, store) } },
                        onUndo: { if let d = last { SubPlan.unpay(b, on: d, L, store, router) } })
-                .padding(.top, 14)
                 .accessibilityHint(due == nil ? "Deletes the payment, with Undo" : "Logs the charge from your main account")
         }
     }
@@ -1138,28 +1311,284 @@ private struct SubBadge: View {
     }
 }
 
-/// Each one's share of the month (".sbar": 12pt, 2pt gaps, round ends).
-private struct SubShareBar: View {
-    var parts: [(w: Double, color: Color)]
+/// The Subscriptions jar's two sizes: big (Subscriptions, Budget's jar details: 64pt, the
+/// slices tappable) and mini (Budget's jar row: 30pt).
+enum SubJarSize { case big, mini }
+
+/// The Subscriptions jar (".sjar"), shared by Subscriptions and Budget: faint glass with a 1.5pt
+/// edge and a soft lilac glow, holding one slice per charge, sized by what it costs this month
+/// (at least 28pt, mini 18), then the empty end. A slice still coming is its subscription's
+/// colour with its icon; one gone out is dashed, faded and ticked. When the slices can't all
+/// fit, one subscription's charges merge into one slice. Big and tappable: each tap area is at
+/// least 44pt wide (a thin slice borrows from a wide neighbour; a run of thin ones of different
+/// subscriptions opens a menu to pick one). VoiceOver reads each slice ("News app, AED 9,
+/// paid") and opens it. Slices resize over .35s (not with Reduce Motion).
+struct SubJarView: View {
+    var jar: SubJarMonth
+    var size: SubJarSize = .big
+    var money: Money
+    /// A tapped slice's subscription. nil: the jar is a picture (mini, inside its row's button).
+    var onPick: ((String) -> Void)? = nil
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    init(jar: SubJarMonth, size: SubJarSize = .big, money: Money, onPick: ((String) -> Void)? = nil) {
+        self.jar = jar; self.size = size; self.money = money; self.onPick = onPick
+    }
+
+    private var big: Bool { size == .big }
+    private var height: CGFloat { big ? 64 : 30 }
+    private var pad: CGFloat { big ? 4 : 3 }
+    private var gap: CGFloat { big ? 3 : 2 }
+    private var minW: CGFloat { big ? 28 : 18 }
+    private var outerRadius: CGFloat { big ? 24 : 15 }
+    private var innerRadius: CGFloat { big ? 18 : 12 }
+    private static let edge: CGFloat = 1.5
+
     var body: some View {
         GeometryReader { g in
-            let gaps: CGFloat = CGFloat(max(0, parts.count - 1)) * 2
-            let sum: Double = parts.reduce(0) { $0 + $1.w }
-            let room: CGFloat = max(0, g.size.width - gaps)
-            HStack(spacing: 2) {
-                if parts.isEmpty || sum <= 0 {
-                    Rectangle().fill(SubTok.line)
-                } else {
-                    ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
-                        Rectangle().fill(p.color).frame(width: room * CGFloat(p.w / sum))
+            let room: CGFloat = max(0, g.size.width - 2 * (pad + SubJarView.edge))
+            let shown: [SubSlice] = fits(jar.slices, room) ? jar.slices : SubPlan.grouped(jar.slices)
+            let ws: [CGFloat] = widths(shown, room: room)
+            ZStack(alignment: .leading) {
+                HStack(spacing: gap) {
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { i, x in
+                        slice(x, width: ws[i])
                     }
+                    Color.clear.frame(width: ws.last ?? 0)
+                        .accessibilityHidden(true)
+                }
+                if big, let onPick {
+                    hitLayer(shown, ws, onPick)
+                        .accessibilityHidden(true)
                 }
             }
-            .frame(width: g.size.width, height: 12, alignment: .leading)
+            .padding(pad + SubJarView.edge)
+            .frame(width: g.size.width, height: height, alignment: .leading)
+            .background { glass }
         }
-        .frame(height: 12)
-        .clipShape(Capsule())
-        .accessibilityHidden(true)
+        .frame(height: height)
+        .animation(reduce ? nil : .easeOut(duration: 0.35), value: animationKey)
+        .accessibilityElement(children: big && onPick != nil ? .contain : .ignore)
+        .accessibilityLabel(jar.aria(money))
+    }
+
+    /// Changes when a slice comes, goes or changes size.
+    private var animationKey: String {
+        jar.slices.map { $0.id + ($0.gone ? "g" : "c") + String(Int($0.amount.rounded())) }.joined(separator: "|")
+            + "|" + String(Int(jar.spare.rounded()))
+    }
+
+    /// Night: rgba(255,255,255,.04), a 1.5pt edge at .2, inset 0 2px 10px rgba(0,0,0,.35) and
+    /// 0 0 18px rgba(205,176,255,.12). Paper: white .5, ink .15, inset 0 2px 8px ink .08.
+    private var glass: some View {
+        let paper = scheme == .light
+        let shadows: [BoxShadow] = paper
+            ? [.inner(Color(hex: 0x16201B, opacity: 0.08), y: 2, blur: 8)]
+            : [.inner(Color.black.opacity(0.35), y: 2, blur: 10), BoxShadow(Color(hex: 0xCDB0FF, opacity: 0.12), blur: 18)]
+        let border: Color = paper ? Color(hex: 0x16201B, opacity: 0.15) : Color.white.opacity(0.2)
+        let fill: Color = paper ? Color.white.opacity(0.5) : Color.white.opacity(0.04)
+        return BoxSurface(shape: .rounded(outerRadius), shadows: shadows, border: border, borderWidth: SubJarView.edge) {
+            fill
+        }
+    }
+
+    /// Every slice gets its least width.
+    private func fits(_ s: [SubSlice], _ room: CGFloat) -> Bool {
+        CGFloat(s.count) * (minW + gap) + 6 <= room
+    }
+
+    /// The slices' widths, then the empty end's: CSS flex (no basis, grow by amount, the end by
+    /// max(spare, 4)), with the least widths kept (28 / 18, the end 6).
+    private func widths(_ s: [SubSlice], room: CGFloat) -> [CGFloat] {
+        var weights: [Double] = s.map { max(0.0001, $0.amount) }
+        weights.append(max(jar.spare, 4))
+        var mins: [CGFloat] = Array(repeating: minW, count: s.count)
+        mins.append(6)
+        let free: CGFloat = max(0, room - gap * CGFloat(s.count))
+        return SubJarView.flex(weights, mins: mins, room: free)
+    }
+
+    /// Grow by weight; any item under its least width is held there and the rest share what's
+    /// left again (CSS's freeze loop). Squeezed to fit when even the least widths don't.
+    static func flex(_ weights: [Double], mins: [CGFloat], room: CGFloat) -> [CGFloat] {
+        let n = weights.count
+        var held: [CGFloat?] = Array(repeating: nil, count: n)
+        for _ in 0..<max(1, n) {
+            let fixed: CGFloat = held.compactMap { $0 }.reduce(0, +)
+            let weight: Double = weights.indices.filter { held[$0] == nil }.reduce(0.0) { $0 + weights[$1] }
+            let left: CGFloat = max(0, room - fixed)
+            var changed = false
+            for i in 0..<n where held[i] == nil {
+                let w: CGFloat = weight > 0 ? left * CGFloat(weights[i] / weight) : 0
+                if w < mins[i] {
+                    held[i] = mins[i]
+                    changed = true
+                }
+            }
+            if !changed { break }
+        }
+        let fixed: CGFloat = held.compactMap { $0 }.reduce(0, +)
+        let weight: Double = weights.indices.filter { held[$0] == nil }.reduce(0.0) { $0 + weights[$1] }
+        let left: CGFloat = max(0, room - fixed)
+        var out: [CGFloat] = (0..<n).map { i in held[i] ?? (weight > 0 ? left * CGFloat(weights[i] / weight) : 0) }
+        let total: CGFloat = out.reduce(0, +)
+        if total > room && total > 0 {
+            let k: CGFloat = room / total
+            out = out.map { $0 * k }
+        }
+        return out
+    }
+
+    /// One slice (".sg"): coming, its colour with a light along the top and a little shade at the
+    /// foot (inset 0 1px 0 rgba(255,255,255,.45), inset 0 -6px 12px rgba(0,0,0,.12)) and its
+    /// icon (16pt, mini 11); gone, a 1.5pt dashed edge, the icon faded to grey and the tick.
+    private func slice(_ x: SubSlice, width: CGFloat) -> some View {
+        let paper = scheme == .light
+        let shape = RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+        let dash: Color = paper ? Color(hex: 0x16201B, opacity: 0.25) : Color.white.opacity(0.22)
+        let lights: [BoxShadow] = [.inner(Color.white.opacity(0.45), y: 1), .inner(Color.black.opacity(0.12), y: -6, blur: 12)]
+        return ZStack(alignment: .topTrailing) {
+            if x.gone {
+                shape.strokeBorder(dash, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            } else {
+                BoxSurface(shape: .rounded(innerRadius), shadows: lights) { SubTok.tint(x.slot) }
+            }
+            Text(x.icon).font(.system(size: big ? 16 : 11))
+                .grayscale(x.gone ? 1 : 0)
+                .opacity(x.gone ? 0.35 : 1)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if x.gone && big {
+                Text("✓").font(.geist(9, .semibold))
+                    .foregroundStyle(paper ? Color(hex: 0x1B6B52) : Color(hex: 0xD8F59A))
+                    .padding(.top, 1).padding(.trailing, 3)
+            }
+        }
+        .frame(width: width)
+        .frame(maxHeight: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(jar.aria(x, money))
+        .accessibilityAddTraits(x.billId != nil && onPick != nil ? .isButton : [])
+        .accessibilityAction {
+            if let id = x.billId, let onPick { onPick(id) }
+        }
+    }
+
+    /// The tap areas over the slices: each slice's width and the gap after it, a thin one
+    /// widened to 44 from a wide neighbour's spare, then thin ones left over grouped with the
+    /// next until each area is 44 wide. One subscription: a button; several: a menu.
+    private func hitLayer(_ s: [SubSlice], _ ws: [CGFloat], _ onPick: @escaping (String) -> Void) -> some View {
+        let regions: [(items: [SubSlice], width: CGFloat)] = hitRegions(s, ws)
+        return HStack(spacing: 0) {
+            ForEach(Array(regions.enumerated()), id: \.offset) { _, r in
+                hitArea(r.items, onPick)
+                    .frame(width: r.width)
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func hitArea(_ items: [SubSlice], _ onPick: @escaping (String) -> Void) -> some View {
+        let picks: [SubSlice] = SubPlan.grouped(items.filter { $0.billId != nil })
+        let ids: [String] = picks.compactMap(\.billId).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        if ids.count == 1, let id = ids.first {
+            Button { onPick(id) } label: { Color.clear.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+        } else if ids.count > 1 {
+            Menu {
+                ForEach(picks) { x in
+                    if let id = x.billId {
+                        Button(jar.aria(x, money)) { onPick(id) }
+                    }
+                }
+            } label: {
+                Color.clear.contentShape(Rectangle())
+            }
+        } else {
+            Color.clear
+        }
+    }
+
+    private static let target: CGFloat = 44
+
+    private func hitRegions(_ s: [SubSlice], _ ws: [CGFloat]) -> [(items: [SubSlice], width: CGFloat)] {
+        guard !s.isEmpty else { return [] }
+        // Each slice's area: its width and the gap after it; the last one also takes the end.
+        var hw: [CGFloat] = s.indices.map { ws[$0] + gap }
+        hw[hw.count - 1] += ws.last ?? 0
+        let t = SubJarView.target
+        for i in hw.indices where hw[i] < t {
+            var need: CGFloat = t - hw[i]
+            if i + 1 < hw.count {
+                let give: CGFloat = min(need, max(0, hw[i + 1] - t))
+                hw[i] += give; hw[i + 1] -= give; need -= give
+            }
+            if need > 0, i > 0 {
+                let give: CGFloat = min(need, max(0, hw[i - 1] - t))
+                hw[i] += give; hw[i - 1] -= give
+            }
+        }
+        var out: [(items: [SubSlice], width: CGFloat)] = []
+        var items: [SubSlice] = []
+        var width: CGFloat = 0
+        for i in s.indices {
+            items.append(s[i])
+            width += hw[i]
+            if width >= t - 0.5 {
+                out.append((items: items, width: width))
+                items = []
+                width = 0
+            }
+        }
+        if !items.isEmpty {
+            if let last = out.popLast() {
+                out.append((items: last.items + items, width: last.width + width))
+            } else {
+                out.append((items: items, width: width))
+            }
+        }
+        return out
+    }
+}
+
+/// The jar's key (".sjk": 12pt soft, 14 apart): the dashed swatch with what has gone, the
+/// lime-to-lilac swatch with what's still coming.
+struct SubJarKey: View {
+    var jar: SubJarMonth
+    var money: Money
+    @Environment(\.colorScheme) private var scheme
+
+    init(jar: SubJarMonth, money: Money) {
+        self.jar = jar; self.money = money
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            item(Text(money.f(jar.gone) + " gone"), gone: true)
+            item(Text(money.f(jar.coming) + " coming"), gone: false)
+        }
+        .font(.geist(12)).foregroundStyle(Tok.sub)
+        .lineLimit(1).minimumScaleFactor(0.8)
+        .contentTransition(.numericText())
+    }
+
+    private func item(_ text: Text, gone: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 4, style: .continuous)
+        let dash: Color = scheme == .light ? Color(hex: 0x16201B, opacity: 0.35) : Color.white.opacity(0.35)
+        return HStack(spacing: 6) {
+            Group {
+                if gone {
+                    shape.strokeBorder(dash, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                } else {
+                    shape.fill(LinearGradient(colors: [Color(hex: 0xD8F59A), Color(hex: 0xD7C6FF)], startPoint: .leading, endPoint: .trailing))
+                }
+            }
+            .frame(width: 12, height: 12)
+            .accessibilityHidden(true)
+            text
+        }
     }
 }
 
