@@ -5,17 +5,23 @@ import Observation
 // their own files; this file only names them, so the host switches below compile once
 // every page and panel exists.
 
-/// The eleven pages in the sidebar, in order (TandemDesktop board).
+/// The pages in the sidebar, in order, as on the iPhone: its tabs first (Home is Today), then
+/// More's pages with Bills and Subscriptions first, then Debts.
 enum MacPage: String, CaseIterable, Identifiable {
-    case home = "Home", activity = "Activity", budget = "Budget", bills = "Bills", accounts = "Accounts"
-    case savings = "Savings", goals = "Goals", worth = "Net worth", reports = "Reports", plan = "Plan ahead", us = "Us two"
+    case home = "Home", budget = "Budget", plan = "Plan ahead", savings = "Savings", goals = "Goals", worth = "Net worth"
+    case bills = "Bills", subs = "Subscriptions", debts = "Debts"
+    case activity = "Activity", accounts = "Accounts", reports = "Reports", us = "Us two"
     var id: String { rawValue }
+    /// The first of More's pages (the sidebar puts a "More" heading above it).
+    static let firstMore: MacPage = .bills
     var symbol: String {
         switch self {
         case .home: return "circle"
         case .activity: return "list.bullet"
         case .budget: return "circle.grid.2x2.fill"
         case .bills: return "calendar"
+        case .subs: return "arrow.triangle.2.circlepath"
+        case .debts: return "creditcard"
         case .accounts: return "building.columns"
         case .savings: return "drop"
         case .goals: return "flag"
@@ -141,6 +147,8 @@ struct MacPageHost: View {
         case .activity: MacActivityPage()
         case .budget: MacBudgetPage()
         case .bills: MacBillsPage()
+        case .subs: MacSubsPage()
+        case .debts: MacDebtsPage()
         case .accounts: MacAccountsPage()
         case .savings: MacSavingsPage()
         case .goals: MacGoalsPage()

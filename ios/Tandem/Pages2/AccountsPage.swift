@@ -361,7 +361,7 @@ struct MacAccountsPage: View {
 
     private func loansCard(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            CardHeader(title: "Loans", action: (label: "Payoff plan", run: { router.go(.plan) }))
+            CardHeader(title: "Loans", action: (label: "Payoff plan", run: { router.go(.debts) }))
             ForEach(Array(L.loans.enumerated()), id: \.element.id) { k, d in
                 let st = L.loanState(d)
                 Button { router.open(.loan(d.id)) } label: {
