@@ -162,7 +162,7 @@ struct MacWorthPage: View {
     private func oweCard(_ L: Ledger) -> some View {
         let rows = oweRows(L)
         return VStack(alignment: .leading, spacing: 6) {
-            CardHeader(title: "What you owe", action: (label: "Payoff plan", run: { router.go(.plan) }))
+            CardHeader(title: "What you owe", action: (label: "Payoff plan", run: { router.go(.debts) }))
             ForEach(Array(rows.enumerated()), id: \.element.id) { k, o in
                 Button {
                     if let id = o.loan { router.open(.loan(id)) } else if let a = o.card { router.open(.account(a, preset: nil)) }

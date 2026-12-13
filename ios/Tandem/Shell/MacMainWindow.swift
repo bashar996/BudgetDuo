@@ -2,9 +2,11 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 
-/// The Mac window (TandemDesktop board): the glass sidebar with the eleven pages on the left,
-/// the header (month, days left, Search, Import, Settings, Log spending), the page in the
-/// main area, the side panel sliding in from the right, banners and the Undo toasts.
+/// The Mac window: the glass sidebar on the left (the pages in the iPhone's order, More's pages
+/// under a small heading, the two of you, Settings and the glowing Log spending plus), the
+/// header (month, days left, a sync line only when something is wrong, Search, Import,
+/// Settings), the page in the main area, the side panel sliding in from the right and the Undo
+/// toasts.
 @MainActor
 struct MacMainWindow: View {
     @Environment(HouseholdStore.self) private var store
@@ -47,7 +49,6 @@ struct MacMainWindow: View {
     private var mainColumn: some View {
         VStack(spacing: 0) {
             MacHeader()
-            MacBanners()
             MacPageHost(page: router.page)
                 .id(router.page)
                 .transition(reduce ? AnyTransition.opacity : AnyTransition.page)
@@ -124,14 +125,20 @@ private struct MacSidebar: View {
             brand.padding(.bottom, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    ForEach(MacPage.allCases) { p in item(p) }
+                    ForEach(MacPage.allCases) { p in
+                        if p == MacPage.firstMore { moreHeading }
+                        item(p)
+                    }
                 }
             }
             .scrollIndicators(.never)
             Spacer(minLength: 8)
             MacPartners()
-            Hairline().padding(.vertical, 8)
             settingsItem
+            Hairline().padding(.vertical, 10)
+            MacLogPlus()
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, 2)
         }
         .padding(.horizontal, 12).padding(.vertical, 14)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -149,6 +156,15 @@ private struct MacSidebar: View {
             Text("Tandem").font(.geist(17, .semibold)).tracking(em: -0.01, size: 17)
         }
         .padding(.horizontal, 12)
+    }
+
+    /// "MORE" over Bills, Subscriptions, Debts and the rest (as the iPhone's More).
+    private var moreHeading: some View {
+        Text("More".uppercased()).font(.geist(11, .medium)).tracking(em: 0.08, size: 11)
+            .foregroundStyle(Tok.sub)
+            .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func item(_ p: MacPage) -> some View {
@@ -202,7 +218,8 @@ private struct MacSidebar: View {
     }
 }
 
-/// The two of you (A and B) and the synced mark; opens Us two.
+/// The two of you (A and B); opens Us two. No sync mark: sync only shows when something is
+/// wrong (the header's `MacSyncLine`).
 @MainActor
 private struct MacPartners: View {
     @Environment(HouseholdStore.self) private var store
@@ -212,6 +229,7 @@ private struct MacPartners: View {
         let h = store.household
         let a: String = h?.nameA ?? "A"
         let b: String = h?.nameB ?? "B"
+        let waiting: String? = store.partnerJoined ? nil : "Waiting for " + partnerName
         return Button { router.go(.us) } label: {
             HStack(spacing: 10) {
                 HStack(spacing: -8) {
@@ -220,7 +238,9 @@ private struct MacPartners: View {
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(a + " & " + b).font(.geist(13, .medium)).foregroundStyle(Tok.text).lineLimit(1)
-                    syncLine
+                    if let waiting {
+                        Text(waiting).font(.geist(11, .medium)).foregroundStyle(Tok.sub).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -229,7 +249,14 @@ private struct MacPartners: View {
         }
         .buttonStyle(.press)
         .macHover(radius: 16, inset: 0)
-        .accessibilityLabel("Us two. " + syncText)
+        .help("Us two")
+        .accessibilityLabel("Us two" + (waiting.map { ". " + $0 } ?? ""))
+    }
+
+    private var partnerName: String {
+        let h = store.household
+        let name: String? = store.me == .a ? h?.nameB : h?.nameA
+        return name ?? "your partner"
     }
 
     private func avatar(_ name: String, _ color: Color, joined: Bool) -> some View {
@@ -240,26 +267,25 @@ private struct MacPartners: View {
             .overlay(Circle().strokeBorder(Tok.bg, lineWidth: 2))
             .help(joined ? name : "Waiting for \(name) to join")
     }
+}
 
-    private var syncText: String {
-        if store.offline { return "Offline" }
-        if store.syncing { return "Syncing…" }
-        if !store.partnerJoined { return "Waiting for \(store.household?.nameB ?? "your partner")" }
-        return "Synced"
-    }
+/// Log spending: the round glowing plus (the main pill's glow, no breathe), apart from the pages
+/// at the bottom of the sidebar. ⌘N does the same.
+@MainActor
+private struct MacLogPlus: View {
+    @Environment(MacRouter.self) private var router
 
-    private var syncIcon: String {
-        if store.offline { return "icloud.slash" }
-        if store.syncing { return "arrow.triangle.2.circlepath" }
-        return "checkmark.icloud"
-    }
-
-    private var syncLine: some View {
-        HStack(spacing: 4) {
-            Image(systemName: syncIcon).font(.system(size: 10, weight: .semibold))
-            Text(syncText).font(.geist(11, .medium)).lineLimit(1)
+    var body: some View {
+        Button { router.add() } label: {
+            LineGlyph(name: "plus", size: 24, weight: 2.6)
+                .foregroundStyle(GlowKind.text(.primary))
+                .frame(width: 56, height: 56)
+                .background { GlowFill(kind: .primary) }
+                .contentShape(Circle())
         }
-        .foregroundStyle(store.offline ? Tok.hot : Tok.cap)
+        .buttonStyle(PressStyle(scale: 0.94))
+        .help("Log spending (⌘N)")
+        .accessibilityLabel("Log spending")
     }
 }
 
@@ -278,6 +304,7 @@ private struct MacHeader: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                         .accessibilityAddTraits(.isHeader)
                     Text(subline(L)).font(.geist(13)).foregroundStyle(Tok.sub).lineLimit(1)
+                    MacSyncLine()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 RoundButton(icon: "magnifyingglass", label: "Search entries", size: 44) {
@@ -291,8 +318,6 @@ private struct MacHeader: View {
                 .help("Import a statement (⇧⌘I)")
                 RoundButton(icon: "gearshape", label: "Settings", size: 44) { router.open(.settings) }
                     .help("Settings (⌘,)")
-                GlowButton("Log spending", icon: "plus", kind: .primary, pulse: nothingToday(L)) { router.add() }
-                    .help("Log spending (⌘N)")
             }
             .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 6)
         }
@@ -303,44 +328,81 @@ private struct MacHeader: View {
         let names = L.household.nameA + " & " + L.household.nameB + "’s household"
         return days + " · " + names
     }
-
-    /// The glow pulses on Log spending until something is logged today.
-    private func nothingToday(_ L: Ledger) -> Bool {
-        !L.tx.contains { $0.date == L.todayIso && $0.type == .expense }
-    }
 }
 
-// MARK: Banners
+// MARK: Sync issues
 
+/// Sync, only when something is wrong (as the iPhone's `SyncIssueLine`): a small line under
+/// the header. Offline: "Offline · changes sync when you're back"; a failed sync: "Couldn't
+/// sync"; two edits to one limit: "Two changes to one limit · pick one". Clicking it explains
+/// offline or the failure, or opens Budget's pick-one (Budget shows the pick-one itself, so the
+/// line doesn't show there). Nothing shows while sync is fine.
 @MainActor
-private struct MacBanners: View {
+private struct MacSyncLine: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(MacRouter.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var explain = false
+
+    private var conflict: Bool { !store.limitConflicts.isEmpty && router.page != .budget }
 
     var body: some View {
-        VStack(spacing: 8) {
-            if store.offline { offline }
-            if !store.limitConflicts.isEmpty, router.page != .budget { conflicts }
+        Group {
+            if store.offline {
+                line(icon: "icloud.slash", text: "Offline · changes sync when you’re back", hot: false) { explain = true }
+                    .help("What being offline means")
+            } else if store.syncFailed {
+                line(icon: "exclamationmark.icloud", text: "Couldn’t sync · click for details", hot: true) { explain = true }
+                    .help("What went wrong")
+            } else if conflict {
+                line(icon: "exclamationmark.triangle", text: "Two changes to one limit · pick one", hot: true) {
+                    router.go(.budget)
+                }
+                .help("Opens Budget to pick the one to keep")
+            }
         }
-        .padding(.horizontal, 32)
-        .padding(.top, store.offline || (!store.limitConflicts.isEmpty && router.page != .budget) ? 10 : 0)
-        .animation(Motion.quick, value: store.offline)
+        .animation(Motion.pick(reduce, Motion.quick), value: store.offline)
+        .animation(Motion.pick(reduce, Motion.quick), value: store.syncFailed)
+        .animation(Motion.pick(reduce, Motion.quick), value: conflict)
+        .popover(isPresented: $explain, arrowEdge: .bottom) { note }
     }
 
-    private var offline: some View {
-        let n = store.pendingTx.count
-        let waiting: String = n == 0 ? "Everything still works; changes sync when you’re back."
-            : "\(n) \(n == 1 ? "entry is" : "entries are") saved on this Mac and will sync when you’re back."
-        return Banner(icon: "icloud.slash", text: "You’re offline. " + waiting)
-            .accessibilityAddTraits(.updatesFrequently)
+    private var noteTitle: String { store.offline ? "You’re offline" : "Couldn’t sync" }
+
+    private var noteText: String {
+        if store.offline {
+            let n = store.pendingTx.count
+            if n == 0 { return "Everything still works. Changes sync when you’re back." }
+            let what: String = n == 1 ? "1 entry is" : "\(n) entries are"
+            return "Everything still works. \(what) saved on this Mac, marked “waiting to sync”, and sync when you’re back."
+        }
+        return store.error ?? "The last change didn’t reach the server. It tries again by itself."
     }
 
-    private var conflicts: some View {
-        let c = store.limitConflicts[0]
-        let name: String = store.ledger()?.categoryName(c.cat) ?? "a category"
-        let more = store.limitConflicts.count > 1 ? " (and \(store.limitConflicts.count - 1) more)" : ""
-        return Banner(icon: "exclamationmark.triangle", text: "Two edits to the \(name) limit\(more). Pick the one to keep.",
-                      kind: .warn, action: (label: "Pick one", run: { router.go(.budget) }))
+    private var note: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(noteTitle).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+            Text(noteText).font(.geist(13)).foregroundStyle(Tok.sub2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 300, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func line(icon: String, text: String, hot: Bool, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                Text(text).font(.geist(12, .medium)).lineLimit(1)
+            }
+            .foregroundStyle(hot ? Tok.hot : Tok.sub)
+            .frame(minHeight: 22, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .transition(.opacity)
+        .accessibilityLabel(text)
     }
 }
 

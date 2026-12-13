@@ -1,9 +1,76 @@
 import SwiftUI
 
-/// One category's limit card (Budget's right column, and the BudgetPanel): − and + in steps of
-/// 50, the 3-month average, move money in from another category, rename or regroup, the latest
-/// entries, and delete in two steps (with where its entries and bills go). Pocket money only has
-/// the limit controls.
+/// Where a budget item goes on Budget (as the iPhone's category sheet): its own jar, the weekly
+/// jar (refills on Mondays) or a bill on the checklist. Stored with `store.setCategoryJar`:
+/// "wk", "bill" or an own-jar id ("kids", "home", "fun"); nil when it's the default anyway.
+enum MacCatJar {
+    enum Place { case own, weekly, bill }
+
+    /// What a category goes in when nothing is picked.
+    static func fallback(_ id: String?, group: String, variable: Bool) -> String {
+        let g: CatGroup = group == "wants" ? .wants : .needs
+        return Catalog.defaultJar(id ?? "", group: g, variable: variable) ?? "bill"
+    }
+
+    static func place(_ jar: String) -> Place {
+        switch jar {
+        case "wk": return .weekly
+        case "bill": return .bill
+        default: return .own
+        }
+    }
+
+    /// "Its own jar": keep the default when it is one, else the one for its group.
+    static func own(_ fallback: String, group: String) -> String {
+        if fallback != "wk" && fallback != "bill" { return fallback }
+        return group == "wants" ? "fun" : "home"
+    }
+
+    /// A weekly amount as the month's share: × days in the month ÷ 7, to the unit.
+    static func monthly(_ weekly: Double, days: Int) -> Double {
+        (weekly * Double(max(1, days)) / 7).rounded()
+    }
+
+    static func weekly(_ monthly: Double, days: Int) -> Double {
+        (monthly * 7 / Double(max(1, days))).rounded()
+    }
+}
+
+/// "Goes in" (Its own jar / The weekly jar / A bill) and "Each month / Each week".
+struct MacCatPlaceFields: View {
+    var place: MacCatJar.Place
+    var weekly: Bool
+    var pick: (MacCatJar.Place) -> Void
+    var per: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            FieldLabel("Goes in")
+            FlowRow(spacing: 8) {
+                Chip("Its own jar", on: place == .own, compact: true) { pick(.own) }
+                    .help("A jar of its own on Budget")
+                Chip("The weekly jar", on: place == .weekly, compact: true) { pick(.weekly) }
+                    .help("Part of the weekly jar, which refills every Monday")
+                Chip("A bill", on: place == .bill, compact: true) { pick(.bill) }
+                    .help("Paid with the bills, off the top")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Goes in")
+            FieldLabel("Amount").padding(.top, 4)
+            HStack(spacing: 8) {
+                Chip("Each month", on: !weekly, compact: true) { per(false) }
+                Chip("Each week", on: weekly, compact: true) { per(true) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Amount")
+        }
+    }
+}
+
+/// One category's limit card (Budget's details, and the BudgetPanel): − and + in steps of 50
+/// (each month or each week), the 3-month average, move money in from another category, rename,
+/// Needs or Wants and where it goes, the latest entries, and delete in two steps (with where its
+/// entries and bills go). Pocket money only has the limit controls.
 @MainActor
 struct MacLimitEditor: View {
     var cat: String
@@ -24,6 +91,10 @@ struct MacLimitEditor: View {
     @State private var moveTo: String? = nil
     @State private var error = ""
     @State private var saved = false
+    /// "Goes in": a jar id or "bill" picked here; "" follows the default.
+    @State private var jar: String
+    /// The amount typed is a weekly one.
+    @State private var weekly = false
 
     init(cat: String, ledger: Ledger, inPanel: Bool = false, onDeleted: @escaping () -> Void = {}) {
         self.cat = cat
@@ -34,12 +105,21 @@ struct MacLimitEditor: View {
         _name = State(initialValue: row?.name ?? ledger.categoryName(cat))
         _group = State(initialValue: row?.group == .wants ? "wants" : "needs")
         _limit = State(initialValue: MacMoney.field(ledger.household.budgets[cat] ?? 0))
+        _jar = State(initialValue: ledger.household.catJar?[cat] ?? "")
     }
 
     private var row: BudgetRow? { ledger.rows.first { $0.id == cat } }
     /// Every category can be renamed, moved and deleted except the two pocket-money ones.
     private var editable: Bool { (row?.group ?? .personal) != .personal }
     private var value: Double { max(0, MacMoney.parse(limit) ?? 0) }
+    private var days: Int { ledger.periodDays }
+    /// What's saved as the month's limit.
+    private var monthlyValue: Double { weekly ? MacCatJar.monthly(value, days: days) : value }
+
+    private var fallbackJar: String { MacCatJar.fallback(cat, group: group, variable: row?.variable ?? true) }
+    private var shownJar: String { jar.isEmpty ? fallbackJar : jar }
+    /// nil when it's where the category goes by default anyway.
+    private var jarToSave: String? { shownJar == fallbackJar ? nil : shownJar }
 
     var body: some View {
         let del: (() -> Void)? = editable ? { delete() } : nil
@@ -56,6 +136,25 @@ struct MacLimitEditor: View {
         }
         .onChange(of: limit) { _, _ in saved = false; error = "" }
         .onChange(of: from) { _, _ in saved = false }
+        .onChange(of: jar) { _, _ in saved = false }
+        .onChange(of: group) { _, _ in saved = false }
+    }
+
+    private func pickPlace(_ p: MacCatJar.Place) {
+        switch p {
+        case .weekly: jar = "wk"
+        case .bill: jar = "bill"
+        case .own: jar = MacCatJar.own(fallbackJar, group: group)
+        }
+        error = ""
+    }
+
+    /// Switches between a monthly and a weekly amount, keeping what it comes to.
+    private func per(_ week: Bool) {
+        guard week != weekly else { return }
+        let v: Double = week ? MacCatJar.weekly(value, days: days) : MacCatJar.monthly(value, days: days)
+        weekly = week
+        limit = MacMoney.field(v)
     }
 
     // MARK: Limit
@@ -67,22 +166,25 @@ struct MacLimitEditor: View {
         let sign: String = carry > 0 ? "+" : ""
         let carryNote: String = abs(carry) >= 1 ? " · rolled over " + sign + L.money.f(carry) : ""
         let spentLine: String = "Spent \(L.money.f(spent)) so far in \(L.periodName)" + carryNote
+        let perLine: String = weekly ? "About \(L.money.f(monthlyValue)) a month · " : ""
         return VStack(alignment: .leading, spacing: 12) {
-            Cap("Limit for " + name)
+            Cap((weekly ? "Each week for " : "Limit for ") + name)
             HStack(spacing: 14) {
                 RoundButton(icon: "minus", label: "Lower by \(L.money.f(50))", size: 44) { limit = MacMoney.field(max(0, value - 50)) }
+                    .help("Lower by \(L.money.f(50))")
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(L.money.currency).font(.geist(13, .medium)).foregroundStyle(Tok.sub)
                     TextField("", text: $limit, prompt: Text("0").foregroundStyle(Tok.dim))
                         .font(.geist(34)).foregroundStyle(Tok.text)
                         .multilineTextAlignment(.center)
                         .frame(minWidth: 80, maxWidth: 170)
-                        .accessibilityLabel("Monthly limit")
+                        .accessibilityLabel(weekly ? "Weekly amount" : "Monthly limit")
                 }
                 .frame(maxWidth: .infinity)
                 RoundButton(icon: "plus", label: "Raise by \(L.money.f(50))", size: 44) { limit = MacMoney.field(value + 50) }
+                    .help("Raise by \(L.money.f(50))")
             }
-            Text(spentLine)
+            Text(perLine + spentLine)
                 .font(.geist(13)).foregroundStyle(Tok.sub).fixedSize(horizontal: false, vertical: true)
             if let r = row, r.avail > 0 || r.spent > 0 {
                 GlowBar(ratio: min(1, r.ratio), hot: r.ratio > 0.9)
@@ -96,7 +198,7 @@ struct MacLimitEditor: View {
     private var averageBlock: some View {
         let avg: Double = ledger.average(of: cat)
         return GlowButton("Use 3-month average · " + ledger.money.f(avg), kind: .outline, compact: true) {
-            limit = MacMoney.field(avg)
+            limit = MacMoney.field(weekly ? MacCatJar.weekly(avg, days: days) : avg)
         }
     }
 
@@ -137,12 +239,14 @@ struct MacLimitEditor: View {
 
     private var renameBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Cap("Rename or move group")
+            Cap("Rename, group, jar or bill")
             GlassField(placeholder: "Name", text: $name)
             HStack(spacing: 8) {
                 Chip("Needs", on: group == "needs", compact: true) { group = "needs" }
                 Chip("Wants", on: group == "wants", compact: true) { group = "wants" }
             }
+            MacCatPlaceFields(place: MacCatJar.place(shownJar), weekly: weekly, pick: { pickPlace($0) }, per: { per($0) })
+                .padding(.top, 4)
         }
     }
 
@@ -215,7 +319,8 @@ struct MacLimitEditor: View {
             if clash { error = "You already have a category with that name."; return }
         }
         let current: Double = ledger.household.budgets[cat] ?? 0
-        if abs(value - current) > 0.001 { store.setBudget(cat, value) }
+        let next: Double = monthlyValue
+        if abs(next - current) > 0.001 { store.setBudget(cat, next) }
         if let src = from, let amt = MacMoney.parse(move), amt > 0 {
             let room: Double = ledger.household.budgets[src] ?? 0
             let mv = min(amt, room)
@@ -224,6 +329,7 @@ struct MacLimitEditor: View {
         if editable, let r = row {
             let oldGroup = r.group == .wants ? "wants" : "needs"
             if nm != r.name || group != oldGroup { store.updateCategory(cat, name: nm, group: group) }
+            if jarToSave != ledger.household.catJar?[cat] { store.setCategoryJar(cat, jarToSave) }
         }
         if inPanel {
             router.close()
@@ -249,7 +355,9 @@ struct BudgetPanel: View {
     }
 }
 
-/// New category: Needs or Wants, with a monthly limit.
+/// New category (as the iPhone's sheet): its name, Needs or Wants, where it goes on Budget (its
+/// own jar, the weekly jar or a bill) and how much, each month or each week (a weekly amount is
+/// saved as the month's share: × days in the month ÷ 7).
 @MainActor
 struct CategoryPanel: View {
     @Environment(HouseholdStore.self) private var store
@@ -258,10 +366,20 @@ struct CategoryPanel: View {
     @State private var group = "needs"
     @State private var limit = ""
     @State private var error = ""
+    /// "Goes in": a jar id or "bill"; "" follows the default for the group.
+    @State private var jar = ""
+    @State private var weekly = false
     @FocusState private var focused: Bool
+
+    private var days: Int { store.ledger()?.periodDays ?? 30 }
+    private var value: Double { max(0, MacMoney.parse(limit) ?? 0) }
+    private var monthlyValue: Double { weekly ? MacCatJar.monthly(value, days: days) : value }
+    private var fallbackJar: String { MacCatJar.fallback(nil, group: group, variable: true) }
+    private var shownJar: String { jar.isEmpty ? fallbackJar : jar }
 
     var body: some View {
         let cur: String = store.household?.currency ?? ""
+        let money = Money(currency: cur)
         PanelFrame(title: "New category", cap: "Budget") {
             FieldLabel("Name")
             TextField("", text: $name, prompt: Text("e.g. Pets").foregroundStyle(Tok.sub))
@@ -273,8 +391,14 @@ struct CategoryPanel: View {
                 Chip("Needs", on: group == "needs", compact: true) { group = "needs" }
                 Chip("Wants", on: group == "wants", compact: true) { group = "wants" }
             }
-            FieldLabel("Monthly limit (\(cur))").padding(.top, 4)
+            MacCatPlaceFields(place: MacCatJar.place(shownJar), weekly: weekly, pick: { pickPlace($0) }, per: { per($0) })
+                .padding(.top, 4)
+            FieldLabel((weekly ? "Each week" : "Each month") + " (\(cur))").padding(.top, 4)
             GlassField(placeholder: "0", text: $limit)
+                .accessibilityLabel(weekly ? "Weekly amount" : "Monthly limit")
+            if weekly && value > 0 {
+                Text("About \(money.f(monthlyValue)) a month").font(.geist(13)).foregroundStyle(Tok.sub)
+            }
         } footer: {
             MacPanelFooter(error: error, saveTitle: "Add category") { save() }
         }
@@ -282,12 +406,30 @@ struct CategoryPanel: View {
         .onAppear { focused = true }
     }
 
+    private func pickPlace(_ p: MacCatJar.Place) {
+        switch p {
+        case .weekly: jar = "wk"
+        case .bill: jar = "bill"
+        case .own: jar = MacCatJar.own(fallbackJar, group: group)
+        }
+        error = ""
+    }
+
+    private func per(_ week: Bool) {
+        guard week != weekly else { return }
+        weekly = week
+        guard value > 0 else { return }
+        let v: Double = week ? MacCatJar.weekly(value, days: days) : MacCatJar.monthly(value, days: days)
+        limit = MacMoney.field(v)
+    }
+
     private func save() {
         let nm = name.trimmingCharacters(in: .whitespaces)
         if nm.isEmpty { error = "Give it a name."; return }
         let names: [String] = store.ledger()?.rows.map { $0.name.lowercased() } ?? []
         if names.contains(nm.lowercased()) { error = "You already have a category with that name."; return }
-        store.addCategory(name: nm, group: group, limit: max(0, MacMoney.parse(limit) ?? 0))
+        let id = store.addCategory(name: nm, group: group, limit: monthlyValue)
+        if shownJar != fallbackJar { store.setCategoryJar(id, shownJar) }
         router.close()
     }
 }

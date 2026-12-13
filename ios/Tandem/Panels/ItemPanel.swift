@@ -19,6 +19,17 @@ struct ItemPanel: View {
     @State private var error = ""
     @State private var seeded = false
     @State private var confirmDelete = false
+    // A planned buy: its month ("yyyy-MM", empty for none), need or want, note, icon, what's
+    // saved so far, and both votes while it's new.
+    @State private var month = ""
+    @State private var buyKind = "want"
+    @State private var note = ""
+    @State private var icon = MacBuys.newIcon
+    @State private var savedText = ""
+    @State private var voteA = false
+    @State private var voteB = false
+    @State private var confirmBuy = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
 
     private var w: Who { who ?? store.me }
     private var bill: Bill? { kind == .bill ? id.flatMap { i in store.bills.first { $0.id == i } } : nil }
@@ -41,6 +52,12 @@ struct ItemPanel: View {
             } message: {
                 Text(deleteMessage)
             }
+            .confirmationDialog("Mark \(name.isEmpty ? "it" : name) bought?", isPresented: $confirmBuy, titleVisibility: .visible) {
+                Button("Mark bought") { buy(L) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Logs \(L.money.f(planned?.cost ?? 0)) as a Shopping expense today and takes it off the plan.")
+            }
         }
     }
 
@@ -48,7 +65,7 @@ struct ItemPanel: View {
         switch kind {
         case .income: return "Pay"
         case .bill: return "Bill"
-        case .planned: return "Planned purchase"
+        case .planned: return editing ? "Planned buy" : "New planned buy"
         case .event: return "Trip or event"
         }
     }
@@ -57,7 +74,7 @@ struct ItemPanel: View {
         switch kind {
         case .income: return L.name(w) + "’s pay"
         case .bill: return editing ? "Edit bill" : "New bill"
-        case .planned: return editing ? "Edit planned purchase" : "New planned purchase"
+        case .planned: return editing ? (planned?.name ?? "Planned buy") : "Plan a buy"
         case .event: return editing ? "Edit trip or event" : "New trip or event"
         }
     }
@@ -67,6 +84,7 @@ struct ItemPanel: View {
         switch kind {
         case .bill: return "Payments already logged stay in Activity."
         case .event: return "What you logged on it stays in Activity."
+        case .planned: return "It comes off the plan."
         default: return "This can’t be undone."
         }
     }
@@ -75,6 +93,15 @@ struct ItemPanel: View {
 
     @ViewBuilder
     private func fields(_ L: Ledger) -> some View {
+        if kind == .planned {
+            plannedFields(L)
+        } else {
+            otherFields(L)
+        }
+    }
+
+    @ViewBuilder
+    private func otherFields(_ L: Ledger) -> some View {
         let cur = L.money.currency
         if kind != .income {
             FieldLabel("Name")
@@ -97,8 +124,7 @@ struct ItemPanel: View {
                 .padding(.top, 4)
             loanNote
         case .planned:
-            Text("You both vote on it under Plan ahead; Mark bought logs it as an expense.")
-                .font(.geist(12)).foregroundStyle(Tok.sub).fixedSize(horizontal: false, vertical: true)
+            EmptyView()
         case .event:
             FieldLabel("When").padding(.top, 4)
             GlassField(placeholder: "e.g. Mar 2027", text: $when)
@@ -161,7 +187,19 @@ struct ItemPanel: View {
                 if router.page == .bills, let d = router.billDay { day = d }
             }
         case .planned:
-            if let p = planned { name = p.name; amount = MacMoney.field(p.cost) }
+            if let p = planned {
+                name = p.name
+                amount = p.cost > 0 ? MacMoney.field(p.cost) : ""
+                month = MacBuys.month(p) ?? ""
+                buyKind = p.kind == "need" ? "need" : "want"
+                note = p.note ?? ""
+                icon = MacBuys.icon(p)
+                savedText = MacBuys.saved(p) > 0 ? MacMoney.field(MacBuys.saved(p)) : ""
+            } else {
+                month = DateKit.addMonths(L.calendarYm, 3)
+                voteA = store.me == .a
+                voteB = store.me == .b
+            }
         case .event:
             if let t = trip { name = t.name; amount = MacMoney.field(t.budget); when = t.when }
         }
@@ -170,7 +208,12 @@ struct ItemPanel: View {
     private func save(_ L: Ledger) {
         let nm = name.trimmingCharacters(in: .whitespaces)
         if kind != .income && nm.isEmpty { error = "Give it a name."; return }
-        guard let amt = MacMoney.parse(amount), amt >= 0 else { error = "Add an amount."; return }
+        let parsed: Double? = MacMoney.parse(amount)
+        // A planned buy's cost is optional (0 until you know it).
+        if kind != .planned {
+            guard let v = parsed, v >= 0 else { error = "Add an amount."; return }
+        }
+        let amt: Double = max(0, parsed ?? 0)
         let d = max(1, min(31, day))
         switch kind {
         case .income:
@@ -183,9 +226,17 @@ struct ItemPanel: View {
             b.cat = cat.isEmpty ? L.catOr("utilities") : cat
             store.save(b)
         case .planned:
-            // Likewise the planned buy's month, need or want, saved so far, note and icon.
-            var p = planned ?? Planned(id: "", name: nm, cost: amt, A: false, B: false)
-            p.name = nm; p.cost = amt
+            // The whole buy: votes as stored now (a new one's from here).
+            var p = planned ?? Planned(id: "", name: nm, cost: amt, A: voteA, B: voteB)
+            p.name = nm
+            p.cost = amt
+            p.month = month.isEmpty ? nil : month
+            p.kind = buyKind
+            let t = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            p.note = t.isEmpty ? nil : t
+            p.icon = icon
+            let s = max(0, MacMoney.parse(savedText) ?? 0)
+            p.saved = s > 0 ? s : nil
             store.save(p)
         case .event:
             store.save(Trip(id: trip?.id ?? "", name: nm, when: when.trimmingCharacters(in: .whitespaces), budget: amt,
@@ -198,6 +249,166 @@ struct ItemPanel: View {
         if let b = bill { store.deleteBill(b.id) }
         else if let p = planned { store.deletePlanned(p.id) }
         else if let t = trip { store.deleteTrip(t.id) }
+        router.close()
+    }
+
+    // MARK: Planned buy
+
+    /// The planned buy (Plan7's sheet): the icon (click to pick another) and the name; Cost
+    /// (− amount +, 100 a step, optional); When (the next 12 months, or none); Need or Want;
+    /// an optional note; what's saved so far; the monthly set-aside with its little jar, live
+    /// as you change them; whether it fits; both votes and, once you've both said yes, Bought it.
+    @ViewBuilder
+    private func plannedFields(_ L: Ledger) -> some View {
+        let cur = planned
+        let cost: Double = max(0, MacMoney.parse(amount) ?? 0)
+        let saved: Double = max(0, MacMoney.parse(savedText) ?? 0)
+        let months: Int = MacBuys.monthsLeft(L, month.isEmpty ? L.calendarYm : month)
+        let per: Double = MacBuys.perMonth(cost: cost, saved: saved, months: months)
+        let color: Color = cur.map { MacBuys.color(of: $0, L) } ?? MacBuys.newColor
+        HStack(alignment: .bottom, spacing: 12) {
+            Menu {
+                ForEach(MacBuys.icons, id: \.self) { e in
+                    Button(e) { icon = e }
+                }
+            } label: {
+                MacBuyIcon(icon: icon, color: color, size: 52)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Pick an icon")
+            .accessibilityLabel("Icon, \(icon)")
+            .accessibilityHint("Picks another icon")
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel("What it is")
+                GlassField(placeholder: "e.g. New sofa", text: $name)
+            }
+        }
+        Cap("Cost").padding(.top, 6)
+        HStack(spacing: 8) {
+            RoundButton(icon: "minus", label: "\(L.money.f(100)) less", size: 44) { stepCost(-100) }
+                .disabled(cost <= 0)
+                .help("\(L.money.f(100)) less")
+            GlassField(placeholder: "\(L.money.currency) · optional", text: $amount)
+                .multilineTextAlignment(.center)
+                .accessibilityLabel("Cost in \(L.money.currency)")
+            RoundButton(icon: "plus", label: "\(L.money.f(100)) more", size: 44) { stepCost(100) }
+                .help("\(L.money.f(100)) more")
+        }
+        Cap("When").padding(.top, 6)
+        FlowRow(spacing: 6) {
+            ForEach(MacBuys.monthChoices(L, keeping: month), id: \.self) { m in
+                Chip(DateKit.monthName(m, short: true), on: month == m, compact: true) {
+                    withAnimation(Motion.pick(reduce, Motion.quick)) { month = m }
+                }
+                .help(DateKit.monthLabel(m))
+                .accessibilityLabel(DateKit.monthLabel(m))
+            }
+            Chip("No month", on: month.isEmpty, compact: true) {
+                withAnimation(Motion.pick(reduce, Motion.quick)) { month = "" }
+            }
+            .help("Plan ahead shows it once you’ve both said yes, in the month it fits")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Month you expect to buy it")
+        HStack(spacing: 8) {
+            Chip("Need", on: buyKind == "need") { buyKind = "need" }
+            Chip("Want", on: buyKind == "want") { buyKind = "want" }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Need or want")
+        Cap("Note · optional").padding(.top, 6)
+        GlassField(placeholder: "Colour, size, where to buy", text: $note)
+        Cap("Saved so far").padding(.top, 6)
+        GlassField(placeholder: "\(L.money.currency) 0", text: $savedText)
+            .accessibilityLabel("Saved so far, in \(L.money.currency)")
+        setAside(L, per: per, cost: cost, saved: saved).padding(.top, 4)
+        if cost > 0 {
+            Text(L.verdict(Planned(id: "", name: name, cost: cost, A: false, B: false)))
+                .font(.geist(13)).foregroundStyle(Tok.sub2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        votes(L, cur).padding(.top, 4)
+    }
+
+    private func stepCost(_ d: Double) {
+        let now: Double = max(0, MacMoney.parse(amount) ?? 0)
+        let next: Double = max(0, now + d)
+        amount = next > 0 ? MacMoney.field(next) : ""
+    }
+
+    /// The jar, "AED 400 a month" over "until January · AED 1,200 saved", on the lime-to-cyan
+    /// wash. It follows the cost, month and saved as you change them.
+    private func setAside(_ L: Ledger, per: Double, cost: Double, saved: Double) -> some View {
+        let fill: Double = cost > 0 ? saved / cost : 0
+        let big: String = cost <= 0 ? "Add a cost" : (month.isEmpty ? "Pick a month" : L.money.f(per))
+        let until: String = month.isEmpty ? "No month yet" : "until " + DateKit.monthName(month)
+        let line: String = until + " · \(L.money.f(saved)) saved"
+        let ready: Bool = cost > 0 && !month.isEmpty
+        let aria: String = ready ? "Set aside \(L.money.f(per)) a month, \(line)" : big
+        let wash = LinearGradient(colors: [MacAheadInk.resA, MacAheadInk.resB], startPoint: .topLeading, endPoint: .bottomTrailing)
+        return HStack(spacing: 14) {
+            MacBuyJar(level: fill).frame(width: 34, height: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text(big).font(.geist(24, .semibold)).foregroundStyle(Tok.text)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .contentTransition(.numericText())
+                    if ready {
+                        Text(" a month").font(.geist(14, .medium)).foregroundStyle(Tok.sub)
+                    }
+                }
+                Text(line).font(.geist(13)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 14).padding(.horizontal, 16)
+        .background(RoundedRectangle(cornerRadius: 20, style: .circular).fill(wash))
+        .animation(Motion.pick(reduce, Motion.quick), value: per)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+    }
+
+    /// Each of you says yes (a stored buy's vote goes straight in); once you both have, Bought it.
+    private func votes(_ L: Ledger, _ cur: Planned?) -> some View {
+        let yesA: Bool = cur?.A ?? voteA
+        let yesB: Bool = cur?.B ?? voteB
+        let canBuy: Bool = cur != nil && yesA && yesB && (cur?.cost ?? 0) > 0
+        let nameA = L.household.nameA
+        let nameB = L.household.nameB
+        return VStack(alignment: .leading, spacing: 8) {
+            Cap("You both vote")
+            FlowRow(spacing: 8) {
+                Chip((yesA ? "✓ " : "") + nameA, on: yesA, compact: true) { vote(.a, cur) }
+                    .accessibilityLabel(yesA ? "\(nameA) said yes" : "\(nameA) hasn’t said yes")
+                Chip((yesB ? "✓ " : "") + nameB, on: yesB, compact: true) { vote(.b, cur) }
+                    .accessibilityLabel(yesB ? "\(nameB) said yes" : "\(nameB) hasn’t said yes")
+                if canBuy {
+                    GlowButton("Bought it", icon: "checkmark", kind: .glass, compact: true) { confirmBuy = true }
+                        .help("Logs it as a Shopping expense today and takes it off the plan")
+                }
+            }
+            if let c = cur, !canBuy {
+                let n: String = MacBuys.voteNote(L, c, both: "add a cost to mark it bought")
+                Text(String(n.prefix(1).uppercased() + n.dropFirst()))
+                    .font(.geist(12)).foregroundStyle(Tok.sub)
+            }
+        }
+    }
+
+    private func vote(_ who: Who, _ cur: Planned?) {
+        if let p = cur {
+            store.vote(p, who: who)
+            return
+        }
+        if who == .a { voteA.toggle() } else { voteB.toggle() }
+    }
+
+    private func buy(_ L: Ledger) {
+        if let p = planned { store.buyPlanned(p, account: L.mainAccountId ?? "") }
         router.close()
     }
 }
