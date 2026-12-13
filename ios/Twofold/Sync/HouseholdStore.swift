@@ -154,11 +154,14 @@ final class HouseholdStore {
     /// The month a bill payment marked paid: the end of its fixed id ("bill-{billId}-{yyyy-MM}"),
     /// which is the calendar month the bill was due (with a budget month that doesn't start
     /// on the 1st, an imported payment can be dated in another month); else the entry's month.
-    private func paidKey(_ t: Tx, billId: String) -> String {
+    /// nil for a weekly subscription's charge ("bill-{id}-yyyy-MM-dd"): each of those is tracked
+    /// by its own entry, not by the bill's month flag.
+    private func paidKey(_ t: Tx, billId: String) -> String? {
         let prefix = "bill-\(billId)-"
         if t.id.hasPrefix(prefix) {
             let key = String(t.id.dropFirst(prefix.count))
             if key.count == 7 { return key }
+            if key.count == 10 { return nil }
         }
         return t.month
     }
@@ -168,8 +171,8 @@ final class HouseholdStore {
         guard !t.id.isEmpty else { return }
         let batch = db.batch()
         batch.deleteDocument(col("tx").document(t.id))
-        if let billId = t.billId, bills.contains(where: { $0.id == billId }) {
-            batch.updateData(["paid.\(paidKey(t, billId: billId))": false], forDocument: col("bills").document(billId))
+        if let billId = t.billId, bills.contains(where: { $0.id == billId }), let key = paidKey(t, billId: billId) {
+            batch.updateData(["paid.\(key)": false], forDocument: col("bills").document(billId))
         }
         batch.commit(completion: report)
     }
@@ -181,8 +184,8 @@ final class HouseholdStore {
         let batch = db.batch()
         let ref = col("tx").document(t.id)
         write { try batch.setData(from: t, forDocument: ref) }
-        if let billId = t.billId, bills.contains(where: { $0.id == billId }) {
-            batch.updateData(["paid.\(paidKey(t, billId: billId))": true], forDocument: col("bills").document(billId))
+        if let billId = t.billId, bills.contains(where: { $0.id == billId }), let key = paidKey(t, billId: billId) {
+            batch.updateData(["paid.\(key)": true], forDocument: col("bills").document(billId))
         }
         batch.commit(completion: report)
     }

@@ -275,7 +275,7 @@ struct SavingsView: View {
 
 // MARK: - More
 
-/// More: Debts, Activity, Accounts, Reports, Us two and Settings. Open Duo (Duo5HomeMore):
+/// More: Bills, Subscriptions, Debts, Activity, Accounts, Reports, Us two and Settings. Open Duo (Duo5HomeMore):
 /// "Everything else" and a glass card per page. Folded and upright (the More list of
 /// Fold5Split / Up5Split): "Twofold" over "More", one card of rows with icon tiles.
 @MainActor
@@ -324,15 +324,17 @@ struct MoreView: View {
 
     private typealias MoreRow = (icon: String, title: String, sub: String, run: () -> Void)
 
-    /// The six pages. Open (Duo5HomeMore): the fuller notes; folded and upright (Fold5Split,
+    /// The eight pages. Open (Duo5HomeMore): the fuller notes; folded and upright (Fold5Split,
     /// Up5Split): the shorter ones.
     private func rows(_ L: Ledger) -> [MoreRow] {
         let accts = "Balances, cards, balance history"
         let us: String = halfPane ? "Pay, pocket money, settle up, money date" : "Split rule, settle up, money date"
         let settings: String = halfPane ? "Names, currency, budget style, Night or Paper" : "Names, currency, Night or Paper"
         return [
-            // Debts comes first (Debt7*): the payoff plan, cards and loans.
-            (icon: "💳", title: "Debts", sub: "Payoff plan, cards and loans", run: { router.open(.debt) }),
+            // Bills and Subscriptions first, then Debts (Fold5Split's More list).
+            (icon: "📅", title: "Bills", sub: "Calendar of what goes out", run: { router.open(.bills) }),
+            (icon: "🔁", title: "Subscriptions", sub: "Weekly, monthly, yearly", run: { router.open(.subs) }),
+            (icon: "💳", title: "Debts", sub: "Cards, loans, payoff plan", run: { router.open(.debt) }),
             (icon: "🧾", title: "Activity", sub: "Search, filters, import a statement", run: { router.open(.activity(account: nil)) }),
             (icon: "🏦", title: "Accounts", sub: accts, run: { router.open(.accounts) }),
             (icon: "📊", title: "Reports", sub: "Where the money went", run: { router.open(.reports) }),

@@ -232,6 +232,21 @@ struct Bill: Codable, Identifiable, Equatable {
     var paid: [String: Bool]
     /// Set when the bill shows a loan's installment (paying it logs a loan payment).
     var debtId: String?
+
+    // Subscriptions (`sub`, Sub8*). All optional, so older documents still read.
+    /// How often it charges: "week", "month" (nil means month) or "year".
+    var cycle: String?
+    /// A day it charges ("yyyy-MM-dd"): weekly ones repeat every 7 days from it, yearly ones
+    /// on its month and day. Monthly ones charge on `day`.
+    var anchor: String?
+    /// Paused: no charges until it's resumed.
+    var paused: Bool?
+    /// Its last charge ("yyyy-MM-dd"): "stop after the next charge".
+    var stopAfter: String?
+    /// The price from the next charge on (`amt` stays the current price until then).
+    var nextAmt: Double?
+    /// An emoji for its tile and its coin on the calendar.
+    var icon: String?
 }
 
 /// A savings pot (`households/{code}/goals/{id}`). Like accounts, what's saved is
@@ -348,10 +363,21 @@ struct Debt: Codable, Identifiable, Equatable {
 struct Planned: Codable, Identifiable, Equatable {
     var id: String
     var name: String
+    /// The expected cost (0 when you don't know it yet).
     var cost: Double
     var A: Bool
     var B: Bool
     var createdAt: Date?
+    // Plan7*: all optional, so older documents still read.
+    /// The month you expect to buy it ("yyyy-MM").
+    var month: String?
+    /// "need" or "want".
+    var kind: String?
+    /// Set aside for it so far.
+    var saved: Double?
+    var note: String?
+    /// An emoji for its row.
+    var icon: String?
 }
 
 /// A trip or event with its own budget: `households/{code}/events/{id}`

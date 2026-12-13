@@ -225,6 +225,7 @@ struct RouteView: View {
         case .settings: SettingsView()
         case .bills: BillsView()
         case .debt: DebtView()
+        case .subs: SubscriptionsView()
         case .loan(let id): LoanPage(id: id)
         case .pots: PotsView()
         case .worth: NetWorthView()

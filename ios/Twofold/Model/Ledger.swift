@@ -280,15 +280,65 @@ struct Ledger {
 
     /// Each bill once in the budget month: due on its day inside the period, paid
     /// according to the calendar month of that date (`paid["yyyy-MM"]`).
+    /// Subscriptions (`sub`) follow their cycle: monthly ones are here like any bill; a yearly
+    /// one only in the budget month of its charge (`anchor`'s month and day); weekly ones charge
+    /// several times a month, so they aren't here (Bills and Subscriptions show each charge, and
+    /// they pay from Budget's Subscriptions jar). Paused ones, and charges after `stopAfter`,
+    /// aren't here either.
     var billRows: [BillRow] {
         let p = period
-        let all: [BillRow] = bills.map { (b: Bill) -> BillRow in
-            let due: String = p.billDue(day: b.day)
+        let all: [BillRow] = bills.compactMap { (b: Bill) -> BillRow? in
+            guard let due = Ledger.billDue(b, p) else { return nil }
             return BillRow(bill: b, due: due, isPaid: b.paid[String(due.prefix(7))] ?? false)
         }
         return all.filter { $0.isPaid || !billEnded($0.bill) }
             .sorted { $0.due == $1.due ? $0.bill.name < $1.bill.name : $0.due < $1.due }
     }
+    /// A weekly or yearly subscription charges on this day ("yyyy-MM-dd"): every 7 days from its
+    /// `anchor`, or on the anchor's month and day each year. Never while paused or after `stopAfter`.
+    static func subCharges(_ b: Bill, on iso: String) -> Bool {
+        guard b.sub, b.paused != true, let a = b.anchor, a.count >= 10 else { return false }
+        if let stop = b.stopAfter, iso > stop { return false }
+        switch b.cycle ?? "month" {
+        case "week":
+            let n = Period.daysBetween(String(a.prefix(10)), iso)
+            return n >= 0 && n % 7 == 0
+        case "year":
+            guard let m = Int(a.dropFirst(5).prefix(2)), let d = Int(a.dropFirst(8).prefix(2)) else { return false }
+            let ym = String(iso.prefix(7))
+            let day = min(d, DateKit.daysIn(ym))
+            return Int(iso.dropFirst(5).prefix(2)) == m && Int(iso.dropFirst(8).prefix(2)) == day
+        default:
+            return false
+        }
+    }
+
+    /// When a bill is due in the budget month ("yyyy-MM-dd"), or nil when it isn't (see `billRows`).
+    static func billDue(_ b: Bill, _ p: Period) -> String? {
+        guard b.sub else { return p.billDue(day: b.day) }
+        if b.paused == true { return nil }
+        let due: String
+        switch b.cycle ?? "month" {
+        case "week":
+            return nil
+        case "year":
+            if let a = b.anchor, a.count >= 10,
+               let m = Int(a.dropFirst(5).prefix(2)), let d = Int(a.dropFirst(8).prefix(2)) {
+                let day: String = p.billDue(day: d)
+                guard Int(day.dropFirst(5).prefix(2)) == m else { return nil }
+                due = day
+            } else {
+                // No charge date set yet: its day in this budget month, as Bills and
+                // Subscriptions do.
+                due = p.billDue(day: b.day)
+            }
+        default:
+            due = p.billDue(day: b.day)
+        }
+        if let stop = b.stopAfter, due > stop { return nil }
+        return due
+    }
+
     var unpaidBills: [BillRow] { billRows.filter { !$0.isPaid } }
     var unpaidTotal: Double { unpaidBills.reduce(0) { $0 + $1.bill.amt } }
     var paidTotal: Double { billRows.filter(\.isPaid).reduce(0) { $0 + $1.bill.amt } }
@@ -536,6 +586,14 @@ struct Ledger {
             let dt = cal.date(byAdding: .day, value: k, to: today) ?? today
             let m = DateKit.ym(dt), dd = DateKit.day(dt), dm = DateKit.daysIn(m)
             for b in bills where !billEnded(b) {
+                if b.sub && (b.cycle ?? "month") != "month" || b.sub && b.paused == true {
+                    // Weekly and yearly subscriptions on their own charge days (nothing while paused).
+                    if k > 0, Ledger.subCharges(b, on: DateKit.iso(dt)) {
+                        events.append(ForecastEvent(offset: k, date: dt, name: b.name, amt: -(b.nextAmt ?? b.amt)))
+                    }
+                    continue
+                }
+                if b.sub, let stop = b.stopAfter, DateKit.iso(dt) > stop { continue }
                 let bd = min(b.day, dm)
                 if !(b.paid[m] ?? false) && (bd == dd || (k == 0 && bd < dd)) {
                     events.append(ForecastEvent(offset: k, date: dt, name: b.name, amt: -b.amt))
