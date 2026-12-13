@@ -186,6 +186,7 @@ private struct ShellTabContent: View {
 @MainActor
 private struct ShellTabStack: View {
     let tab: AppTab
+    @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
 
     /// On the open Duo, this tab's first page sits in the right half beside the still scene.
@@ -198,9 +199,20 @@ private struct ShellTabStack: View {
             // On the open Duo a tab's first page sits in the right half beside the still scene,
             // so it lays out as one column (Budget's spans the width); pages opened on top of it
             // span the width.
+            //
+            // The store and router are handed in again inside the stack: when the app goes to the
+            // background, UIKit re-attaches the stack's pages (for the app-switcher snapshot) and
+            // SwiftUI can re-evaluate them without the environment from above the stack, which
+            // crashed with "No Observable object of type HouseholdStore found".
             root
                 .environment(\.halfPane, router.isWide && ShellTabStack.besideScene(tab))
-                .navigationDestination(for: Route.self) { RouteView(route: $0) }
+                .navigationDestination(for: Route.self) { route in
+                    RouteView(route: route)
+                        .environment(store)
+                        .environment(router)
+                }
+                .environment(store)
+                .environment(router)
         }
     }
 

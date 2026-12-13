@@ -131,6 +131,8 @@ private func formNum(_ x: Double) -> String { x == x.rounded() ? String(Int(x)) 
 
 struct FormHost: View {
     var form: FormSheet
+    @Environment(HouseholdStore.self) private var store
+    @Environment(Router.self) private var router
     var body: some View {
         switch form {
         case .account(let a): AccountForm(editing: a)
@@ -138,7 +140,8 @@ struct FormHost: View {
         case .pot(let g): PotSheet(editing: g)
         case .pay(let w): PayForm(who: w)
         case .budget(let c): BudgetSheet(cat: c)
-        case .settings: NavigationStack { SettingsView(showBack: false) }.glassSheetBackground()
+        // Store and router handed in again inside the stack (see ShellTabStack in MainView).
+        case .settings: NavigationStack { SettingsView(showBack: false).environment(store).environment(router) }.glassSheetBackground()
         case .newCategory: BudgetSheet(cat: nil)
         case .debt(let d): LoanForm(editing: d)
         case .planned(let p): PlannedForm(editing: p)
