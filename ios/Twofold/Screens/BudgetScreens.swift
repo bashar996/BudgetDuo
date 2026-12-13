@@ -21,14 +21,18 @@ import SwiftUI
 //   checklist. Their limits are under the month's "Every category".
 // - The Subscriptions jar (Bud6, Sub8): every subscription (a bill with `sub`) pays from the
 //   Subscriptions category's jar, last of the jars, so subscriptions leave the checklist. Its
-//   limit is the category's limit; what the subscriptions need is their monthly equivalent
-//   (`SubPlan`: weekly × 52 ÷ 12, monthly, yearly ÷ 12; paused and ended ones nothing). While
-//   the limit is below that, the jar offers a one-time "Fund it from …" that moves the shortfall
-//   from Other, then the Wants jars, then the rest (only what each has to spare), so the month
-//   total stays the same. Nothing moves until it's tapped. Its spending this budget month: the
-//   weekly and monthly ones' charges, a twelfth of each yearly one (set aside on the first day,
-//   so the charge is covered when it lands; the yearly charge itself isn't counted again), and
-//   anything else logged in Subscriptions without a bill.
+//   numbers come from `SubPlan.jarMonth`, the same as the Subscriptions page draws: one slice per
+//   charge this budget month (`SubJarView`), gone once paid, still coming while not; each yearly
+//   one's twelfth is set aside (gone) on the first day, and its yearly charge isn't counted
+//   again; other Subscriptions entries are one gone slice. Its spending is what has gone. The row
+//   shows the slices (mini) and "✓ AED 128 gone · AED 427 coming" instead of a bar and a daily
+//   pace, with All covered / Short / Over; its details show the slices large (tap one to open it
+//   on Subscriptions) and a way to Subscriptions. Its limit is the category's limit; what the
+//   subscriptions need is their monthly equivalent (weekly × 52 ÷ 12, monthly, yearly ÷ 12;
+//   paused and ended ones nothing). While the limit is below that, the jar offers a one-time
+//   "Fund it from …" that moves the shortfall from Other, then the Wants jars, then the rest
+//   (only what each has to spare), so the month total stays the same. Nothing moves until it's
+//   tapped, and money never moves out of it to cover another jar.
 // - The weekly jar comes first: this week's view (Monday to Sunday inside the budget month) of
 //   the weekly categories (Groceries, Dining out, Transport, or whatever is put in the weekly
 //   jar on the edit sheet). It refills every Monday, and a week that went over or under carries
@@ -226,19 +230,22 @@ fileprivate enum BudItem: Identifiable {
 fileprivate struct BudSubs {
     /// What the subscriptions take a month together (their monthly equivalent).
     let target: Double
-    /// This budget month's charges of the weekly and monthly ones.
-    let charges: Double
-    /// The yearly ones' twelfths, set aside on the first day.
-    let setAside: Double
-    /// Anything else logged in Subscriptions (no bill).
-    let other: Double
+    /// This budget month's jar, as Subscriptions shows it (`SubPlan.jarMonth`): its slices,
+    /// what has gone and what is still coming.
+    let jar: SubJarMonth
     /// The yearly ones still charging.
     let yearly: [SubRow]
     /// Every subscription.
     let rows: [SubRow]
-    /// This budget month's entries in the jar, newest first.
-    let entries: [Tx]
-    var spent: Double { charges + setAside + other }
+    /// What has gone out of the jar this month: the jar's spending.
+    var spent: Double { jar.gone }
+    /// What the jar's pill says: Over (red) once more has gone than it holds; Short (amber) while
+    /// what's still coming is more than what's left; else All covered (lime).
+    var word: (text: String, color: Color) {
+        if jar.left < -0.5 { return ("Over", Tok.hot) }
+        if jar.coming > jar.left + 0.5 { return ("Short", BudTok.amber) }
+        return ("All covered", BudTok.lime)
+    }
 }
 
 fileprivate struct Blend {
@@ -279,30 +286,13 @@ fileprivate struct Blend {
     /// The Subscriptions jar: the Subscriptions category's id.
     static let subsId = SubPlan.jarCat
 
-    /// The Subscriptions jar's spending (see the top of the file). A subscription's charge
-    /// logged in another spending jar's category stays in that jar.
-    static func subsLine(_ L: Ledger, row: BudgetRow, rows: [SubRow], jarCats: Set<String>) -> BudSubs? {
-        let ids = Set(rows.map(\.id))
-        let yearlyIds = Set(rows.filter { $0.cycle == .year }.map(\.id))
-        var charges = 0.0
-        var other = 0.0
-        var entries: [Tx] = []
-        for t in L.monthExpenses {
-            if let b = t.billId, ids.contains(b) {
-                if yearlyIds.contains(b) { continue }
-                if t.cat != row.id && jarCats.contains(t.cat) { continue }
-                charges += t.amt
-                entries.append(t)
-            } else if t.cat == row.id && t.billId == nil {
-                other += t.amt
-                entries.append(t)
-            }
-        }
-        if rows.isEmpty && row.limit <= 0 && charges + other <= 0 { return nil }
+    /// The Subscriptions jar (see the top of the file), from the same `SubPlan.jarMonth` the
+    /// Subscriptions page draws, so both show the same money.
+    static func subsLine(_ L: Ledger, row: BudgetRow, rows: [SubRow]) -> BudSubs? {
+        let jar = SubPlan.jarMonth(L, rows: rows)
+        if rows.isEmpty && row.limit <= 0 && jar.gone <= 0 { return nil }
         let yearly: [SubRow] = rows.filter { $0.cycle == .year && $0.on }
-        let setAside: Double = yearly.reduce(0) { $0 + $1.monthly }
-        return BudSubs(target: SubPlan.monthlyTotal(rows), charges: charges, setAside: setAside, other: other,
-                       yearly: yearly, rows: rows, entries: entries.sorted(by: BudgetView.newer))
+        return BudSubs(target: SubPlan.monthlyTotal(rows), jar: jar, yearly: yearly, rows: rows)
     }
 
     /// Where a category's money sits (`Catalog.jar`): "wk" (the weekly jar, and its own jar),
@@ -398,7 +388,6 @@ fileprivate struct Blend {
         var built: [BlendJar] = []
         var mine: [BlendJar] = []
         var weekCats: [BudgetRow] = []
-        var jarCats = Set<String>()
         for r in L.rows {
             if r.group == .personal {
                 mine.append(BlendJar(id: r.id, name: r.name, cats: [r]))
@@ -408,11 +397,10 @@ fileprivate struct Blend {
             if r.id == Blend.subsId { continue }
             guard let j = Blend.jarId(r, L.household) else { continue }
             built.append(BlendJar(id: r.id, name: r.name, cats: [r]))
-            jarCats.insert(r.id)
             if j == "wk" { weekCats.append(r) }
         }
         let subsRow: BudgetRow? = L.rows.first { $0.id == Blend.subsId && $0.group != .personal }
-        let subs: BudSubs? = subsRow.flatMap { Blend.subsLine(L, row: $0, rows: SubPlan.rows(L), jarCats: jarCats) }
+        let subs: BudSubs? = subsRow.flatMap { Blend.subsLine(L, row: $0, rows: SubPlan.rows(L)) }
         if let r = subsRow, let s = subs {
             let jarRow = BudgetRow(id: r.id, group: r.group, name: r.name, variable: r.variable, limit: r.limit,
                                    carry: r.carry, spent: s.spent)
@@ -656,17 +644,9 @@ struct BudgetView: View {
             .foregroundStyle(Tok.text)
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear { kept = [] }
-            .onAppear { takeLink() }
-            .onChange(of: SubsLink.shared.budgetJar) { _, want in if want { takeLink() } }
         }
     }
 
-    /// Subscriptions' In Budget: open at the Subscriptions jar.
-    private func takeLink() {
-        guard SubsLink.shared.budgetJar else { return }
-        SubsLink.shared.budgetJar = false
-        pick(.jar(Blend.subsId))
-    }
 
     // MARK: Picking
 
@@ -676,7 +656,9 @@ struct BudgetView: View {
     private func current(_ B: Blend) -> BlendSel {
         if let s = sel, B.has(s) { return s }
         if let j = B.jars.first(where: { B.gauge($0).pace == .over }) { return .jar(j.id) }
-        if let j = B.jars.first(where: { B.gauge($0).pace == .fast }) { return .jar(j.id) }
+        // The Subscriptions jar sets the yearly twelfths aside on the first day, so it never
+        // counts as spending fast.
+        if let j = B.jars.first(where: { !$0.subs && B.gauge($0).pace == .fast }) { return .jar(j.id) }
         if let j = B.jars.first { return .jar(j.id) }
         if B.weekly != nil { return .week }
         return .month
@@ -1196,20 +1178,31 @@ struct BudgetView: View {
         let conflict = j.cats.contains { conflicted($0.id) }
         let big: String = over ? m.f(g.spent - g.limit) : m.f(g.left)
         let word: String = (over ? "over" : "left") + (weekly ? " this week" : "")
-        let need: Double = j.subs ? (B.subs?.target ?? 0) : 0
+        // The Subscriptions jar: its slices instead of the bar, what has gone and what's coming
+        // instead of a daily pace, and All covered / Short / Over.
+        let subs: BudSubs? = j.subs ? B.subs : nil
         var sub: String = jarSub(m, g, weekly: weekly)
-        if need - j.limit >= 1 {
-            sub = "Holds \(m.num(j.limit)) of the \(m.f(need)) a month your subscriptions take · open to fund it"
+        var pill: String = p.word
+        if let x = subs {
+            sub = "✓ " + m.f(x.jar.gone) + " gone · " + m.f(x.jar.coming) + " coming"
+            if x.target - j.limit >= 1 { sub += " · open to fund it" }
+            pill = x.word.text
         }
         if conflict { sub = "● Two edits, pick one" }
-        let aria: String = j.name + ", " + big + " " + word + " of " + m.f(g.limit) + ", " + p.word
+        let aria: String = j.name + ", " + big + " " + word + " of " + m.f(g.limit) + ", " + pill
+            + (subs.map { ". " + m.f($0.jar.gone) + " gone, " + m.f($0.jar.coming) + " coming" } ?? "")
+        let tone: BudTone = subs == nil ? p.tone : (over ? .hot : .ok)
         return Button { pick(s) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
-                    BlendJarView(level: g.level, tone: p.tone, edgeHot: over, width: 28, height: 36, top: 9, bottom: 12)
+                    BlendJarView(level: g.level, tone: tone, edgeHot: over, width: 28, height: 36, top: 9, bottom: 12)
                     Text(j.name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    BudPacePill(pace: p)
+                    if let x = subs {
+                        BudWordPill(text: x.word.text, color: x.word.color)
+                    } else {
+                        BudPacePill(pace: p)
+                    }
                 }
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(big).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
@@ -1220,7 +1213,13 @@ struct BudgetView: View {
                 }
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .padding(.top, 8)
-                BudBar(ratio: g.ratio, mark: g.frac, tone: p.tone).padding(.top, 10)
+                if let x = subs {
+                    SubJarView(jar: x.jar, size: .mini, money: m)
+                        .padding(.top, 10)
+                        .accessibilityHidden(true)
+                } else {
+                    BudBar(ratio: g.ratio, mark: g.frac, tone: p.tone).padding(.top, 10)
+                }
                 Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
@@ -1376,7 +1375,6 @@ struct BudgetView: View {
         moveCard(L, B, j).rise(weekly ? 3 : 1)
         if let s = subs {
             subsRecentCard(L, j, s).rise(2)
-            subsListCard(L, s).rise(3)
         } else {
             recentCard(L, j).rise(weekly ? 4 : 2)
         }
@@ -1388,10 +1386,6 @@ struct BudgetView: View {
                 }
             }
             .accessibilityHint(editing ? "Hides the limits" : "Shows the limits")
-            if subs != nil {
-                pill("Subscriptions") { router.openSubs() }
-                    .accessibilityHint("Opens Subscriptions")
-            }
             pill("See all spending") { router.open(.activity(account: nil)) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1419,37 +1413,103 @@ struct BudgetView: View {
         let bigNum: String = over ? m.f(g.spent - g.limit) : m.f(g.left)
         let limL: String = "Today’s line " + m.f(g.line) + (weekly ? " · this week " : " · limit ") + m.num(g.limit)
         let aria: String = m.f(g.spent) + " spent of " + m.f(g.limit) + ", today’s line at " + m.f(g.line)
+        let subs: BudSubs? = j.subs ? B.subs : nil
+        let tone: BudTone = subs == nil ? p.tone : (over ? .hot : .ok)
         return card {
             HStack(alignment: .center, spacing: 16) {
-                BlendJarView(level: g.level, tone: p.tone, edgeHot: over, width: 70, height: 90, top: 16, bottom: 22)
+                BlendJarView(level: g.level, tone: tone, edgeHot: over, width: 70, height: 90, top: 16, bottom: 22)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .center, spacing: 10) {
                         Text(bigCap).font(.geist(13)).foregroundStyle(Tok.sub2)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        BudPacePill(pace: p)
+                        if let x = subs {
+                            BudWordPill(text: x.word.text, color: x.word.color)
+                        } else {
+                            BudPacePill(pace: p)
+                        }
                     }
                     bigFigure(bigNum, color: over ? Tok.hot : Tok.text)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .combine)
             }
-            BudBar(ratio: g.ratio, mark: g.frac, tone: p.tone, big: true)
-                .padding(.top, 14)
-                .accessibilityLabel(aria)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Spent " + m.f(g.spent))
-                Spacer(minLength: 8)
-                Text(limL)
+            if let x = subs {
+                subsSlices(L, x)
+            } else {
+                BudBar(ratio: g.ratio, mark: g.frac, tone: p.tone, big: true)
+                    .padding(.top, 14)
+                    .accessibilityLabel(aria)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Spent " + m.f(g.spent))
+                    Spacer(minLength: 8)
+                    Text(limL)
+                }
+                .font(.geist(12)).foregroundStyle(Tok.sub)
+                .lineLimit(1).minimumScaleFactor(0.75)
+                .padding(.top, 8)
             }
-            .font(.geist(12)).foregroundStyle(Tok.sub)
-            .lineLimit(1).minimumScaleFactor(0.75)
-            .padding(.top, 8)
             Text(say(L, B, j, g)).font(.geist(15)).foregroundStyle(Tok.text)
                 .lineSpacing(2.25)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 14)
                 .contentTransition(.opacity)
         }
+    }
+
+    /// The Subscriptions jar's slices large (64pt, 12 below the figure; tap one to open it on
+    /// Subscriptions), then what's gone, what's coming and the way to Subscriptions.
+    @ViewBuilder
+    private func subsSlices(_ L: Ledger, _ x: BudSubs) -> some View {
+        let m = L.money
+        SubJarView(jar: x.jar, size: .big, money: m) { id in
+            SubsLink.shared.sub = id
+            router.openSubs()
+        }
+        .padding(.top, 12)
+        // The way to Subscriptions sits beside the key, or under it on the right when they
+        // don't fit on one line (as the board wraps it).
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 14) {
+                SubJarKey(jar: x.jar, money: m).fixedSize()
+                Spacer(minLength: 0)
+                subsButton
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                SubJarKey(jar: x.jar, money: m)
+                HStack {
+                    Spacer(minLength: 0)
+                    subsButton
+                }
+            }
+        }
+        .padding(.top, 10).padding(.horizontal, 2)
+    }
+
+    /// "🔁 Subscriptions" (".gg.lnk8", 44pt so it meets the touch size; the board's is 40).
+    private var subsButton: some View {
+        GlowButton("🔁 Subscriptions", compact: true, height: 44, fontSize: 14, hPad: 14) { router.openSubs() }
+            .fixedSize()
+            .accessibilityHint("Opens Subscriptions")
+    }
+
+    /// The Subscriptions jar in a sentence: it all fits, it's short by what's still coming, or
+    /// it's over; and what the yearly ones put aside.
+    private func subsSay(_ L: Ledger, _ j: BlendJar, _ x: BudSubs) -> String {
+        let m = L.money
+        let jar = x.jar
+        var s: String
+        if jar.left < -0.5 {
+            s = "\(j.name) is \(m.f(-jar.left)) over its \(m.f(jar.limit)). Moving money in from a jar with room covers it, and the month total stays the same."
+        } else if jar.coming > jar.left + 0.5 {
+            s = "\(m.f(jar.coming - jar.left)) more is still coming in \(L.monthName) than the jar has left. Move money in, or fund it below."
+        } else {
+            s = "Every subscription still coming in \(L.monthName) fits in the jar."
+        }
+        let n = jar.yearlyCount
+        if jar.setAside >= 0.5 {
+            s += " \(m.f(jar.setAside)) of what's gone is set aside for \(n) yearly " + (n == 1 ? "one." : "ones.")
+        }
+        return s
     }
 
     /// What the jar's pace means, in a sentence (the board's words).
@@ -1459,6 +1519,7 @@ struct BudgetView: View {
         if g.limit <= 0 && g.spent <= 0 {
             return "Give \(j.name) a limit with Edit limit, and the bar shows where spending should be each day."
         }
+        if j.subs, let x = B.subs { return subsSay(L, j, x) }
         let diff = (g.spent - g.line).rounded()
         var s: String
         switch g.pace {
@@ -1476,10 +1537,6 @@ struct BudgetView: View {
             s = "\(m.f(-diff)) under today’s line, so there is room. Up to \(m.f(g.perDay)) a day is fine."
         case .track:
             s = "Close to today’s line. About \(m.f(g.perDay)) a day keeps it there."
-        }
-        if j.subs, let sub = B.subs, sub.setAside >= 0.5 {
-            let n = sub.yearly.count
-            s += " Spent includes \(m.f(sub.setAside)) set aside for \(n) yearly " + (n == 1 ? "one." : "ones.")
         }
         if weekly {
             if B.now + 1 < B.weeks.count {
@@ -1506,8 +1563,8 @@ struct BudgetView: View {
         let ok: [BlendJar] = B.jars.filter { (o: BlendJar) -> Bool in
             guard o.id != j.id, !o.personal, !j.cats.contains(where: { $0.id == o.id }),
                   o.cats.contains(where: { $0.limit >= step }) else { return false }
-            // The Subscriptions jar only gives what it holds beyond what they need a month.
-            if o.subs, let sub = B.subs, o.limit - step < sub.target - 0.5 { return false }
+            // Money never leaves the Subscriptions jar to cover another jar.
+            if o.subs { return false }
             return o.left - step >= o.avail * rest * 0.5
         }
         let sorted: [BlendJar] = ok.sorted { (a: BlendJar, b: BlendJar) -> Bool in
@@ -1682,49 +1739,18 @@ struct BudgetView: View {
         return xs.dropLast().joined(separator: ", ") + " and " + last
     }
 
-    /// "PAID FROM THIS JAR": each subscription still charging, what it takes a month and when
-    /// it charges; tap one to open it on Subscriptions.
-    private func subsListCard(_ L: Ledger, _ s: BudSubs) -> some View {
-        let m = L.money
-        let live: [SubRow] = s.rows.filter { $0.on }
-        return listCard("Paid from this jar · \(m.f(s.target)) a month") {
-            ForEach(Array(live.enumerated()), id: \.element.id) { i, r in
-                fact(r.icon + "  " + r.bill.name, sub: subsWhen(L, r), value: m.f(r.monthly), first: i == 0,
-                     hint: "Opens it on Subscriptions") {
-                    SubsLink.shared.sub = r.id
-                    router.openSubs()
-                }
-            }
-            if live.isEmpty {
-                Text("No subscription is charging right now.").font(.geist(14)).foregroundStyle(Tok.sub)
-                    .padding(.vertical, 10)
-            }
-        }
-    }
-
-    /// "Monthly · next Dec 18", "Weekly · AED 9, next Dec 13", "Yearly · AED 1,188 on Mar 4".
-    private func subsWhen(_ L: Ledger, _ r: SubRow) -> String {
-        let m = L.money
-        let when: String = r.next.map { SubPlan.short($0) } ?? "—"
-        switch r.cycle {
-        case .month: return "Monthly · next " + when
-        case .week: return "Weekly · " + m.f(r.price) + ", next " + when
-        case .year: return "Yearly · " + m.f(r.price) + " on " + when + ", a twelfth each month"
-        }
-    }
-
     /// "RECENT IN SUBSCRIPTIONS": the yearly ones' set-aside (on the first day), then the last
     /// three charges and entries (tap one to edit it).
     private func subsRecentCard(_ L: Ledger, _ j: BlendJar, _ s: BudSubs) -> some View {
         let m = L.money
-        let list: [Tx] = Array(s.entries.prefix(3))
-        let n = s.yearly.count
+        let list: [Tx] = Array(s.jar.entries.prefix(3))
+        let n = s.jar.yearlyCount
         let names: String = s.yearly.map { $0.bill.name }.joined(separator: ", ")
-        let aside = s.setAside >= 0.5
+        let aside = s.jar.setAside >= 0.5
         return listCard("Recent in \(j.name)") {
             if aside {
                 fact("Set aside for \(n) yearly " + (n == 1 ? "one" : "ones"), sub: Blend.day(L.periodFrom) + " · " + names,
-                     value: m.f(s.setAside), first: true)
+                     value: m.f(s.jar.setAside), first: true)
             }
             ForEach(Array(list.enumerated()), id: \.element.id) { i, t in
                 let cyc: String? = s.rows.first { $0.id == t.billId }?.cycle.title.lowercased()
@@ -2465,6 +2491,19 @@ private struct BudPacePill: View {
             .padding(.horizontal, 10).padding(.vertical, 5)
             .overlay(Capsule().strokeBorder(pace.color, lineWidth: 1))
             .animation(.easeOut(duration: 0.25), value: pace.word)
+    }
+}
+
+/// The pace pill's look with other words (the Subscriptions jar: All covered, Short, Over).
+private struct BudWordPill: View {
+    var text: String
+    var color: Color
+    var body: some View {
+        Text(text).font(.geist(11, .semibold)).foregroundStyle(color)
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .overlay(Capsule().strokeBorder(color, lineWidth: 1))
+            .animation(.easeOut(duration: 0.25), value: text)
     }
 }
 

@@ -25,9 +25,15 @@ enum ShellPosture: Equatable {
     /// iPad split view: the bottom bar, not the rail.
     static let foldedWidth: CGFloat = 450
 
-    static func of(width: CGFloat) -> ShellPosture {
+    /// `strip`: the window's trailing safe-area inset. The Duo has a side strip (where the open
+    /// Duo's rail lives); ordinary iPhones run portrait only and have none. So a narrow window
+    /// with a strip is the folded Duo, however narrow its cover screen is: the rail, never the
+    /// bottom bar. (PR #17 went by width alone, 450–560pt from the boards' 466pt cover; the real
+    /// cover is narrower, so it got the bottom bar and an empty strip.)
+    static func of(width: CGFloat, strip: CGFloat = 0) -> ShellPosture {
         if width >= openWidth { return .open }
-        if width >= foldedWidth && width < uprightWidth { return .folded }
+        if width >= uprightWidth { return .upright }
+        if strip > 0 || width >= foldedWidth { return .folded }
         return .upright
     }
 }
