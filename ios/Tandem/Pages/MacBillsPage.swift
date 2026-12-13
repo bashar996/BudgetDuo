@@ -965,8 +965,8 @@ struct MacBillCalendar: View {
     var money: Money
     var onPick: (Int) -> Void
 
-    static let coinMin: CGFloat = 16
-    static let coinMax: CGFloat = 34
+    nonisolated static let coinMin: CGFloat = 16
+    nonisolated static let coinMax: CGFloat = 34
     static let weekWidth: CGFloat = 54
 
     /// The hairline between rows.

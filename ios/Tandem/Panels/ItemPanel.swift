@@ -393,7 +393,7 @@ struct ItemPanel: View {
             }
             if let c = cur, !canBuy {
                 let n: String = MacBuys.voteNote(L, c, both: "add a cost to mark it bought")
-                Text(n.prefix(1).uppercased() + n.dropFirst())
+                Text(String(n.prefix(1).uppercased() + n.dropFirst()))
                     .font(.geist(12)).foregroundStyle(Tok.sub)
             }
         }

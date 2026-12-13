@@ -651,7 +651,7 @@ struct MacBudgetPage: View {
         }
         .help("Open Subscriptions")
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(r.name + " jar, " + big + " " + word + " of " + m.f(g.limit) + ", " + p.word)
+        .accessibilityLabel(macSubsJarLabel(r.name, big, word, m.f(g.limit), p.word))
         .accessibilityHint("Opens Subscriptions")
         .accessibilityAddTraits(.isButton)
         .contextMenu {
@@ -1684,4 +1684,12 @@ struct MacBudgetPage: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(b.name): \(L.money.f(b.amount)), \(pct)% of income. Guide \(guide)%")
     }
+}
+
+
+/// The Subscriptions jar row's VoiceOver label, built outside the view so the type checker
+/// sees plain Strings.
+private func macSubsJarLabel(_ name: String, _ big: String, _ word: String, _ limit: String, _ pace: String) -> String {
+    let head: String = name + " jar, " + big
+    return head + " " + word + " of " + limit + ", " + pace
 }

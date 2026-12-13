@@ -23,6 +23,8 @@ struct MacPlanPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var range: MacAheadRange = .three
 
+    init() {}
+
     var body: some View {
         Group {
             if let L = store.ledger() {
