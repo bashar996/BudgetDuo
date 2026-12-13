@@ -765,8 +765,15 @@ struct BillForm: View {
     }
 
     private func save() {
-        store.save(Bill(id: editing?.id ?? "", day: day, name: name.trimmingCharacters(in: .whitespaces),
-                        amt: parseAmount(amt) ?? 0, cat: cat, sub: sub, paid: editing?.paid ?? [:], debtId: editing?.debtId))
+        // Start from the bill being edited, so a subscription keeps its cycle, pause, stop,
+        // next price and icon.
+        var b = editing ?? Bill(id: "", day: day, name: "", amt: 0, cat: cat, sub: sub, paid: [:])
+        b.day = day
+        b.name = name.trimmingCharacters(in: .whitespaces)
+        b.amt = parseAmount(amt) ?? 0
+        b.cat = cat
+        b.sub = sub
+        store.save(b)
     }
 }
 
@@ -890,41 +897,39 @@ struct PotSheet: View {
     }
 }
 
-// MARK: Planned purchase
+// MARK: Planned buy (Plan7*)
 
+/// The planned-buy sheet as a bottom sheet (folded, upright and ordinary iPhones; the open Duo
+/// shows the same `PlanBuySheet` down the right side of Plan ahead). ".sheet8": 18 at the
+/// sides, 24 under, the content 25 under the top (the board's 10, the grab and its 10). As tall
+/// as what's in it (as `FitSheet`), and it can be dragged up to the full height.
 @MainActor
 struct PlannedForm: View {
     var editing: Planned?
-    @Environment(HouseholdStore.self) private var store
-    @State private var name = ""
-    @State private var cost = ""
-    @State private var a = false
-    @State private var b = false
+    @Environment(\.dismiss) private var dismiss
+    @State private var height: CGFloat = 640
+    @State private var detent: PresentationDetent = .height(640)
 
     var body: some View {
-        let L = store.ledger()
-        FormSheetFrame(kicker: editing == nil ? "Planned purchase" : "Edit planned purchase", title: name.isEmpty ? "Purchase" : name,
-                       canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && (parseAmount(cost) ?? 0) > 0,
-                       onSave: save, onDelete: editing.map { p in { store.deletePlanned(p.id) } },
-                       deleteMessage: "It comes off the plan.") {
-            FormLabel("What is it?")
-            CreamField(placeholder: "e.g. New sofa", text: $name)
-            FormLabel("Expected cost (\(L?.money.currency ?? ""))").padding(.top, 16)
-            CreamField(placeholder: "0", text: $cost, keyboard: .decimalPad)
-            FormLabel("Who’s in?").padding(.top, 16)
-            SwitchRow(title: L?.household.nameA ?? "A", sub: nil, isOn: $a, first: true)
-            SwitchRow(title: L?.household.nameB ?? "B", sub: nil, isOn: $b)
+        ScrollView {
+            PlanBuySheet(editing: editing) { dismiss() }
+                .padding(.horizontal, 18).padding(.top, 25).padding(.bottom, 24)
+                .background(GeometryReader { g in Color.clear.preference(key: SheetHeightKey.self, value: g.size.height) })
         }
-        .presentationDetents([.medium, .large])
-        .onAppear {
-            if let p = editing { name = p.name; cost = formNum(p.cost); a = p.A; b = p.B }
-            else { a = store.me == .a; b = store.me == .b }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .onPreferenceChange(SheetHeightKey.self) { h in
+            guard h > 0, h != height else { return }
+            let fitted = detent != .large
+            height = h
+            if fitted { detent = .height(h) }
         }
-    }
-
-    private func save() {
-        store.save(Planned(id: editing?.id ?? "", name: name.trimmingCharacters(in: .whitespaces), cost: parseAmount(cost) ?? 0,
-                           A: a, B: b, createdAt: editing?.createdAt))
+        .keyboardDoneBar()
+        .presentationDetents([.height(height), .large], selection: $detent)
+        .presentationContentInteraction(.scrolls)
+        .glassSheetBackground()
+        .presentationDragIndicator(.visible)
     }
 }
 

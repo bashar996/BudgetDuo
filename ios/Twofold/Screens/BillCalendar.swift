@@ -1,39 +1,76 @@
 import SwiftUI
 
-/// The month calendar, the last card of Bills' month details (Duo5SplitBills picks a day with
-/// chips; the calendar stays as the way to see the whole month): "December 2026" (16pt
-/// semibold) and what's due this month (12pt) above a Monday-first grid of days (".day": 34pt high, 13pt medium, 2pt apart).
-/// The budget month's days are full strength; the days before and after it that fill the first
-/// and last week are dim and can't be picked. A dot under a day with bills (mint: still due,
-/// red: overdue, soft: all paid), today ringed, paydays dashed, the picked day lit. Any day of
-/// the budget month can be picked; what picking the picked day again does is up to `onPick`.
-/// A budget month that doesn't start on the 1st runs across two months: its range shows under
-/// the title and the 1st of the next month carries its month's name.
+/// Bills' month calendar (Bill8Duo / Bill8Fold / Bill8Up, the ".card" under the summary): a
+/// Sunday-first grid of the budget month's days ("S M T W T F S", 11pt grey, 4pt below) with a
+/// column on the right for each week's weight, then the legend.
+/// - A day (".dc": square, 13pt corners, 5pt apart, faint glass, its number 10pt in the top left)
+///   shows one coin, bigger when more goes out that day (√ of the day's total against the
+///   heaviest day). Lavender glow: still due; red with a slow pulse: late; faded with a tick:
+///   all paid; a rounded square: only subscriptions. A count badge when a day has more than one
+///   charge; the biggest charge's emoji on coins 20pt and up.
+/// - Today has a 2pt ring, days gone by are dimmer, a payday is dashed mint with a "+" (and a
+///   mint 💰 coin when nothing goes out that day). The picked day has a 2pt lime ring outside a
+///   2pt gap.
+/// - The week column (".wk"): the week's total (12pt semibold) over a 6pt bar, paid part soft
+///   lime, still-to-pay part lavender. The week ahead with the most still to pay turns amber.
+/// Days with a charge or a payday are buttons (`onPick` with the day of the month; what picking
+/// the picked day again does is up to the page); the others only read out. A budget month that
+/// doesn't start on the 1st runs across two months: the 1st of the next one says its month.
+/// Reduce Motion: the late coins hold still.
 @MainActor
 struct BillCalendar: View {
-    var L: Ledger
-    /// The lit day (day of the month), nil when every bill shows.
-    var picked: Int?
-    /// "AED 15,298 due this month"
-    var note: String
-    /// Bills overdue this month (shown after the note, in red).
-    var overdue: Int = 0
-    var onPick: (Int) -> Void
+    /// How a coin looks.
+    enum Look { case due, paid, late, payday }
 
-    private struct Cell: Identifiable {
+    /// One day of the budget month, as the page worked it out.
+    struct Day: Identifiable {
         /// "yyyy-MM-dd"
-        let id: String
+        let iso: String
+        /// Day of the month.
         let day: Int
-        /// In the budget month (pickable); the days around it are dim.
-        let inPeriod: Bool
         /// "Jan" on the 1st of a month after the period's first day, else nil.
         let monthMark: String?
-        let bills: Int
-        let due: Bool
-        let late: Bool
+        /// Charges that day.
+        let count: Int
+        let paidAmt: Double
+        let dueAmt: Double
+        /// The coin's look; nil when nothing goes out.
+        let look: Look?
+        /// Every charge that day is a subscription.
+        let square: Bool
+        /// The biggest charge's emoji.
+        let emoji: String
         let today: Bool
+        let past: Bool
         let payday: Bool
+        /// VoiceOver: "December 18, 2 charges, AED 383, due".
+        let aria: String
+        var id: String { iso }
+        var total: Double { paidAmt + dueAmt }
+        var pickable: Bool { look != nil || payday }
     }
+
+    /// Coin sizes and the week column per posture (the boards' CMIN / CMAX and `wkW`).
+    struct Sizes {
+        var coinMin: CGFloat
+        var coinMax: CGFloat
+        /// Nil: 72 when the card is wide (upright Duo), 44 on a narrow phone.
+        var week: CGFloat?
+        static let open = Sizes(coinMin: 16, coinMax: 32, week: 50)
+        static let folded = Sizes(coinMin: 15, coinMax: 28, week: 40)
+        static let upright = Sizes(coinMin: 20, coinMax: 44, week: nil)
+    }
+
+    var days: [Day]
+    /// "yyyy-MM-dd" of today (which weeks are ahead).
+    var todayIso: String
+    /// The lit day (day of the month), nil when every day shows.
+    var picked: Int?
+    var sizes: Sizes = .open
+    var money: Money
+    var onPick: (Int) -> Void
+
+    @State private var width: CGFloat = 0
 
     /// "Dec 14", as the boards write dates.
     static func monthDay(_ iso: String) -> String {
@@ -49,147 +86,489 @@ struct BillCalendar: View {
         return L.household.incomes.contains { $0.amt > 0 && min($0.day, dim) == d }
     }
 
-    private var cells: [Cell] {
-        let p = L.period
-        let rows = L.billRows
-        // Monday first: Calendar weekday 1 = Sunday … 7 = Saturday.
-        let weekday = DateKit.cal.component(.weekday, from: DateKit.date(p.from))
-        let lead = (weekday + 5) % 7
-        var out: [Cell] = []
-        for k in stride(from: lead, to: 0, by: -1) {
-            out.append(outside(Period.addDays(p.from, -k)))
-        }
-        for (k, iso) in p.dates.enumerated() {
-            let d = Int(iso.suffix(2)) ?? 1
-            let bs: [BillRow] = rows.filter { $0.due == iso }
-            let due = bs.contains { !$0.isPaid }
-            let mark: String? = (k > 0 && d == 1) ? DateKit.monthName(String(iso.prefix(7)), short: true) : nil
-            out.append(Cell(id: iso, day: d, inPeriod: true, monthMark: mark, bills: bs.count, due: due,
-                            late: due && iso < L.todayIso, today: iso == L.todayIso, payday: BillCalendar.isPayday(iso, L)))
-        }
-        var j = 1
-        while out.count % 7 != 0 {
-            out.append(outside(Period.addDays(p.to, j)))
-            j += 1
+    /// "12k", "1.3k", "515" (the week column's figures).
+    static func short(_ n: Double, _ money: Money) -> String {
+        guard n >= 1000 else { return money.num(n) }
+        let v: Double = n / 1000
+        var s: String = n >= 10000 ? String(format: "%.0f", v) : String(format: "%.1f", v)
+        if s.hasSuffix(".0") { s.removeLast(2) }
+        return s + "k"
+    }
+
+    /// Geist at a fixed size, for the small type inside the grid (the cells don't grow).
+    nonisolated static func fixed(_ size: CGFloat, _ weight: GeistWeight = .regular) -> Font {
+        .custom(weight.rawValue, fixedSize: size)
+    }
+
+    // MARK: Weeks
+
+    private struct WeekSum {
+        var paid: Double = 0
+        var due: Double = 0
+        /// The week's last day ("yyyy-MM-dd").
+        var last: String = ""
+        var total: Double { paid + due }
+    }
+
+    /// The grid's rows: blanks before the first day (Sunday first) and after the last.
+    private var rows: [[Day?]] {
+        guard let first = days.first else { return [] }
+        let weekday: Int = DateKit.cal.component(.weekday, from: DateKit.date(first.iso))
+        var cells: [Day?] = Array(repeating: nil, count: max(0, weekday - 1))
+        for d in days { cells.append(d) }
+        while cells.count % 7 != 0 { cells.append(nil) }
+        var out: [[Day?]] = []
+        var k = 0
+        while k < cells.count {
+            out.append(Array(cells[k..<(k + 7)]))
+            k += 7
         }
         return out
     }
 
-    private func outside(_ iso: String) -> Cell {
-        Cell(id: iso, day: Int(iso.suffix(2)) ?? 1, inPeriod: false, monthMark: nil, bills: 0, due: false,
-             late: false, today: false, payday: false)
+    private func weekSum(_ row: [Day?]) -> WeekSum {
+        var w = WeekSum()
+        for case let d? in row {
+            w.paid += d.paidAmt
+            w.due += d.dueAmt
+            w.last = d.iso
+        }
+        return w
     }
+
+    /// The week ahead (not over yet) with the most still to pay.
+    private func hotWeek(_ weeks: [WeekSum]) -> Int? {
+        var best: Int?
+        var most: Double = 0
+        for (i, w) in weeks.enumerated() where w.last >= todayIso && w.due > most {
+            most = w.due
+            best = i
+        }
+        return best
+    }
+
+    private var weekWidth: CGFloat {
+        if let w = sizes.week { return w }
+        return width >= 520 ? 72 : 44
+    }
+
+    // MARK: Body
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header.padding(.horizontal, 4).padding(.bottom, 8)
-            HStack(spacing: 2) {
-                ForEach(Array(["M", "T", "W", "T", "F", "S", "S"].enumerated()), id: \.offset) { _, w in
-                    Text(w).font(.geist(11)).foregroundStyle(Tok.sub).frame(maxWidth: .infinity)
+        let rows = self.rows
+        let weeks: [WeekSum] = rows.map { weekSum($0) }
+        let maxWk: Double = max(1, weeks.map(\.total).max() ?? 1)
+        let maxDay: Double = max(1, days.map(\.total).max() ?? 1)
+        let hot: Int? = hotWeek(weeks)
+        let wk: CGFloat = weekWidth
+        return VStack(alignment: .leading, spacing: 0) {
+            weekdays(wk)
+            VStack(spacing: 5) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                    HStack(spacing: 5) {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, d in
+                            cell(d, maxDay: maxDay)
+                        }
+                        weekCell(weeks[i], index: i, maxWk: maxWk, hot: i == hot)
+                            .frame(width: wk)
+                    }
                 }
-            }
-            .padding(.bottom, 4)
-            .accessibilityHidden(true)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 2) {
-                ForEach(cells) { c in cell(c) }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Pick a day")
+            .accessibilityLabel("Bill calendar")
+            legend
         }
-        .glassCard(vertical: 16, horizontal: 14)
-    }
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(DateKit.monthLabel(L.ym)).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                if L.cycleStart > 1 {
-                    Text(L.period.rangeLabel).font(.geist(12)).foregroundStyle(Tok.sub)
-                }
+        .glassCard(padding: 12)
+        .background {
+            GeometryReader { g in
+                Color.clear
+                    .onAppear { width = g.size.width }
+                    .onChange(of: g.size.width) { _, w in width = w }
             }
-            Spacer(minLength: 0)
-            noteText.font(.geist(12)).multilineTextAlignment(.trailing)
         }
     }
 
-    private var noteText: Text {
-        let base: Text = Text(note).foregroundStyle(Tok.sub)
-        guard overdue > 0 else { return base }
-        let late: Text = Text(" · \(overdue) overdue").foregroundStyle(Tok.hot)
-        return base + late
+    /// ".cwh": the weekday letters over the columns, an empty slot over the week column.
+    private func weekdays(_ wk: CGFloat) -> some View {
+        HStack(spacing: 5) {
+            ForEach(Array(["S", "M", "T", "W", "T", "F", "S"].enumerated()), id: \.offset) { _, w in
+                Text(w).font(.geist(11)).foregroundStyle(Tok.sub)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+            }
+            Color.clear.frame(width: wk, height: 1)
+        }
+        .frame(height: 14)
+        .padding(.bottom, 4)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
-    private func cell(_ c: Cell) -> some View {
-        if !c.inPeriod {
-            face(c, selected: false).accessibilityHidden(true)
+    private func cell(_ d: Day?, maxDay: Double) -> some View {
+        if let d {
+            let on: Bool = picked == d.day
+            let ratio: CGFloat = CGFloat((d.total / maxDay).squareRoot())
+            if d.pickable {
+                Button { onPick(d.day) } label: {
+                    DayFace(day: d, selected: on, ratio: ratio, sizes: sizes)
+                }
+                .buttonStyle(PressStyle(scale: 0.96))
+                .accessibilityLabel(d.aria)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .accessibilityHint(on ? "Shows every day again" : "Shows only this day")
+            } else {
+                DayFace(day: d, selected: false, ratio: 0, sizes: sizes)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(d.aria)
+            }
         } else {
-            let selected = picked == c.day
-            Button { onPick(c.day) } label: {
-                face(c, selected: selected)
-            }
-            .buttonStyle(.press)
-            .accessibilityLabel(label(c))
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityHint(selected ? "Shows every bill" : c.bills > 0 ? "Shows this day’s bills" : "Picks this day")
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .accessibilityHidden(true)
         }
     }
 
-    /// ".day": the number centred in a 34pt ellipse the width of the column; the 4pt dot 3pt
-    /// above the bottom. Picked: the lit gradient (Paper ink). Today: inset 1.5pt ring (drawn
-    /// over the lit fill too, as CSS draws inset shadows over the background).
-    private func face(_ c: Cell, selected: Bool) -> some View {
-        let text: Color = selected ? Tok.onLit : c.inPeriod ? Tok.chipText : Tok.dim
-        return VStack(spacing: 0) {
-            if let mark = c.monthMark {
-                Text(mark).font(.geist(8, .semibold)).lineLimit(1)
+    /// ".wk": the total over its bar, 4pt in, 5pt apart, centred on the row.
+    private func weekCell(_ w: WeekSum, index: Int, maxWk: Double, hot: Bool) -> some View {
+        let pf: CGFloat = CGFloat(w.paid / maxWk)
+        let uf: CGFloat = CGFloat(w.due / maxWk)
+        var aria: String = "Week \(index + 1): \(money.f(w.total)), \(money.f(w.due)) still to pay"
+        if hot { aria += ", the heaviest week ahead" }
+        let hotText: Color = .dyn(0xF3E56B, 0x7A5F00)
+        let warm = LinearGradient(colors: [Color(hex: 0xF6EE9A), Color(hex: 0xF3C86B)], startPoint: .leading, endPoint: .trailing)
+        let cool = LinearGradient(colors: [Color(hex: 0xCDB0FF), Color(hex: 0x8C6BD8)], startPoint: .leading, endPoint: .trailing)
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(BillCalendar.short(w.total, money))
+                .font(.geist(12, .semibold))
+                .foregroundStyle(hot ? hotText : Tok.sub)
+                .lineLimit(1).minimumScaleFactor(0.7)
+            GeometryReader { g in
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color(hex: 0xD8F59A, opacity: 0.45))
+                        .frame(width: g.size.width * min(1, pf))
+                    Rectangle().fill(hot ? warm : cool)
+                        .frame(width: g.size.width * min(1, uf))
+                    Spacer(minLength: 0)
+                }
             }
-            Text("\(c.day)").font(.geist(13, .medium)).lineLimit(1).minimumScaleFactor(0.7)
+            .frame(height: 6)
+            .background(BillCalendar.track)
+            .clipShape(Capsule())
         }
-        .foregroundStyle(text)
-        .frame(maxWidth: .infinity)
-        .frame(height: 34)
-        .background {
-            if selected {
-                Ellipse().fill(Tok.litGradient)
-            } else if c.payday && !c.today {
-                Ellipse().strokeBorder(Tok.sub, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-            }
-        }
-        .overlay {
-            if c.today {
-                Ellipse().strokeBorder(BillCalendar.todayRing, lineWidth: 1.5)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            if c.bills > 0 {
-                Circle().fill(dotColor(c, selected: selected))
-                    .frame(width: 4, height: 4).padding(.bottom, 3)
-            }
-        }
-        .contentShape(Ellipse())
-        .animation(.easeOut(duration: 0.2), value: selected)
+        .padding(.leading, 4)
+        .frame(maxHeight: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
     }
 
-    private static let todayRing = Color.dyn(0x9FE8CF, 0x1F7A5C)
-
-    private func dotColor(_ c: Cell, selected: Bool) -> Color {
-        if selected { return .dyn(0x08110D, 0xBDEFD9) }
-        if c.late { return Tok.hot }
-        if c.due { return .dyn(0xD8F59A, 0x3C8A1E) }
-        return Tok.dim
+    /// ".lg8": 14pt coins and 12pt grey names, 14 apart (6 between lines), 10 above, 4 in.
+    private var legend: some View {
+        Flow(spacing: 14, lineSpacing: 6) {
+            legendItem(Coin(look: .paid, size: 14), "Paid")
+            legendItem(Coin(look: .due, size: 14), "Due")
+            legendItem(Coin(look: .late, size: 14, still: true), "Late")
+            legendItem(Coin(look: .due, square: true, size: 14), "Subscription")
+            legendItem(Coin(look: .payday, size: 14), "Payday")
+        }
+        .padding(.top, 10)
+        .padding(.horizontal, 4)
+        .accessibilityHidden(true)
     }
 
-    private func label(_ c: Cell) -> String {
-        var parts: [String] = [DateKit.monthName(String(c.id.prefix(7))) + " \(c.day)"]
-        if c.today { parts.append("today") }
-        if c.bills > 0 {
-            parts.append("\(c.bills) bill" + (c.bills == 1 ? "" : "s"))
-            parts.append(c.late ? "overdue" : c.due ? "due" : "paid")
+    private func legendItem(_ coin: Coin, _ name: String) -> some View {
+        HStack(spacing: 6) {
+            coin
+            Text(name).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
         }
-        if c.payday { parts.append("payday") }
-        return parts.joined(separator: ", ")
+    }
+
+    /// var(--b8): bar and badge tracks.
+    static let track = Color.dyn(0xFFFFFF, 0x16201B, night: 0.1, paper: 0.1)
+}
+
+// MARK: - One day
+
+/// ".dc": the square day. Night: rgba(255,255,255,.035) with a .06 edge (gone by: .015);
+/// Paper: rgba(255,255,255,.55) with rgba(22,32,27,.08) (gone by: .3). Today: 2pt ring in the
+/// text colour; payday: 1.5pt dashed mint on a mint tint (drawn over today's ring, as the CSS
+/// cascade does). Picked: 2pt in the page colour, then 2pt lime (Paper: ink-green).
+private struct DayFace: View {
+    let day: BillCalendar.Day
+    let selected: Bool
+    /// √(day's total / heaviest day's total).
+    let ratio: CGFloat
+    let sizes: BillCalendar.Sizes
+
+    private static let radius: CGFloat = 13
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .background { box }
+            .overlay {
+                GeometryReader { g in
+                    coin(g.size.width)
+                        .offset(y: 2.5)
+                        .frame(width: g.size.width, height: g.size.height)
+                }
+            }
+            .overlay(alignment: .topLeading) { number }
+            .overlay(alignment: .topTrailing) {
+                if day.payday {
+                    Text("+").font(BillCalendar.fixed(11, .semibold)).foregroundStyle(Tok.cap)
+                        .padding(.top, 1).padding(.trailing, 5)
+                }
+            }
+            .overlay {
+                if selected { ring }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: DayFace.radius, style: .continuous))
+    }
+
+    private var box: some View {
+        let shape = RoundedRectangle(cornerRadius: DayFace.radius, style: .continuous)
+        let fill: Color
+        if day.payday {
+            fill = .dyn(0x9FE8CF, 0x9FE8CF, night: 0.08, paper: 0.18)
+        } else if day.past {
+            fill = .dyn(0xFFFFFF, 0xFFFFFF, night: 0.015, paper: 0.3)
+        } else {
+            fill = .dyn(0xFFFFFF, 0xFFFFFF, night: 0.035, paper: 0.55)
+        }
+        return ZStack {
+            shape.fill(fill)
+            if day.payday {
+                shape.strokeBorder(Color.dyn(0x9FE8CF, 0x2B8C6B, night: 0.75, paper: 0.7),
+                                   style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            } else if day.today {
+                shape.strokeBorder(Tok.text, lineWidth: 2)
+            } else {
+                shape.strokeBorder(Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.08), lineWidth: 1)
+            }
+        }
+    }
+
+    /// ".dn": 10pt medium grey, 5pt in from the left and 3pt down (inside the 1pt edge).
+    private var number: some View {
+        let label: String = day.monthMark.map { "\(day.day) \($0)" } ?? "\(day.day)"
+        return Text(label)
+            .font(BillCalendar.fixed(10, day.today ? .semibold : .medium))
+            .foregroundStyle(day.today ? Tok.text : Tok.sub)
+            .opacity(day.past ? 0.55 : 1)
+            .lineLimit(1)
+            .padding(.leading, 6).padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private func coin(_ w: CGFloat) -> some View {
+        if let look = day.look {
+            let hi: CGFloat = min(sizes.coinMax, (w * 0.73).rounded())
+            let lo: CGFloat = min(sizes.coinMin, (w * 0.36).rounded(), hi)
+            let px: CGFloat = (lo + (hi - lo) * ratio).rounded()
+            BillCalendar.Coin(look: look, square: day.square, size: px, emoji: px >= 20 ? day.emoji : "",
+                              count: day.count, tick: look == .paid)
+        } else if day.payday {
+            BillCalendar.Coin(look: .payday, size: 24, emoji: "💰", emojiSize: 13)
+        }
+    }
+
+    /// box-shadow: 0 0 0 2px <page>, 0 0 0 4px #D8F59A (Paper #F4F1E8 and #2B8C6B).
+    private var ring: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: DayFace.radius + 2, style: .continuous)
+                .strokeBorder(Tok.bg, lineWidth: 2)
+                .padding(-2)
+            RoundedRectangle(cornerRadius: DayFace.radius + 4, style: .continuous)
+                .strokeBorder(Color.dyn(0xD8F59A, 0x2B8C6B), lineWidth: 2)
+                .padding(-4)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Coin
+
+extension BillCalendar {
+    /// ".cn": a glass coin lit from the top left (radial gradient at 35% 30%).
+    /// - due: #F6EEFF → #CDB0FF 48% → #8C6BD8, glow 0 0 12px rgba(205,176,255,.55), a 2pt dark
+    ///   lip at the bottom and a 2pt white inner ring (Paper: a softer violet glow, whiter ring).
+    /// - paid: #F1FFD6 → #D8F59A → #8FE3F0 at 55% (Paper 70%), less saturated, with a tick.
+    /// - late: #FFE4E5 → #F5A0A4 → #D35E67, glow 14pt that swells to 22pt every 2.4s.
+    /// - payday: #E9FFF6 → #9FE8CF → #3FA889, mint glow.
+    /// A subscription is a rounded square (30% corners). Badge: 15pt, 9pt figure, 6pt out of
+    /// the top right; tick: 14pt dark disc with a lime check, 5pt out of the bottom right.
+    struct Coin: View {
+        var look: Look
+        var square = false
+        var size: CGFloat
+        var emoji = ""
+        /// Nil: 52% of the coin.
+        var emojiSize: CGFloat? = nil
+        var count = 1
+        var tick = false
+        var tickSize: CGFloat = 14
+        /// A 2pt ring in the page colour (the paid row's overlapping coins).
+        var ringed = false
+        /// No pulse (the legend).
+        var still = false
+        @Environment(\.colorScheme) private var scheme
+        @Environment(\.accessibilityReduceMotion) private var reduce
+        @State private var lit = false
+
+        var body: some View {
+            let paper = scheme == .light
+            let shape: BoxShape = square ? .rounded(size * 0.3) : .circle
+            let pulses: Bool = look == .late && !still && !reduce
+            ZStack {
+                if look == .late {
+                    OuterShadows(shape: shape, shadows: [BoxShadow(Color(hex: 0xF5A0A4, opacity: 0.8), blur: 22, spread: 3)])
+                        .opacity(pulses && lit ? 1 : 0)
+                }
+                BoxSurface(shape: shape, shadows: Coin.shadows(look, paper)) {
+                    Coin.gradient(look, size)
+                }
+                if ringed {
+                    BoxOutline(kind: shape, grow: -1).stroke(Tok.bg, lineWidth: 2)
+                }
+                if !emoji.isEmpty {
+                    Text(emoji).font(.system(size: emojiSize ?? (size * 0.52).rounded()))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+            }
+            .frame(width: size, height: size)
+            .overlay(alignment: .topTrailing) {
+                if count > 1 { badge(paper).offset(x: 6, y: -6) }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if tick { tickMark.offset(x: 5, y: 5) }
+            }
+            .saturation(look == .paid ? 0.7 : 1)
+            .opacity(look == .paid ? (paper ? 0.7 : 0.55) : 1)
+            .onAppear {
+                guard pulses else { return }
+                withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { lit = true }
+            }
+            .accessibilityHidden(true)
+        }
+
+        private func badge(_ paper: Bool) -> some View {
+            Text("\(count)")
+                .font(BillCalendar.fixed(9, .semibold))
+                .foregroundStyle(paper ? Color.white : Color(hex: 0x08110D))
+                .lineLimit(1)
+                .padding(.horizontal, 3)
+                .frame(minWidth: 15, minHeight: 15)
+                .background(Capsule().fill(paper ? Color(hex: 0x16201B) : Color(hex: 0xF2F5F3)))
+                .fixedSize()
+        }
+
+        private var tickMark: some View {
+            Circle().fill(Color(hex: 0x08110D))
+                .frame(width: tickSize, height: tickSize)
+                .overlay {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: tickSize * 0.45, weight: .heavy))
+                        .foregroundStyle(Color(hex: 0xD8F59A))
+                }
+        }
+
+        static func gradient(_ look: Look, _ size: CGFloat) -> RadialGradient {
+            let c: (UInt32, UInt32, UInt32, CGFloat)
+            switch look {
+            case .due: c = (0xF6EEFF, 0xCDB0FF, 0x8C6BD8, 0.48)
+            case .paid: c = (0xF1FFD6, 0xD8F59A, 0x8FE3F0, 0.5)
+            case .late: c = (0xFFE4E5, 0xF5A0A4, 0xD35E67, 0.5)
+            case .payday: c = (0xE9FFF6, 0x9FE8CF, 0x3FA889, 0.5)
+            }
+            let stops: [Gradient.Stop] = [
+                .init(color: Color(hex: c.0), location: 0),
+                .init(color: Color(hex: c.1), location: c.3),
+                .init(color: Color(hex: c.2), location: 1),
+            ]
+            // "circle at 35% 30%" reaches the farthest corner: √(.65² + .7²) of the size.
+            return RadialGradient(stops: stops, center: UnitPoint(x: 0.35, y: 0.3),
+                                  startRadius: 0, endRadius: max(1, size * 0.955))
+        }
+
+        static func shadows(_ look: Look, _ paper: Bool) -> [BoxShadow] {
+            switch look {
+            case .due:
+                if paper {
+                    return [BoxShadow(Color(hex: 0x8C6BD8, opacity: 0.35), blur: 10),
+                            .inner(Color.black.opacity(0.15), y: -2),
+                            .inner(Color.white.opacity(0.45), spread: 2)]
+                }
+                return [BoxShadow(Color(hex: 0xCDB0FF, opacity: 0.55), blur: 12),
+                        .inner(Color.black.opacity(0.18), y: -2),
+                        .inner(Color.white.opacity(0.35), spread: 2)]
+            case .paid:
+                return []
+            case .late:
+                return [BoxShadow(Color(hex: 0xF5A0A4, opacity: 0.65), blur: 14)]
+            case .payday:
+                return [BoxShadow(Color(hex: 0x9FE8CF, opacity: 0.5), blur: 12)]
+            }
+        }
+    }
+
+    /// Wrapping row: items `spacing` apart, lines `lineSpacing` apart, optionally centred
+    /// (the detail chips, the legend, the actions).
+    struct Flow: Layout {
+        var spacing: CGFloat = 6
+        var lineSpacing: CGFloat = 6
+        var center = false
+
+        private struct Line {
+            var items: [Int] = []
+            var width: CGFloat = 0
+            var height: CGFloat = 0
+        }
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            let maxW: CGFloat = proposal.width ?? .infinity
+            let lines = Flow.lines(subviews, maxW, spacing)
+            var h: CGFloat = 0
+            var w: CGFloat = 0
+            for (i, l) in lines.enumerated() {
+                h += l.height + (i > 0 ? lineSpacing : 0)
+                w = max(w, l.width)
+            }
+            let width: CGFloat = (center && maxW.isFinite) ? maxW : w
+            return CGSize(width: width, height: h)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            let lines = Flow.lines(subviews, bounds.width, spacing)
+            var y: CGFloat = bounds.minY
+            for l in lines {
+                var x: CGFloat = center ? bounds.minX + (bounds.width - l.width) / 2 : bounds.minX
+                for i in l.items {
+                    let sz = subviews[i].sizeThatFits(.unspecified)
+                    subviews[i].place(at: CGPoint(x: x, y: y + (l.height - sz.height) / 2), proposal: ProposedViewSize(sz))
+                    x += sz.width + spacing
+                }
+                y += l.height + lineSpacing
+            }
+        }
+
+        private static func lines(_ subviews: Subviews, _ maxW: CGFloat, _ spacing: CGFloat) -> [Line] {
+            var out: [Line] = []
+            var cur = Line()
+            for i in subviews.indices {
+                let sz = subviews[i].sizeThatFits(.unspecified)
+                let grown: CGFloat = cur.items.isEmpty ? sz.width : cur.width + spacing + sz.width
+                if !cur.items.isEmpty && grown > maxW {
+                    out.append(cur)
+                    cur = Line(items: [i], width: sz.width, height: sz.height)
+                } else {
+                    cur.items.append(i)
+                    cur.width = grown
+                    cur.height = max(cur.height, sz.height)
+                }
+            }
+            if !cur.items.isEmpty { out.append(cur) }
+            return out
+        }
     }
 }

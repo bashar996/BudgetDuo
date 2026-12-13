@@ -176,11 +176,17 @@ struct ItemPanel: View {
         case .income:
             store.setIncome(w, amt: amt, day: d)
         case .bill:
-            store.save(Bill(id: bill?.id ?? "", day: d, name: nm, amt: amt, cat: cat.isEmpty ? L.catOr("utilities") : cat, sub: sub,
-                            paid: bill?.paid ?? [:], debtId: bill?.debtId))
+            // Start from the one being edited, so the iPhone's subscription fields (cycle, pause,
+            // next price, icon) survive an edit here.
+            var b = bill ?? Bill(id: "", day: d, name: nm, amt: amt, cat: "", sub: sub, paid: [:])
+            b.day = d; b.name = nm; b.amt = amt; b.sub = sub
+            b.cat = cat.isEmpty ? L.catOr("utilities") : cat
+            store.save(b)
         case .planned:
-            store.save(Planned(id: planned?.id ?? "", name: nm, cost: amt, A: planned?.A ?? false, B: planned?.B ?? false,
-                               createdAt: planned?.createdAt))
+            // Likewise the planned buy's month, need or want, saved so far, note and icon.
+            var p = planned ?? Planned(id: "", name: nm, cost: amt, A: false, B: false)
+            p.name = nm; p.cost = amt
+            store.save(p)
         case .event:
             store.save(Trip(id: trip?.id ?? "", name: nm, when: when.trimmingCharacters(in: .whitespaces), budget: amt,
                             spent: trip?.spent ?? 0, createdAt: trip?.createdAt))
