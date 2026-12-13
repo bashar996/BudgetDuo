@@ -273,7 +273,7 @@ struct TodayView: View {
                 }
             }
             if !L.bills.isEmpty {
-                link("All bills") { router.open(.bills) }
+                link("All bills") { router.openBills() }
             }
         }
         .glassCard(padding: 22, radius: 34)

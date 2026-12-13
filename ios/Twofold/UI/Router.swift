@@ -20,6 +20,8 @@ enum Route: Hashable {
     /// One loan or card plan, by id (on the wide layout Debt shows it beside the list instead).
     case loan(String)
     case pots, worth
+    /// Subscriptions (Sub8*): weekly, monthly and yearly charges, paid from one jar in Budget.
+    case subs
 
     /// The page's title.
     var title: String {
@@ -31,7 +33,8 @@ enum Route: Hashable {
         case .us: return "Us two"
         case .settle: return "Settle up"
         case .settings: return "Settings"
-        case .bills: return "Bills & subscriptions"
+        case .bills: return "Bills"
+        case .subs: return "Subscriptions"
         case .debt: return "Debts"
         case .loan: return "Loan"
         case .pots: return "Savings pots"
@@ -43,10 +46,9 @@ enum Route: Hashable {
     /// pages, Savings pages). Nil: a focused page with no chips (Settle up, a loan, Import).
     var group: RouteGroup? {
         switch self {
-        case .debt, .activity, .accounts, .reports, .us, .settings: return .more
+        case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
-        // Bills is a page of its own (from Plan ahead and Budget); Debts moved to More.
-        case .bills, .importStatement, .settle, .loan: return nil
+        case .importStatement, .settle, .loan: return nil
         }
     }
 
@@ -64,8 +66,8 @@ enum RouteGroup {
     }
     var routes: [Route] {
         switch self {
-        // Debts is the first chip on every More page (Debt7*).
-        case .more: return [.debt, .activity(account: nil), .accounts, .reports, .us, .settings]
+        // Bills and Subscriptions first, then Debts (Bill8*, Sub8*, Fold5Split's More list).
+        case .more: return [.bills, .subs, .debt, .activity(account: nil), .accounts, .reports, .us, .settings]
         case .savings: return [.pots, .worth]
         }
     }
@@ -199,6 +201,17 @@ final class Router {
     /// row and the Debts chip all open it there, so Back always returns to More.
     func openDebts() {
         go(.more, .debt)
+    }
+
+    /// Bills and Subscriptions live under More too (Bill8*, Sub8*): Budget's calendar button,
+    /// Today's All bills and Plan ahead open them there, so Back returns to More.
+    func openBills() {
+        billDay = nil
+        go(.more, .bills)
+    }
+
+    func openSubs() {
+        go(.more, .subs)
     }
 
     /// The chips at the top of a page: switch to a sibling page in place (Back still goes
