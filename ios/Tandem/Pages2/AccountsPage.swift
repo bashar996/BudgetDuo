@@ -3,6 +3,8 @@ import SwiftUI
 // Accounts: the total across accounts, accounts folded by owner with totals, the picked
 // account's balance chart (3M / 6M / 1Y, worked out from the entries, never stored), its
 // entries this month with the balance after each, a card's installment plans, and loans.
+// Paying cards and loans and the payoff plan live in Debts; the card and loan bits here link
+// there (macOpenDebts opens Debts on that card or loan).
 // Electron: desktop/src/tabs/accounts.tsx. Board: Duo5MoreAccounts.
 
 @MainActor
@@ -189,6 +191,9 @@ struct MacAccountsPage: View {
         .contextMenu {
             Button("Edit account") { router.open(.account(a, preset: nil)) }
             Button("Entries") { router.activityAccount = a.id; router.go(.activity) }
+            if a.type == .card {
+                Button("Pay or plan in Debts") { macOpenDebts(router, pick: a.id) }
+            }
         }
         .accessibilityHint("Shows its balance and entries")
     }
@@ -335,6 +340,16 @@ struct MacAccountsPage: View {
                 M2Note("Bought something in monthly installments on this card? Add it as a plan and each installment is posted here in its month.")
                     .padding(.vertical, 6)
             }
+            Button { macOpenDebts(router, pick: a.id) } label: {
+                HStack(spacing: 6) {
+                    Text("Pay it and see its payoff in Debts").font(.geist(13, .medium))
+                    LineGlyph(name: "chevron.right", size: 14, weight: 2.2)
+                }
+                .foregroundStyle(Tok.cap)
+                .frame(minHeight: 40).contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .help("Opens this card in Debts")
         }
         .glassCard()
     }
@@ -361,7 +376,7 @@ struct MacAccountsPage: View {
 
     private func loansCard(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            CardHeader(title: "Loans", action: (label: "Payoff plan", run: { router.go(.debts) }))
+            CardHeader(title: "Loans", action: (label: "Payoff plan", run: { macOpenDebts(router) }))
             ForEach(Array(L.loans.enumerated()), id: \.element.id) { k, d in
                 let st = L.loanState(d)
                 Button { router.open(.loan(d.id)) } label: {
@@ -373,6 +388,10 @@ struct MacAccountsPage: View {
                     })
                 }
                 .buttonStyle(.press)
+                .contextMenu {
+                    Button("Loan details") { router.open(.loan(d.id)) }
+                    Button("Show in Debts") { macOpenDebts(router, pick: d.id) }
+                }
                 .accessibilityHint("Shows the schedule and payments")
             }
             GlowButton("New loan", icon: "plus", kind: .outline, compact: true) { router.open(.loanForm(id: nil)) }
