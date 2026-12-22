@@ -461,6 +461,12 @@ struct Ledger {
     func planState(_ p: Debt) -> PlanState { Loans.planState(p, st: loanState(p)) }
     /// The installment plans on a card.
     func plansOnCard(_ card: String) -> [Debt] { plans.filter { $0.acct == card } }
+    /// A card installment plan's installment for this budget month is already on its card
+    /// (installments post by themselves): its next one is after this budget month, or none.
+    func planBilledThisPeriod(_ p: Debt) -> Bool {
+        guard let n = planState(p).next else { return true }
+        return n.date > period.to
+    }
     /// What every plan still has to bill (part of what's owed on the cards).
     var plansOwed: Double { plans.reduce(0) { $0 + planState($1).remaining } }
 

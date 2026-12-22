@@ -201,6 +201,8 @@ fileprivate struct BudDebtPay: Identifiable {
     let paid: Bool
     /// "yyyy-MM-dd" when it's due, if known.
     let due: String?
+    /// A card installment plan: its installment posts to the card by itself (nothing to pay here).
+    var plan: Bool = false
 }
 
 /// The "Debt payments" line: the payoff plan's payments this month and the extra to debt.
@@ -362,12 +364,13 @@ fileprivate struct Blend {
         return L.tx.contains { $0.type == .transfer && $0.to == a.id && $0.month == ym }
     }
 
-    /// The payoff plan's payments this month: each loan's installment and each card's minimum
-    /// (card installment plans post into a category, so their spending is already in a jar).
+    /// The payoff plan's payments this month: each loan's installment, each card's minimum and
+    /// each card installment plan's installment (the Debts page's "Paid each month").
     static func debtLine(_ L: Ledger) -> BudDebt? {
-        let planIds = Set(L.plans.map(\.id))
+        // Every debt the Debts page counts in "Paid each month", card installment plans
+        // included (the owner's call), so the two always show the same number.
         var parts: [BudDebtPay] = []
-        for d in L.allDebts where !planIds.contains(d.id) {
+        for d in L.allDebts {
             if let a = L.cards.first(where: { $0.id == d.id }) {
                 let due: String? = L.cardState(a).nextDue
                 parts.append(BudDebtPay(id: d.id, name: d.name, amount: d.min, loan: nil, card: a,
@@ -376,6 +379,10 @@ fileprivate struct Blend {
                 let due: String? = L.loanState(loan).nextDue
                 parts.append(BudDebtPay(id: d.id, name: d.name, amount: d.min, loan: loan, card: nil,
                                         paid: Blend.loanPaid(loan, L), due: due))
+            } else if let p = L.plans.first(where: { $0.id == d.id }) {
+                let due: String? = L.planState(p).next?.date
+                parts.append(BudDebtPay(id: d.id, name: d.name, amount: d.min, loan: nil, card: nil,
+                                        paid: L.planBilledThisPeriod(p), due: due, plan: true))
             }
         }
         let extra = L.extraPayment
@@ -2105,12 +2112,15 @@ struct BudgetView: View {
     /// amount on the keypad), with what's due.
     private func debtPart(_ L: Ledger, _ p: BudDebtPay, first: Bool) -> some View {
         let m = L.money
-        let sub: String = p.paid ? "Paid this month" : (p.due.map { dueText(L, $0) } ?? (p.card != nil ? "Card minimum" : "Each month"))
+        let fallback: String = p.card != nil ? "Card minimum" : "Each month"
+        let paidText: String = p.plan ? "Billed to the card" : "Paid this month"
+        let sub: String = p.paid ? paidText : (p.due.map { dueText(L, $0) } ?? fallback)
+        let kind: String = p.plan ? "Installment plan · " : (p.card != nil ? "Card minimum · " : "Installment · ")
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.name).font(.geist(15)).foregroundStyle(p.paid ? Tok.sub : Tok.text).lineLimit(2)
-                    Text((p.card != nil ? "Card minimum · " : "Installment · ") + sub)
+                    Text(kind + sub)
                         .font(.geist(12)).foregroundStyle(Tok.sub)
                         .fixedSize(horizontal: false, vertical: true)
                 }

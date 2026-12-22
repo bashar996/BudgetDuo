@@ -21,8 +21,9 @@ import UniformTypeIdentifiers
 // - Debts: `Ledger.allDebts` (loans, card installment plans and cards in the red), cards
 //   first, then loans, then plans; the rate is the effective yearly rate, "Min a month" the
 //   installment or the card's minimum, "Due" the next due date. The foot: total owed and the
-//   Debt payments bill (as Budget draws it: each loan's installment and each card's minimum,
-//   plans left out as they post into a category, plus the extra to debt).
+//   Debt payments bill (as Budget draws it: each loan's installment, each card's minimum and
+//   each card installment plan's installment, plus the extra to debt; the same number as the
+//   Debts page's "Paid each month").
 // - Budget: Budget's jars (`Blend` in BudgetScreens): one per category that isn't a bill
 //   category, the Subscriptions jar last (its spending is what has gone, `SubPlan.jarMonth`),
 //   then each pocket money. Limit is what the jar can spend this month (limit plus rollover).
@@ -333,16 +334,15 @@ private enum ExportCalc {
         return L.tx.contains { $0.type == .transfer && $0.to == a.id && $0.month == ym }
     }
 
-    /// Budget's "Debt payments" line: each loan's installment and each card's minimum (card
-    /// installment plans post into a category, so they're in a jar already), plus the extra.
+    /// Budget's "Debt payments" line: each loan's installment, each card's minimum and each card
+    /// installment plan's installment, plus the extra (the Debts page's "Paid each month").
     static func debtLine(_ L: Ledger) -> ExportBillLine? {
-        let planIds = Set(L.plans.map(\.id))
         var amount: Double = 0
         var count = 0
         var allPaid = true
         var unpaidDue: [String] = []
         var anyDue: [String] = []
-        for d in L.allDebts where !planIds.contains(d.id) {
+        for d in L.allDebts {
             var due: String? = nil
             var paid = false
             if let a = L.cards.first(where: { $0.id == d.id }) {
@@ -351,6 +351,9 @@ private enum ExportCalc {
             } else if let loan = L.loans.first(where: { $0.id == d.id }) {
                 due = L.loanState(loan).nextDue
                 paid = loanPaid(loan, L)
+            } else if let p = L.plans.first(where: { $0.id == d.id }) {
+                due = L.planState(p).next?.date
+                paid = L.planBilledThisPeriod(p)
             } else {
                 continue
             }
