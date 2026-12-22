@@ -11,6 +11,8 @@ enum MacPage: String, CaseIterable, Identifiable {
     case home = "Home", budget = "Budget", plan = "Plan ahead", savings = "Savings", goals = "Goals", worth = "Net worth"
     case bills = "Bills", subs = "Subscriptions", debts = "Debts"
     case activity = "Activity", accounts = "Accounts", reports = "Reports", us = "Us two"
+    /// Export for planning (Round 24, Exp9): last of More's pages, just above Settings.
+    case export = "Export for planning"
     var id: String { rawValue }
     /// The first of More's pages (the sidebar puts a "More" heading above it).
     static let firstMore: MacPage = .bills
@@ -22,6 +24,7 @@ enum MacPage: String, CaseIterable, Identifiable {
         case .bills: return "calendar"
         case .subs: return "arrow.triangle.2.circlepath"
         case .debts: return "creditcard"
+        case .export: return "square.and.arrow.up"
         case .accounts: return "building.columns"
         case .savings: return "drop"
         case .goals: return "flag"
@@ -156,6 +159,7 @@ struct MacPageHost: View {
         case .reports: MacReportsPage()
         case .plan: MacPlanPage()
         case .us: MacUsPage()
+        case .export: MacExportPage()
         }
     }
 }
