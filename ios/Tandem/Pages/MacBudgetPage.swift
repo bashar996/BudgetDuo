@@ -1359,8 +1359,9 @@ struct MacBudgetPage: View {
     private func debtPart(_ L: Ledger, _ p: MacBudDebtPay, first: Bool) -> some View {
         let m = L.money
         let fallback: String = p.card != nil ? "Card minimum" : "Each month"
-        let when: String = p.paid ? "Paid this month" : (p.due.map { dueText(L, $0) } ?? fallback)
-        let kind: String = p.card != nil ? "Card minimum · " : "Installment · "
+        let paidText: String = p.plan ? "Billed to the card" : "Paid this month"
+        let when: String = p.paid ? paidText : (p.due.map { dueText(L, $0) } ?? fallback)
+        let kind: String = p.plan ? "Installment plan · " : (p.card != nil ? "Card minimum · " : "Installment · ")
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {

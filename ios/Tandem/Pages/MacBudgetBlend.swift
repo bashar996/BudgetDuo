@@ -153,6 +153,8 @@ struct MacBudDebtPay: Identifiable {
     let card: Account?
     let paid: Bool
     let due: String?
+    /// A card installment plan: its installment posts to the card by itself (nothing to pay here).
+    var plan: Bool = false
 }
 
 /// The "Debt payments" line.
@@ -274,11 +276,13 @@ struct MacBlend {
         return L.tx.contains { $0.type == .transfer && $0.to == a.id && $0.month == ym }
     }
 
-    /// The payoff plan's payments this month: each loan's installment and each card's minimum.
+    /// The payoff plan's payments this month: each loan's installment, each card's minimum and
+    /// each card installment plan's installment (the Debts page's "Paid each month").
     static func debtLine(_ L: Ledger) -> MacBudDebt? {
-        let planIds = Set(L.plans.map(\.id))
+        // Every debt the Debts page counts in "Paid each month", card installment plans
+        // included, so the two always show the same number.
         var parts: [MacBudDebtPay] = []
-        for d in L.allDebts where !planIds.contains(d.id) {
+        for d in L.allDebts {
             if let a = L.cards.first(where: { $0.id == d.id }) {
                 let due: String? = L.cardState(a).nextDue
                 parts.append(MacBudDebtPay(id: d.id, name: d.name, amount: d.min, loan: nil, card: a,
@@ -287,6 +291,10 @@ struct MacBlend {
                 let due: String? = L.loanState(loan).nextDue
                 parts.append(MacBudDebtPay(id: d.id, name: d.name, amount: d.min, loan: loan, card: nil,
                                            paid: MacBlend.loanPaid(loan, L), due: due))
+            } else if let p = L.plans.first(where: { $0.id == d.id }) {
+                let due: String? = L.planState(p).next?.date
+                parts.append(MacBudDebtPay(id: d.id, name: d.name, amount: d.min, loan: nil, card: nil,
+                                           paid: L.planBilledThisPeriod(p), due: due, plan: true))
             }
         }
         let extra = L.extraPayment
