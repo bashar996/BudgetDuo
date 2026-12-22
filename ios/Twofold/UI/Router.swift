@@ -22,6 +22,9 @@ enum Route: Hashable {
     case pots, worth
     /// Subscriptions (Sub8*): weekly, monthly and yearly charges, paid from one jar in Budget.
     case subs
+    /// Export for planning (Exp9*): one Markdown file of debts, budget, bills, subscriptions
+    /// and planned buys, shared with the system share sheet. Opened from More; Back returns there.
+    case export
 
     /// The page's title.
     var title: String {
@@ -35,6 +38,7 @@ enum Route: Hashable {
         case .settings: return "Settings"
         case .bills: return "Bills"
         case .subs: return "Subscriptions"
+        case .export: return "Export for planning"
         case .debt: return "Debts"
         case .loan: return "Loan"
         case .pots: return "Savings pots"
@@ -48,7 +52,7 @@ enum Route: Hashable {
         switch self {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
-        case .importStatement, .settle, .loan: return nil
+        case .importStatement, .settle, .loan, .export: return nil
         }
     }
 

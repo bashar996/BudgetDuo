@@ -275,7 +275,7 @@ struct SavingsView: View {
 
 // MARK: - More
 
-/// More: Bills, Subscriptions, Debts, Activity, Accounts, Reports, Us two and Settings. Open Duo (Duo5HomeMore):
+/// More: Bills, Subscriptions, Debts, Activity, Accounts, Reports, Us two, Export for planning and Settings. Open Duo (Duo5HomeMore):
 /// "Everything else" and a glass card per page. Folded and upright (the More list of
 /// Fold5Split / Up5Split): "Twofold" over "More", one card of rows with icon tiles.
 @MainActor
@@ -324,7 +324,7 @@ struct MoreView: View {
 
     private typealias MoreRow = (icon: String, title: String, sub: String, run: () -> Void)
 
-    /// The eight pages. Open (Duo5HomeMore): the fuller notes; folded and upright (Fold5Split,
+    /// The nine pages. Open (Duo5HomeMore): the fuller notes; folded and upright (Fold5Split,
     /// Up5Split): the shorter ones.
     private func rows(_ L: Ledger) -> [MoreRow] {
         let accts = "Balances, cards, balance history"
@@ -339,6 +339,8 @@ struct MoreView: View {
             (icon: "🏦", title: "Accounts", sub: accts, run: { router.open(.accounts) }),
             (icon: "📊", title: "Reports", sub: "Where the money went", run: { router.open(.reports) }),
             (icon: "🤝", title: "Us two", sub: us, run: { router.open(.us) }),
+            // Round 24: last before Settings (Duo5HomeMore, Fold5Split, Up5Split).
+            (icon: "📤", title: "Export for planning", sub: "Debts, budget, bills, subscriptions in one file", run: { router.open(.export) }),
             (icon: "⚙️", title: "Settings", sub: settings, run: { router.open(.settings) }),
         ]
     }
