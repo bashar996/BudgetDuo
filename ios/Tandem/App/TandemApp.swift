@@ -28,8 +28,9 @@ struct TandemApp: App {
 
 // MARK: Menu commands
 
-/// ⌘N Log spending (also the sidebar's plus), ⌘1…⌘9 the first nine pages, ⌘F search entries,
-/// ⌘, Settings.
+/// ⌘N Log spending (also the sidebar's plus), ⇧⌘I import a statement, ⇧⌘E Export for planning,
+/// ⌘1…⌘9 the first nine pages, ⌘F search entries, ⌘, Settings. (On the Export page, ⌘S is
+/// its Save… button.)
 @MainActor
 struct TandemCommands: Commands {
     @FocusedValue(\.macRouter) private var router: MacRouter?
@@ -41,6 +42,9 @@ struct TandemCommands: Commands {
                 .disabled(router == nil)
             Button("Import a statement…") { router?.open(.importStatement(acct: router?.activityAccount)) }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
+                .disabled(router == nil)
+            Button("Export for Planning…") { router?.go(.export) }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(router == nil)
         }
         CommandGroup(replacing: .appSettings) {
