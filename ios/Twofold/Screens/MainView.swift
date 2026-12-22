@@ -243,6 +243,7 @@ struct RouteView: View {
         case .bills: BillsView()
         case .debt: DebtView()
         case .subs: SubscriptionsView()
+        case .export: ExportView()
         case .loan(let id): LoanPage(id: id)
         case .pots: PotsView()
         case .worth: NetWorthView()
