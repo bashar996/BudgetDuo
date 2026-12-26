@@ -692,9 +692,10 @@ enum BudgetPayday {
 ///   limit: ± 50, the 3-month average, rename or regroup, delete) and See all spending
 ///   (Activity). The weekly jar: the same for this week, its categories under Edit limit, its
 ///   weeks, how a week that went over or under carries on, and how it works;
-/// - a bill: what it came to, Mark paid / not paid (with the one Undo bar, Fix28Undo), the
-///   amount typed on the keypad while it's still to pay (Fix28Real: tap the figure, or this
-///   month's amount when it changes each month), its payments, Edit bill, All bills;
+/// - a bill: the same page as Bills (fix 7, `BillsView` embedded: what it came to, the amount
+///   typed on the keypad while it's still to pay, the last months, Hold to pay with the one Undo
+///   bar, Edit bill, Delete), then, when it changes each month, how this month compares and
+///   what the bill buffer does; its payments, All bills;
 /// - debt payments: each loan (hold to pay) and card (Pay: in full, minimum, other on the
 ///   keypad), a link to Extra to debt (Fix28Extra) with both debt-free dates, See the payoff
 ///   timeline;
@@ -739,8 +740,6 @@ struct BudgetView: View {
     @State private var kept: [BudgetKept] = []
     /// What the last Move money in tap did (cleared when you pick something else).
     @State private var moveNote: String?
-    /// Fix28Real: the bill whose amount is being typed (its id), the keypad in place of its card.
-    @State private var typingBill: String?
 
     /// Above this many categories search and filters show.
     private static let manyAt = 12
@@ -1154,7 +1153,6 @@ struct BudgetView: View {
         if b.row.isPaid {
             BillPayKit.unpay(b.row, payment: b.payment, L, store, router)
         } else {
-            if typingBill == b.id { typingBill = nil }
             BillPayKit.pay(b.row, L, store, router)
         }
     }
@@ -2470,14 +2468,44 @@ struct BudgetView: View {
 
     /// Fix 7: Budget opens the same page as Bills (`BillsView` with `embedded`: the coin, the
     /// amount with ✎ for the real amount, the four bars, Hold to pay, Edit bill, Delete), under
-    /// Budget's own title; then the bill's payments (tap one to edit it) and All bills.
+    /// Budget's own title; then, for a bill that changes each month, what the bill buffer does;
+    /// the bill's payments (tap one to edit it) and All bills.
     @ViewBuilder private func billDetails(_ L: Ledger, _ B: Blend, _ b: BudBill) -> some View {
         BillsView(item: b.id, embedded: true)
             .id("bill-page-" + b.id)
+        if b.varies {
+            bufferCard(L, b).rise(1)
+        }
         paymentsCard(L, b).rise(2)
         HStack(spacing: 8) {
             pill("All bills") { router.openBills() }
         }
+    }
+
+    /// A bill that changes each month (Budget only): "Phone bills is due · changes each month"
+    /// and how this month's amount (its payment once paid, else what it's planned at) compares
+    /// with last month's, and so what the bill buffer does. The amount itself is typed on the
+    /// page above (✎).
+    private func bufferCard(_ L: Ledger, _ b: BudBill) -> some View {
+        let m = L.money
+        let r: BillRow = b.row
+        let amt: Double = Blend.billAmount(L, r)
+        let prev: String = DateKit.monthName(DateKit.addMonths(r.paidKey, -1))
+        let note: String
+        if let last = Blend.lastAmount(L, r) {
+            let d: Double = amt - last
+            if abs(d) < 0.5 { note = "Same as \(prev). The buffer is untouched." }
+            else if d > 0 { note = "\(m.f(d)) more than \(prev), taken from the bill buffer. Your jars stay the same." }
+            else { note = "\(m.f(-d)) less than \(prev), added to the bill buffer." }
+        } else {
+            note = "Whatever it comes to, the difference comes from the bill buffer, so your jars stay the same."
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            Cap("\(r.bill.name) \(r.isPaid ? "came in" : "is due") · changes each month")
+            soft(note, top: 8)
+        }
+        .glassCard(vertical: 14, horizontal: 18)
+        .accessibilityElement(children: .combine)
     }
 
     /// The bill's last payments (tap one to edit it).
