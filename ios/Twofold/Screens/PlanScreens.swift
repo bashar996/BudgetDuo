@@ -19,9 +19,10 @@ import UIKit
 ///   tiles: Bills (a coin per bill this month, what's still to go) and Subscriptions (each
 ///   one's share of the monthly total), each opening its page.
 /// - Cash, goals and buys: goals and trips as picture cards (Add 500 with the burst, Log
-///   spending), then Want to buy (Round 28: one list in place of Planned buys and the Wait
-///   list: ❄️ Waiting, 🫙 Saving up, ✅ Bought) and Studio cheques, each a link card opening its
-///   page.
+///   spending), then your month (the month bar: bills, budget, what each buy being saved up
+///   for needs this month, studio cheques and what's left), Want to buy (Round 28: one list in
+///   place of Planned buys and the Wait list: ❄️ Waiting, 🫙 Saving up, ✅ Bought) and Studio
+///   cheques, each a link card opening its page.
 /// Open Duo: two columns, the left one ending on the hinge, each scrolling on its own (the
 /// shell gives this tab the whole width). Folded and upright: one column in the same order.
 @MainActor
@@ -248,8 +249,9 @@ struct PlanAheadView: View {
             PlanForecastCard(L: L, fc: fc).rise(0)
         }
         forYouTwo(L)
-        wantLine(L).padding(.top, 12).rise(4)
-        studioLine(L).padding(.top, 12).rise(5)
+        PlanMonthCard(L: L) { router.open(.wants) }.padding(.top, 12).rise(4)
+        wantLine(L).padding(.top, 12).rise(5)
+        studioLine(L).padding(.top, 12).rise(6)
     }
 
     /// Want to buy (Round 28), in place of Planned buys and the Wait list: how many things wait
@@ -1857,9 +1859,10 @@ struct PlanMonth {
         cheques = StudioPlan.thisMonth(StudioPlan.rows(L.household, today: L.todayIso), nowYm: L.calendarYm)
     }
 
-    /// Every planned buy's monthly set-aside together.
+    /// What the buys being saved up for need this month together (Round 28: each one's next
+    /// coin, the figure Want to buy's coins and Hold to set aside use; `WantList.monthTotal`).
     static func buysTotal(_ L: Ledger) -> Double {
-        PlanBuys.sorted(L).reduce(0.0) { (sum: Double, p: Planned) -> Double in sum + (PlanBuys.perMonth(p, L) ?? 0) }
+        WantList.monthTotal(L.planned, nowYm: L.calendarYm)
     }
 
     /// As Budget's bills: each bill this month (what was paid, else its amount; a loan's bill
@@ -1892,6 +1895,112 @@ struct PlanMonth {
             if j != "bill" { sum += r.limit }
         }
         return sum
+    }
+}
+
+/// A buy's slice of the month.
+private struct PlanBuyPart: Identifiable {
+    let id: String
+    let amount: Double
+    let color: Color
+}
+
+/// The month bar (16 tall, 10 under the heading): bills, budget, each buy in its colour and
+/// what's left; the key under it (11pt, 8 under, 9pt swatches).
+@MainActor
+private struct PlanMonthBar: View {
+    var L: Ledger
+    var month: PlanMonth
+    var buys: [PlanBuyPart]
+
+    var body: some View {
+        let over = month.left < 0
+        let leftText: String = over ? "Over \(L.money.f(-month.left))" : "Left \(L.money.f(month.left))"
+        VStack(alignment: .leading, spacing: 0) {
+            PlanSliceBar(slices: slices, height: 16).padding(.top, 10)
+            FlowRow(spacing: 12) {
+                key("Bills", AnyShapeStyle(PlanInk.billSlice))
+                key("Budget", AnyShapeStyle(PlanInk.budgetSlice))
+                key("Buys", AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xF3E56B), Color(hex: 0xF5A0A4)],
+                                                         startPoint: .leading, endPoint: .trailing)))
+                if month.cheques >= 0.5 {
+                    key("Cheques", AnyShapeStyle(PlanInk.chequeSlice))
+                }
+                key(leftText, AnyShapeStyle(PlanInk.left), color: over ? Tok.hot : Tok.sub)
+            }
+            .padding(.top, 8)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+    }
+
+    private var slices: [PlanSlice] {
+        var out: [PlanSlice] = [
+            PlanSlice(id: "bills", value: month.bills, fill: AnyShapeStyle(PlanInk.billSlice)),
+            PlanSlice(id: "budget", value: month.budget, fill: AnyShapeStyle(PlanInk.budgetSlice)),
+        ]
+        for b in buys {
+            out.append(PlanSlice(id: "buy-" + b.id, value: b.amount, fill: AnyShapeStyle(b.color)))
+        }
+        if month.cheques >= 0.5 {
+            out.append(PlanSlice(id: "cheques", value: month.cheques, fill: AnyShapeStyle(PlanInk.chequeSlice)))
+        }
+        out.append(PlanSlice(id: "left", value: max(0, month.left), fill: AnyShapeStyle(PlanInk.left)))
+        return out
+    }
+
+    /// "Each month: bills AED 17,987, budget AED 7,000, planned buys AED 2,750, left AED 3,763
+    /// of AED 31,500 coming in"
+    private var aria: String {
+        let m = L.money
+        let rest: String = month.left < 0 ? "over by \(m.f(-month.left))" : "left \(m.f(month.left))"
+        let cheques: String = month.cheques >= 0.5 ? ", studio cheques \(m.f(month.cheques))" : ""
+        let parts: String = "bills \(m.f(month.bills)), budget \(m.f(month.budget)), saving up \(m.f(month.buys))\(cheques)"
+        return "Each month: " + parts + ", " + rest + " of \(m.f(month.income)) coming in"
+    }
+
+    private func key(_ text: String, _ swatch: AnyShapeStyle, color: Color = Tok.sub) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 3, style: .circular).fill(swatch).frame(width: 9, height: 9)
+            Text(text).font(.geist(11)).foregroundStyle(color).lineLimit(1)
+        }
+    }
+}
+
+/// Plan ahead's month (kept from Plan7's Planned buys card when Want to buy took its list's place):
+/// "Your month" with what the buys need this month at its end, then the month bar: bills, budget,
+/// each buy being saved up for (its next coin, in its colour), the studio cheques and what's left.
+/// Opens Want to buy.
+@MainActor
+private struct PlanMonthCard: View {
+    var L: Ledger
+    var open: () -> Void
+
+    var body: some View {
+        let needs: [(id: String, amount: Double)] = WantList.monthNeeds(L.planned, nowYm: L.calendarYm)
+        let parts: [PlanBuyPart] = needs.enumerated().map { pair -> PlanBuyPart in
+            PlanBuyPart(id: pair.element.id, amount: pair.element.amount, color: PlanBuys.color(pair.offset))
+        }
+        let total: Double = parts.reduce(0.0) { $0 + $1.amount }
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text("Your month").font(.geist(15)).foregroundStyle(Tok.sub2)
+                    Spacer(minLength: 0)
+                    Text("Buys \(L.money.f(total))/mo").font(.geist(13)).foregroundStyle(Tok.sub)
+                        .lineLimit(1)
+                        .contentTransition(.numericText())
+                }
+                PlanMonthBar(L: L, month: PlanMonth(L, buys: total), buys: parts)
+            }
+            .multilineTextAlignment(.leading)
+            .glassCard(padding: 22, radius: 34)
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens Want to buy")
+        .accessibilityAddTraits(.isButton)
     }
 }
 

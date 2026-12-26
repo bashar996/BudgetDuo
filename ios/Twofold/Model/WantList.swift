@@ -411,6 +411,23 @@ enum WantList {
         return 0.06 + 0.88 * f
     }
 
+    /// What a buy being saved up for needs this month: its next coin (the figure Hold to set
+    /// aside puts in), 0 once it's full or without a price. Plan ahead's month bar counts it as
+    /// the buys' part of the month.
+    static func monthNeed(_ p: Planned, nowYm: String) -> Double {
+        coins(p, nowYm: nowYm).nextAside
+    }
+
+    /// Every buy being saved up for, what it needs this month (`monthNeed`), in the list's order.
+    static func monthNeeds(_ planned: [Planned], nowYm: String) -> [(id: String, amount: Double)] {
+        saving(planned).map { (p: Planned) -> (id: String, amount: Double) in (p.id, monthNeed(p, nowYm: nowYm)) }
+    }
+
+    /// What all of them need this month together.
+    static func monthTotal(_ planned: [Planned], nowYm: String) -> Double {
+        monthNeeds(planned, nowYm: nowYm).reduce(0.0) { $0 + $1.amount }
+    }
+
     /// The buy after Hold to set aside: the next coin in, its coin kept (`monthly`) so it doesn't
     /// change as money goes in, and its month moved to when it's now ready (this month once it's
     /// full). nil when there's nothing to set aside.

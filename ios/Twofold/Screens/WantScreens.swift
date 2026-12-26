@@ -142,6 +142,10 @@ struct WantDraft: Equatable {
     var length: WaitLength = .twoDays
     var months = 2
     var cat = "shopping"
+    /// Saving up (kept from Plan ahead's planned buys): "need" or "want" (nil: never set, shown
+    /// as want and kept as it was unless picked), and the note.
+    var kind: String?
+    var note = ""
 
     var price: Double { max(0, parseAmount(priceText) ?? 0) }
 }
@@ -732,7 +736,11 @@ struct WantListView: View {
         d.icon = x.icon
         d.cat = x.cat
         if let w = x.wait { d.length = w.length }
-        if let p = x.plan { d.months = WantList.monthsToGo(p, nowYm: L.calendarYm) }
+        if let p = x.plan {
+            d.months = WantList.monthsToGo(p, nowYm: L.calendarYm)
+            d.kind = p.kind == "need" || p.kind == "want" ? p.kind : nil
+            d.note = p.note ?? ""
+        }
         draft = d
         withAnimation(Motion.pick(reduce, Motion.quick)) {
             asking = nil
@@ -741,7 +749,8 @@ struct WantListView: View {
     }
 
     /// The board's edit card: the picture (tap for another), the name, the price (− 10 +, or type
-    /// it), how long it waits (waiting) or the months to go (saving up), and its jar.
+    /// it), how long it waits (waiting) or the months to go, need or want and the note (saving
+    /// up; the last two kept from Plan ahead's planned buys), and its jar.
     private func editCard(_ L: Ledger, _ x: WantThing) -> some View {
         let m = L.money
         return VStack(alignment: .leading, spacing: 0) {
@@ -781,6 +790,24 @@ struct WantListView: View {
                 Cap("Ready in").padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 10)
                 WantMonthsRow(amount: max(0, draft.price - max(0, x.plan?.saved ?? 0)), months: $draft.months,
                               nowYm: L.calendarYm, money: m)
+                Cap("Need or want").padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 10)
+                HStack(spacing: 8) {
+                    WantChoice(title: "Need", on: draft.kind == "need") { draft.kind = "need" }
+                    WantChoice(title: "Want", on: draft.kind != "need") { draft.kind = "want" }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Need or want")
+                Cap("Note · optional").padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 10)
+                TextField("", text: $draft.note, prompt: Text("Colour, size, where to buy").foregroundStyle(Tok.placeholder))
+                    .font(.geist(15))
+                    .foregroundStyle(Tok.text)
+                    .focused($typing, equals: .note)
+                    .submitLabel(.done)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(WantInk.wash))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(WantInk.line, lineWidth: 1))
+                    .accessibilityLabel("Note, optional")
             }
             Cap("Jar").padding(.horizontal, 4).padding(.top, 14).padding(.bottom, 10)
             jarChoices(L)
@@ -882,7 +909,7 @@ struct WantListView: View {
     }
 }
 
-enum WantEditField: Hashable { case name, price }
+enum WantEditField: Hashable { case name, price, note }
 
 // MARK: Moves
 
@@ -1042,6 +1069,9 @@ enum WantMoves {
         q.name = n.isEmpty ? p.name : n
         q.icon = d.icon
         q.cat = d.cat
+        if let k = d.kind { q.kind = k }
+        let note: String = d.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        q.note = note.isEmpty ? nil : note
         guard q != p else { return }
         let keep: Planned = p
         store.writeWants(save: q)

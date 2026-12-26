@@ -125,6 +125,24 @@ final class WantListTests: XCTestCase {
         XCTAssertEqual(WantList.coins(cost: 2400, saved: 1200, per: 600, nowYm: now).window(6).coins.count, 4)
     }
 
+    func testWhatEachBuyNeedsThisMonthIsItsNextCoin() {
+        // Plan ahead's month bar: the sofa's next coin (600), the lamp's last (60 of what's left:
+        // 40), a full one nothing, one with no price nothing; together 640, in month order.
+        let sofa = buy("sofa")
+        let lamp = buy("lamp", cost: 180, saved: 140, monthly: 60, month: "2027-01")
+        let done = buy("done", cost: 96, saved: 96, monthly: 50, month: "2026-12")
+        let free = buy("free", cost: 0, saved: nil, monthly: nil, month: nil)
+        XCTAssertEqual(WantList.monthNeed(sofa, nowYm: now), 600, accuracy: 0.001)
+        XCTAssertEqual(WantList.monthNeed(lamp, nowYm: now), 40, accuracy: 0.001)
+        XCTAssertEqual(WantList.monthNeed(done, nowYm: now), 0, accuracy: 0.001)
+        XCTAssertEqual(WantList.monthNeed(free, nowYm: now), 0, accuracy: 0.001)
+        let needs = WantList.monthNeeds([sofa, lamp, done, free], nowYm: now)
+        XCTAssertEqual(needs.map(\.id), ["done", "lamp", "sofa", "free"])
+        XCTAssertEqual(WantList.monthTotal([sofa, lamp, done, free], nowYm: now), 640, accuracy: 0.001)
+        // The same figure Hold to set aside puts in.
+        XCTAssertEqual(WantList.coins(sofa, nowYm: now).nextAside, WantList.monthNeed(sofa, nowYm: now), accuracy: 0.001)
+    }
+
     // MARK: Hold to set aside, and taking a coin back
 
     func testHoldToSetAsideWritesSavedAndTheMonth() throws {
