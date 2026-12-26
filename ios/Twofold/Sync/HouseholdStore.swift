@@ -201,7 +201,7 @@ final class HouseholdStore {
         let ref = col("tx").document(t.id)
         write { try batch.setData(from: t, forDocument: ref) }
         if let billId = t.billId, bills.contains(where: { $0.id == billId }), let key = paidKey(t, billId: billId) {
-            batch.updateData(["paid.\(key)": true], forDocument: col("bills").document(billId))
+            batch.updateData(Self.paidFields(key, true), forDocument: col("bills").document(billId))
         }
         batch.commit(completion: report)
     }
@@ -233,7 +233,7 @@ final class HouseholdStore {
             count += 1
             ids.append(t.id)
             if paysBill, let b = e.bill {
-                batch.updateData(["paid.\(b.ym)": true], forDocument: col("bills").document(b.id))
+                batch.updateData(Self.paidFields(b.ym, true), forDocument: col("bills").document(b.id))
                 marked.append(b)
                 count += 1
             }
@@ -275,7 +275,7 @@ final class HouseholdStore {
         let key = row.paidKey
         let batch = db.batch()
         let txRef = col("tx").document("bill-\(b.id)-\(key)")
-        batch.updateData(["paid.\(key)": !row.isPaid], forDocument: col("bills").document(b.id))
+        batch.updateData(Self.paidFields(key, !row.isPaid), forDocument: col("bills").document(b.id))
         if row.isPaid {
             batch.deleteDocument(txRef)
         } else {
@@ -304,7 +304,11 @@ final class HouseholdStore {
         let billRef = col("bills").document(b.id)
         let txRef = col("tx").document(weekly ? "bill-\(b.id)-\(due)" : "bill-\(b.id)-\(key)")
         var fields: [AnyHashable: Any] = saveAmounts ? Self.amountFields(b) : [:]
-        if !weekly { fields["paid.\(key)"] = true }
+        if !weekly {
+            fields["paid.\(key)"] = true
+            // Fix 16: paid wins over a skip, and un-paying doesn't bring the skip back.
+            fields["skip.\(key)"] = FieldValue.delete()
+        }
         if !fields.isEmpty { batch.updateData(fields, forDocument: billRef) }
         let loan = b.debtId.flatMap { id in debts.first(where: { $0.id == id }) }
         let acct = existingAccount(loan?.acct) ?? account ?? ""
@@ -327,7 +331,16 @@ final class HouseholdStore {
     /// without a payment entry).
     func setBillPaid(_ billId: String, ym: String, _ on: Bool) {
         guard !billId.isEmpty else { return }
-        col("bills").document(billId).updateData(["paid.\(ym)": on], completion: report)
+        col("bills").document(billId).updateData(Self.paidFields(ym, on), completion: report)
+    }
+
+    /// `paid.<ym>`; marking it paid also deletes `skip.<ym>` (fix 16: a month paid isn't skipped,
+    /// and un-paying it later makes it due, not skipped again). Field-level, so the other phone's
+    /// months stay as they are.
+    private static func paidFields(_ ym: String, _ on: Bool) -> [AnyHashable: Any] {
+        var f: [AnyHashable: Any] = ["paid.\(ym)": on]
+        if on { f["skip.\(ym)"] = FieldValue.delete() }
+        return f
     }
 
     /// Fix 16: skips one month of a bill (`BillSkip`), or brings it back. Only that month's key

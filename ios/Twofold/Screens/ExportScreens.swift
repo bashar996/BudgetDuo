@@ -779,7 +779,7 @@ private struct ExportFile: Transferable {
 // MARK: - The page
 
 /// What's picked on Export: the parts left out, the ask, the history and the preview's look.
-/// The list owns one and hands it to the preview page it opens, so both show the same file.
+/// One for the session (`ExportHandoff`), shared by the list and the preview page, so both show the same file.
 @MainActor
 @Observable
 private final class ExportChoices {
@@ -792,10 +792,19 @@ private final class ExportChoices {
     var raw = false
 }
 
-/// The picks the list hands to the preview page it's opening (read once, when that page is made).
+/// The session's picks: made by the first Export page and reused by every Export page after it
+/// (the preview, and the list again after the shell is rebuilt on folding or unfolding), so the
+/// picks survive both. They last until the app quits, as a setting would.
 @MainActor
 private enum ExportHandoff {
     static var choices: ExportChoices?
+
+    static func current() -> ExportChoices {
+        if let c = choices { return c }
+        let c = ExportChoices()
+        choices = c
+        return c
+    }
 }
 
 @MainActor
@@ -809,13 +818,12 @@ struct ExportView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// `Route.exportPreview`: the preview on its own page (folded and upright).
     let preview: Bool
-    /// The picks, shared with the preview page this list opens (or, on that page, the list's).
+    /// The picks, the session's (`ExportHandoff`): the list and its preview page share them.
     @State private var c: ExportChoices
 
     init(preview: Bool = false) {
         self.preview = preview
-        let shared: ExportChoices? = preview ? ExportHandoff.choices : nil
-        _c = State(initialValue: shared ?? ExportChoices())
+        _c = State(initialValue: ExportHandoff.current())
     }
 
     private var off: Set<ExportPart> { get { c.off } nonmutating set { c.off = newValue } }
@@ -843,9 +851,10 @@ struct ExportView: View {
         .sensoryFeedback(.selection, trigger: ask)
         .sensoryFeedback(.selection, trigger: history)
         .sensoryFeedback(.selection, trigger: raw)
-        .onChange(of: wide) { _, isWide in
-            // Unfolded on the preview's page: the open Duo shows the preview beside the list,
-            // so the page goes and Back returns to where Export was opened from.
+        .onChange(of: wide, initial: true) { _, isWide in
+            // The preview's page on the open Duo (unfolded on it, or rebuilt there by the shell):
+            // the open Duo shows the preview beside the list, so the page goes and Back returns
+            // to where Export was opened from.
             if isWide && preview && router.path.last == Route.exportPreview { router.back() }
         }
     }
@@ -1130,7 +1139,6 @@ struct ExportView: View {
 
     /// Folded and upright: the preview's own page, with these picks.
     private func openPreview() {
-        ExportHandoff.choices = c
         withAnimation(Motion.pick(reduce)) { router.open(.exportPreview) }
     }
 }
