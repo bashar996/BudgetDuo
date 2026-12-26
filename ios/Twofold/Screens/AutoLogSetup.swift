@@ -19,6 +19,16 @@ import SwiftUI
 // tap was read): 👂 Listening; ✅ "Heard it, logged 64" with its jar, card and the parts read;
 // 🤔 "Heard it, no amount", nothing logged, with "Type the amount" (Log spending with the place
 // filled in; a tap waiting for its amount goes to Just in instead). The steps stay as they were.
+//
+// Design fix 11 (Set26Duo/Fold/Up, Fix28Set): two looks. While steps are left (the kind isn't
+// set up and nothing was heard, or a step was tapped to walk them again): the 250 × 334 sketch,
+// the step's title, Back and Next, and the status as one small row under them ("Not heard yet").
+// Once every step is done or something was heard: the status ball card and the step list, no
+// sketch. The step list is one glass card on every posture (always on the open Duo's left; on
+// folded and upright with the ball card, the dots standing in for it while walking): 50 high
+// rows, a done step a lime-to-sky circle with a dark tick and grey words, one to do an outlined
+// number; tap a row to go to that step. The ball is 116 with three rings going out one after
+// another while it listens (3 s each, 1 s apart); with Reduce Motion the rings stay still.
 
 /// One kind of automation.
 enum AutoSetupKind: String, CaseIterable, Identifiable {
@@ -128,11 +138,18 @@ struct AutoLogSetupView: View {
     @State private var old = !AutoSetup.isIOS27
     @State private var finished: Set<String> = Set(AutoSetupKind.allCases.filter { AutoSetup.isSetUp($0) }.map(\.rawValue))
     @State private var askMissing = LocalReminders.isOn(.missingAmount)
+    /// A step was tapped after something was heard (or once set up): walk the steps again.
+    @State private var guide = false
 
     private var wide: Bool { router.isWide && !halfPane }
     private var steps: [AutoSetupStep] { AutoSetup.steps(kind, old: old) }
     private var current: Int { min(step, max(0, steps.count - 1)) }
     private var ok: Bool { finished.contains(kind.rawValue) }
+    /// Something came through this kind's action on this phone.
+    private var heardAny: Bool { AutoInbox.shared.heardAt(kind.source) != nil }
+    /// Steps are left: the sketch, Back / Next and the small status row. Otherwise the ball card
+    /// and the step list.
+    private var walking: Bool { !ok && (!heardAny || guide) }
 
     var body: some View {
         SplitPage(title: "Automatic logging", cap: "Settings", route: .autoLog, spacing: 12) {
@@ -143,14 +160,12 @@ struct AutoLogSetupView: View {
                 openShortcuts.rise(3)
             }
         } detail: {
-            statusCard.rise(1)
-            AutoSketch(key: steps[current].key)
-                .frame(maxWidth: .infinity)
-                .padding(.top, wide ? 0 : 2)
-                .rise(1)
-            if !wide { dots }
-            stepTitle
-            buttons
+            if walking {
+                walk.rise(1)
+            } else {
+                statusCard.rise(1)
+                if !wide { stepList.rise(2) }
+            }
             if !wide {
                 versionLine
                 openShortcuts
@@ -163,6 +178,20 @@ struct AutoLogSetupView: View {
         }
         .animation(Motion.pick(reduce, Motion.quick), value: current)
         .animation(Motion.pick(reduce, Motion.quick), value: kind)
+        .animation(Motion.pick(reduce, Motion.quick), value: walking)
+    }
+
+    /// While steps are left: the sketch (250 × 334), the dots (folded and upright), the step's
+    /// title, Back and Next, then the status as one small row, all on one screen.
+    private var walk: some View {
+        VStack(spacing: 0) {
+            AutoSketch(key: steps[current].key)
+                .frame(maxWidth: .infinity)
+            if !wide { dots }
+            stepTitle.padding(.top, wide ? 8 : 0)
+            buttons.padding(.top, 12)
+            heardRow.padding(.top, 10)
+        }
     }
 
     // MARK: Kinds
@@ -175,6 +204,7 @@ struct AutoLogSetupView: View {
                     withAnimation(Motion.pick(reduce, Motion.quick)) {
                         kind = k
                         step = 0
+                        guide = false
                     }
                 } label: {
                     Text(k.label).font(.geist(14, on ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.8)
@@ -226,58 +256,68 @@ struct AutoLogSetupView: View {
         .padding(.horizontal, 6)
     }
 
-    // MARK: Steps (open Duo)
+    // MARK: Steps (Fix28Set ".stp": one glass card on every posture)
 
     private var stepList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(steps.enumerated()), id: \.offset) { j, s in
                 stepRow(j, s)
             }
         }
+        .glassCard(vertical: 10, horizontal: 20, radius: 34)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Steps")
     }
 
     private func stepRow(_ j: Int, _ s: AutoSetupStep) -> some View {
-        let isCur: Bool = j == current && !ok
-        let past: Bool = j < current || ok
+        let done: Bool = ok || j < current
+        let isCur: Bool = walking && j == current
+        let state: String = done ? "Done" : isCur ? "Showing now" : "To do"
         return Button {
-            withAnimation(Motion.pick(reduce, Motion.quick)) {
-                step = j
-                unfinish()
-            }
+            go(to: j)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 14) {
                 ZStack {
-                    if isCur {
-                        Circle().fill(AutoLook.okPill)
+                    if done {
+                        Circle().fill(LinearGradient(colors: [AutoLook.lime, AutoLook.sky], startPoint: .top, endPoint: .bottom))
+                        Text("✓").font(.geist(14, .semibold)).foregroundStyle(AutoLook.ink)
                     } else {
-                        Circle().fill(past ? Color.clear : AutoLook.wash)
-                        Circle().strokeBorder(past ? Color(hex: 0x7FCFA9) : AutoLook.ghost, lineWidth: 1.5)
+                        Circle().strokeBorder(isCur ? Tok.cap : AutoLook.ghost, lineWidth: 1.5)
+                        Text("\(j + 1)").font(.geist(14, .semibold)).foregroundStyle(Tok.text)
                     }
-                    Text(past ? "✓" : "\(j + 1)").font(.geist(15, .semibold))
-                        .foregroundStyle(isCur ? AutoLook.ink : past ? Tok.cap : Tok.text)
                 }
-                .frame(width: 34, height: 34)
-                Text(s.title).font(.geist(16, isCur ? .semibold : .medium)).foregroundStyle(Tok.text)
+                .frame(width: 30, height: 30)
+                Text(s.title).font(.geist(16, isCur ? .semibold : .medium))
+                    .foregroundStyle(done ? AutoLook.mute : Tok.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.leading, 9).padding(.trailing, 14)
+            .padding(.horizontal, 10)
             .frame(minHeight: 50)
             .background {
                 if isCur {
                     ZStack {
                         Capsule().fill(AutoLook.wash)
-                        Capsule().strokeBorder(AutoLook.line, lineWidth: 1.5)
+                        Capsule().strokeBorder(AutoLook.line, lineWidth: 1)
                     }
                 }
             }
-            .contentShape(Capsule())
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(scale: 0.98))
+        .padding(.horizontal, -10)
         .accessibilityLabel("Step \(j + 1): \(s.title)")
-        .accessibilityValue(past ? "Done" : isCur ? "Current" : "")
+        .accessibilityValue(state)
+        .accessibilityHint("Shows this step")
         .accessibilityAddTraits(isCur ? .isSelected : [])
+    }
+
+    /// A step was tapped: show it (and walk the steps again, even after something was heard).
+    private func go(to j: Int) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            step = j
+            guide = true
+            unfinish()
+        }
     }
 
     // MARK: Folded and upright: a dot per step
@@ -287,15 +327,12 @@ struct AutoLogSetupView: View {
             ForEach(Array(steps.enumerated()), id: \.offset) { j, s in
                 let isCur: Bool = j == current
                 Button {
-                    withAnimation(Motion.pick(reduce, Motion.quick)) {
-                        step = j
-                        unfinish()
-                    }
+                    go(to: j)
                 } label: {
                     Capsule()
                         .fill(isCur ? AnyShapeStyle(AutoLook.okPill) : AnyShapeStyle(AutoLook.ghost))
                         .frame(width: isCur ? 26 : 9, height: 9)
-                        .frame(width: isCur ? 34 : 16, height: 32)
+                        .frame(width: isCur ? 34 : 16, height: 28)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -310,7 +347,7 @@ struct AutoLogSetupView: View {
 
     private var stepTitle: some View {
         let s: AutoSetupStep = steps[current]
-        return VStack(spacing: 5) {
+        return VStack(spacing: 3) {
             Text("\(current + 1). \(s.title)").font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
                 .foregroundStyle(Tok.text).multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
@@ -318,7 +355,6 @@ struct AutoLogSetupView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, wide ? 2 : 0)
     }
 
     private var buttons: some View {
@@ -339,6 +375,7 @@ struct AutoLogSetupView: View {
                     if last {
                         finished.insert(kind.rawValue)
                         AutoSetup.setSetUp(kind, true)
+                        guide = false
                     } else {
                         step = current + 1
                     }
@@ -361,6 +398,42 @@ struct AutoLogSetupView: View {
             if let url = URL(string: "shortcuts://") { openURL(url) }
         }
         .accessibilityLabel("Open the Shortcuts app")
+    }
+
+    // MARK: The small status row while steps are left (Set26 ".ears")
+
+    /// "🧾 Not heard yet · This turns green after the first one"; once this kind's action has
+    /// run on this phone (walking the steps again), "✅ Heard it · Last one today at 9:12", green.
+    private var heardRow: some View {
+        let at: Date? = AutoInbox.shared.heardAt(kind.source)
+        let green: Bool = at != nil
+        let emoji: String = green ? "✅" : "🧾"
+        let title: String = green ? "Heard it" : "Not heard yet"
+        let sub: String = at.map { (d: Date) -> String in "Last one \(heardWhen(d))" } ?? "This turns green after the first one"
+        return HStack(spacing: 12) {
+            Text(emoji).font(.system(size: 22)).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                Text(sub).font(.geist(12)).foregroundStyle(AutoLook.mute)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 8).padding(.horizontal, 14)
+        .frame(minHeight: 52)
+        .background {
+            if green {
+                RoundedRectangle(cornerRadius: 26, style: .continuous).fill(Tok.cap.opacity(0.14))
+            }
+        }
+        .glassCard(padding: 0, radius: 26)
+        .overlay {
+            if green {
+                RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Tok.cap.opacity(0.6), lineWidth: 1.5)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.updatesFrequently)
     }
 
     // MARK: Listening / Heard it, logged / Heard it, no amount (Fix28Set)
@@ -440,7 +513,7 @@ struct AutoLogSetupView: View {
             parts = AutoLog.readParts(bank: h?.bank, currency: nil, amount: nil, merchant: h?.merchant, card: h?.card)
         }
         let typeIt: (() -> Void)? = state == .noAmount ? typeAmount(h) : nil
-        return AutoHeardCard(emoji: emoji, title: title, sub: sub, parts: parts, state: state, wide: wide, typeIt: typeIt)
+        return AutoHeardCard(emoji: emoji, title: title, sub: sub, parts: parts, state: state, typeIt: typeIt)
     }
 
     /// "Type the amount": a text with no amount opens Log spending with its place filled in (and
@@ -484,59 +557,53 @@ struct AutoLogSetupView: View {
 
 // MARK: - What was heard (Fix28Set)
 
-/// Settings' status card (".ear"): the emoji in its circle (with three soft rings while it
-/// listens; Reduce Motion keeps them still), the state as a title, the line under it, the parts
-/// read, and "Type the amount" when there was no amount.
+/// Settings' status card (".ear"): the 116 ball with its emoji (sky while it listens, lime once
+/// logged, amber with no amount) and its glow, three rings going out from it one after another
+/// while it listens (3 s each, 1 s apart; with Reduce Motion they stay still), the state as a
+/// title (26/600), the line under it, the parts read, and "Type the amount" when there was no
+/// amount.
 struct AutoHeardCard: View {
     var emoji: String
     var title: String
     var sub: String
     var parts: [AutoReadPart]
     var state: AutoHeardState
-    var wide: Bool
     var typeIt: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var pulse = false
 
-    private var stops: [UInt32] {
+    /// The ball's light, middle and edge (".e0", ".e1", ".e2"), and its glow.
+    private var look: (stops: [UInt32], glow: Color) {
         switch state {
-        case .logged: return [0xF6FFDD, 0xD3F59A, 0x8FE3C8]
-        case .noAmount: return [0xFFF8E6, 0xFFE2A6, 0xF7B973]
-        case .listening: return []
+        case .listening: return ([0xFFFFFF, 0xC9F1F8, 0x8FE3F0], Color(red: 143 / 255, green: 227 / 255, blue: 240 / 255, opacity: 0.55))
+        case .logged: return ([0xFFFFFF, 0xE4FFC0, 0xA5DB6A], Color(red: 190 / 255, green: 245 / 255, blue: 154 / 255, opacity: 0.5))
+        case .noAmount: return ([0xFFFFFF, 0xFFE2C0, 0xF5A76B], Color(red: 245 / 255, green: 167 / 255, blue: 107 / 255, opacity: 0.45))
         }
     }
 
     var body: some View {
-        let size: CGFloat = wide ? 116 : 92
+        let size: CGFloat = 116
+        let l = look
+        let ball = RadialGradient(stops: [.init(color: Color(hex: l.stops[0]), location: 0),
+                                          .init(color: Color(hex: l.stops[1]), location: 0.45),
+                                          .init(color: Color(hex: l.stops[2]), location: 1)],
+                                  center: UnitPoint(x: 0.35, y: 0.3), startRadius: 0, endRadius: size * 0.75)
         VStack(spacing: 0) {
             ZStack {
                 if state == .listening {
-                    ForEach(0..<3, id: \.self) { (k: Int) in
-                        let grow: CGFloat = 1 + 0.22 * CGFloat(k + 1)
-                        Circle().strokeBorder(Tok.cap.opacity(0.4), lineWidth: 1.5)
-                            .frame(width: size, height: size)
-                            .scaleEffect(pulse && !reduce ? grow : 1 + 0.1 * CGFloat(k))
-                            .opacity(pulse && !reduce ? 0 : 0.5 - 0.12 * Double(k))
-                    }
-                    Circle().fill(AutoLook.wash).frame(width: size, height: size)
-                        .overlay(Circle().strokeBorder(AutoLook.line, lineWidth: 1.5))
-                } else {
-                    let s: [UInt32] = stops
-                    Circle()
-                        .fill(RadialGradient(stops: [.init(color: Color(hex: s[0]), location: 0),
-                                                     .init(color: Color(hex: s[1]), location: 0.55),
-                                                     .init(color: Color(hex: s[2]), location: 1)],
-                                             center: UnitPoint(x: 0.4, y: 0.32), startRadius: 0, endRadius: size * 0.7))
-                        .frame(width: size, height: size)
-                        .shadow(color: Color(hex: s[1], opacity: 0.45), radius: 24)
+                    AutoEarRings(color: l.glow, still: reduce)
                 }
-                Text(emoji).font(.system(size: size * 0.48))
+                Circle().fill(ball)
+                    .frame(width: size, height: size)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.4), lineWidth: 4))
+                    .shadow(color: l.glow, radius: 25)
+                Text(emoji).font(.system(size: 54))
             }
-            .frame(height: size + 36)
+            .frame(maxWidth: .infinity)
+            .frame(height: 196)
             .accessibilityHidden(true)
             VStack(spacing: 5) {
-                Text(title).font(.geist(wide ? 26 : 22, .semibold)).tracking(em: -0.02, size: wide ? 26 : 22)
+                Text(title).font(.geist(26, .semibold)).tracking(em: -0.025, size: 26)
                     .foregroundStyle(Tok.text).multilineTextAlignment(.center)
                 Text(sub).font(.geist(13)).foregroundStyle(AutoLook.mute).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
@@ -553,23 +620,53 @@ struct AutoHeardCard: View {
                     .padding(.top, 12)
             }
         }
-        .padding(.vertical, 18).padding(.horizontal, 16)
-        .glassCard(padding: 0, radius: 30)
-        .onAppear { startPulse() }
-        .onChange(of: reduce) { _, _ in startPulse() }
-        .onChange(of: state) { _, _ in startPulse() }
+        .padding(.top, 18).padding(.horizontal, 18).padding(.bottom, 20)
+        .glassCard(padding: 0, radius: 34)
+    }
+}
+
+/// The listening ball's three rings (".ear .o"): 110 across, 2pt in the ball's glow, each
+/// growing from 0.8 to 1.9 times and fading from 0.7 to nothing over 3 s, 1 s after the one
+/// before, round and round. Still (Reduce Motion): the three rings at rest, spaced out, faint.
+struct AutoEarRings: View {
+    var color: Color
+    var still: Bool
+
+    var body: some View {
+        if still {
+            ZStack {
+                ForEach(0..<3, id: \.self) { (k: Int) in
+                    ring(scale: 1.25 + 0.27 * CGFloat(k), opacity: 0.3 - 0.07 * Double(k))
+                }
+            }
+        } else {
+            TimelineView(.animation) { ctx in
+                let t: Double = ctx.date.timeIntervalSinceReferenceDate
+                ZStack {
+                    ForEach(0..<3, id: \.self) { (k: Int) in
+                        let p: Double = Self.phase(t, delay: Double(k))
+                        ring(scale: 0.8 + 1.1 * CGFloat(Self.easeOut(p)), opacity: 0.7 * (1 - Self.easeOut(p)))
+                    }
+                }
+            }
+        }
     }
 
-    private func startPulse() {
-        guard state == .listening, !reduce else {
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) { pulse = false }
-            return
-        }
-        pulse = false
-        withAnimation(.easeOut(duration: 2.4).repeatForever(autoreverses: false)) { pulse = true }
+    private func ring(scale: CGFloat, opacity: Double) -> some View {
+        Circle().strokeBorder(color, lineWidth: 2)
+            .frame(width: 110, height: 110)
+            .scaleEffect(scale)
+            .opacity(opacity)
     }
+
+    /// Where one ring is in its 3 s, 0…1, the rings 1 s apart.
+    static func phase(_ t: Double, delay: Double) -> Double {
+        let x: Double = (t - delay).truncatingRemainder(dividingBy: 3) / 3
+        return x < 0 ? x + 1 : x
+    }
+
+    /// CSS ease-out, near enough.
+    static func easeOut(_ p: Double) -> Double { 1 - (1 - p) * (1 - p) }
 }
 
 // MARK: - The phone sketches
@@ -585,7 +682,7 @@ struct AutoSketch: View {
             Spacer(minLength: 0)
         }
         .padding(.top, 16).padding(.horizontal, 13).padding(.bottom, 12)
-        .frame(width: 250, height: 404, alignment: .top)
+        .frame(width: 250, height: 334, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 38, style: .continuous).fill(Sk.screen))
         .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
         .padding(6)
@@ -593,7 +690,7 @@ struct AutoSketch: View {
         .padding(2)
         .background(RoundedRectangle(cornerRadius: 46, style: .continuous).fill(Color(hex: 0x3A4143)))
         .shadow(color: Color.black.opacity(0.55), radius: 25, y: 18)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
         .environment(\.dynamicTypeSize, .large)
         .accessibilityHidden(true)
     }

@@ -130,6 +130,17 @@ enum SpendingJars {
 
     /// What's left in them (below zero when they're over altogether).
     static func left(_ L: Ledger) -> Double { rows(L).reduce(0) { $0 + $1.left } }
+
+    /// What they've spent this month ("Spent" under Safe today, Today's month card), so
+    /// `left + spent == total` wherever the jars are shown.
+    static func spent(_ L: Ledger) -> Double { rows(L).reduce(0) { $0 + $1.spent } }
+
+    /// What one of you (or Joint) spent from them this month: the month card's three blocks,
+    /// which add up to `spent`.
+    static func spent(_ L: Ledger, by w: Who) -> Double {
+        let ids: Set<String> = Set(rows(L).map(\.id))
+        return L.monthExpenses.filter { $0.who == w && ids.contains($0.cat) }.reduce(0) { $0 + $1.amt }
+    }
 }
 
 /// One day under Safe today: its little jar, Monday to Sunday.
@@ -178,7 +189,8 @@ struct SafeToday: Equatable {
     let state: State
     /// "Month": what's left in the spending jars this month.
     let monthLeft: Double
-    /// "Spent": everything spent this month.
+    /// "Spent": what the same spending jars have spent this month (`SpendingJars.spent`), so
+    /// Month + Spent is the jars' limit, as on Budget.
     let monthSpent: Double
 
     /// The board's sum. `leftAtStart` is what the jar held when the day began.
@@ -195,6 +207,7 @@ struct SafeToday: Equatable {
         let jarRows: [BudgetRow] = SpendingJars.rows(L)
         if jarRows.isEmpty { return nil }
         let monthLeft: Double = jarRows.reduce(0) { $0 + $1.left }
+        let monthSpent: Double = jarRows.reduce(0) { $0 + $1.spent }
         let today: String = L.todayIso
         let weekCats: [BudgetRow] = WeekJar.categories(L)
         let wkTotal: Double = weekCats.reduce(0) { $0 + $1.avail }
@@ -226,7 +239,7 @@ struct SafeToday: Equatable {
         let days: [SafeDay] = SafeToday.week(today: today, from: segFrom, to: segTo, share: r.share,
                                              todayLeft: r.today, left: r.left, daysLeft: daysLeft, over: r.state == .over)
         return SafeToday(weekly: weekly, share: r.share, today: r.today, left: r.left, spentToday: spentToday,
-                         daysLeft: daysLeft, days: days, state: r.state, monthLeft: monthLeft, monthSpent: L.totalSpent)
+                         daysLeft: daysLeft, days: days, state: r.state, monthLeft: monthLeft, monthSpent: monthSpent)
     }
 
     /// What the given categories spent on a day.
