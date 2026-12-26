@@ -616,12 +616,15 @@ extension BillCalendar {
 // MARK: - The tapped day
 
 /// Fix28Bill ".dstp": the tapped day, above a calendar (Bills and the spending calendar). A 58pt
-/// mint tile with the weekday (12pt medium) over the date (24pt semibold), then the day's items
-/// as buttons (".dit": at least 60pt tall, 20pt corners, faint glass with a 1pt edge; a 32pt coin
-/// or emoji tile, the name 14pt semibold over the amount 12pt grey), two to a row, more wrapping
-/// onto further rows; the picked one has a 2pt mint ring inside. "Nothing due" (or the page's
-/// words) in a dashed box when the day has none. 8 apart. An optional `note` (12pt grey) sits
-/// under the items: Bills' picked week when the calendar has no week column (fix 6).
+/// mint tile with the weekday (12pt medium) over the date (24pt semibold) and, on a day with
+/// something, the day's total (12pt medium) under it; then the day's items as buttons (".dit":
+/// at least 60pt tall, 20pt corners, faint glass with a 1pt edge; a 32pt coin or emoji tile, the
+/// name 14pt semibold over the amount 12pt grey) in one row, so the calendar under it never
+/// moves (fix 33f): two where they fit, else one, and a busy day's others as a "+6" tile (52
+/// wide) that opens them all, two to a row, until another day is shown. The picked one has a
+/// 2pt mint ring inside. "Nothing due" (or the page's words) in a dashed box when the day has
+/// none. 8 apart. An optional `note` (12pt grey) sits under the items: Bills' picked week when
+/// the calendar has no week column (fix 6).
 @MainActor
 struct CalendarDayStrip: View {
     struct Item: Identifiable {
@@ -651,7 +654,13 @@ struct CalendarDayStrip: View {
     let empty: String
     /// A line under the items ("Dec 13 – 19 · 3,641 going out, 3,291 still to pay"); nil: none.
     var note: String? = nil
+    /// The day's total under the date ("383"); nil: none.
+    var total: String? = nil
     var onTap: (String) -> Void
+
+    /// A busy day's items all shown ("+6" tapped), until another day is shown.
+    @State private var all = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
 
     /// var(--zl): the boxes' edge.
     private static let edge = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.13)
@@ -686,18 +695,86 @@ struct CalendarDayStrip: View {
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
                             .strokeBorder(CalendarDayStrip.edge, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
                     }
-            } else {
+            } else if all && items.count > 2 {
                 VStack(spacing: 8) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                         HStack(spacing: 8) {
                             ForEach(row) { it in button(it) }
                         }
                     }
+                    fewerButton
                 }
                 .frame(maxWidth: .infinity)
+            } else {
+                oneRow
+                    .frame(maxWidth: .infinity)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: aria) { all = false }
+    }
+
+    /// The items in one row: both of two; on a busy day two (or one, when two don't fit at
+    /// 118pt each) and the "+N" tile for the rest.
+    @ViewBuilder
+    private var oneRow: some View {
+        if items.count <= 2 {
+            HStack(spacing: 8) {
+                ForEach(items) { it in button(it) }
+            }
+        } else {
+            ViewThatFits(in: .horizontal) {
+                busyRow(2)
+                busyRow(1)
+            }
+        }
+    }
+
+    private func busyRow(_ shown: Int) -> some View {
+        HStack(spacing: 8) {
+            ForEach(Array(items.prefix(shown))) { it in
+                button(it)
+                    .frame(minWidth: 118, idealWidth: 118, maxWidth: .infinity)
+            }
+            moreButton(items.count - shown)
+        }
+    }
+
+    /// "+6": the busy day's other items; tap to see them all.
+    private func moreButton(_ n: Int) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return Button {
+            withAnimation(Motion.pick(reduce, Motion.quick)) { all = true }
+        } label: {
+            Text("+\(n)").font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                .monospacedDigit()
+                .lineLimit(1).fixedSize()
+                .frame(width: 52)
+                .frame(maxHeight: .infinity)
+                .frame(minHeight: 60)
+                .background {
+                    shape.fill(LinearGradient(colors: [CalendarDayStrip.glassTop, CalendarDayStrip.glassBottom],
+                                              startPoint: .top, endPoint: .bottom))
+                    shape.strokeBorder(CalendarDayStrip.edge, lineWidth: 1)
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(PressStyle(scale: 0.97))
+        .accessibilityLabel("\(n) more")
+        .accessibilityHint("Shows all of them")
+    }
+
+    /// Under all of a busy day's items: back to one row.
+    private var fewerButton: some View {
+        Button {
+            withAnimation(Motion.pick(reduce, Motion.quick)) { all = false }
+        } label: {
+            Text("Show fewer").font(.geist(14, .medium)).foregroundStyle(Tok.sub)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityHint("Shows the day in one row")
     }
 
     /// The items two by two.
@@ -713,10 +790,16 @@ struct CalendarDayStrip: View {
 
     /// ".wh": #F2FFF9 → #BDEFD9 in Night and Paper, ink #0B120F.
     private var dayTile: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: total == nil ? 4 : 2) {
             Text(weekday).font(.geist(12, .medium))
+                .lineBox(total == nil ? 1.3 : 1.15, size: 12)
             Text("\(day)").font(.geist(24, .semibold)).tracking(em: -0.03, size: 24)
                 .lineBox(1, size: 24)
+            if let total {
+                // Fix 33f: the day's total under the date.
+                Text(total).font(.geist(12, .medium)).monospacedDigit()
+                    .lineBox(1.15, size: 12)
+            }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.8)

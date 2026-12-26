@@ -77,9 +77,9 @@ enum BillPayKit {
 
 /// Fix28Real: "This payment" and the amount being typed (58pt, with the caret), how it compares
 /// ("22 more than planned"), Just December | Every month (Just December first, as the default),
-/// then the keypad (1–9, point, 0, delete; 52pt pills, 7 apart), then Cancel (104 wide) and Hold
-/// to pay the typed amount (52pt). The typed amount starts as the planned one; the first key
-/// replaces it.
+/// then the keypad (1–9, point, 0, delete; 52pt pills, 64 upright and on iPhones, 7 apart),
+/// then Cancel (104 wide) and Hold to pay the typed amount (52pt). The typed amount starts as the
+/// planned one; the first key replaces it.
 @MainActor
 struct BillAmountPad: View {
     var name: String
@@ -99,6 +99,8 @@ struct BillAmountPad: View {
     @State private var every = false
     @State private var caret = true
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(Router.self) private var router
+    @Environment(\.railShown) private var railShown
 
     init(name: String, planned: Double, monthName: String, weekly: Bool = false, money: Money,
          onCancel: @escaping () -> Void, onPay: @escaping (Double, Bool) -> Void) {
@@ -113,6 +115,9 @@ struct BillAmountPad: View {
     }
 
     private static let keys: [String] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"]
+
+    /// Fix 33c: the keys are 64 high upright and on iPhones, 52 on the open Duo and folded.
+    private var keyHeight: CGFloat { router.isWide || railShown ? 52 : 64 }
 
     private var value: Double { BillAmount.value(text) }
     private var shown: String { text.isEmpty ? "0" : text }
@@ -220,7 +225,7 @@ struct BillAmountPad: View {
         let cols: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 7), count: 3)
         return LazyVGrid(columns: cols, spacing: 7) {
             ForEach(BillAmountPad.keys, id: \.self) { (k: String) in
-                BillPadKey(key: k) { press(k) }
+                BillPadKey(key: k, height: keyHeight) { press(k) }
             }
         }
         .accessibilityElement(children: .contain)
@@ -240,9 +245,11 @@ struct BillAmountPad: View {
     static let line = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.13)
 }
 
-/// ".key" (52pt pill): 24pt digits on a soft glass gradient with a hairline (Paper: white).
+/// ".key" (52pt pill, 64 upright and on iPhones): 24pt digits on a soft glass gradient with a
+/// hairline (Paper: white).
 private struct BillPadKey: View {
     var key: String
+    var height: CGFloat = 52
     var tap: () -> Void
 
     private static let top = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.09, paper: 1)
@@ -259,7 +266,7 @@ private struct BillPadKey: View {
                 }
             }
             .foregroundStyle(Tok.text)
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .frame(maxWidth: .infinity, minHeight: height)
             .background(Capsule().fill(LinearGradient(colors: [BillPadKey.top, BillPadKey.bottom],
                                                       startPoint: .top, endPoint: .bottom)))
             .overlay(Capsule().strokeBorder(BillPadKey.edge, lineWidth: 1))

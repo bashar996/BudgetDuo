@@ -94,8 +94,9 @@ struct HeatSizes {
     /// The upright board's bigger figures.
     var big: Bool
 
+    /// Fix 33g: never under 11pt (the quietest tiles were 9).
     func font(_ level: Int) -> CGFloat {
-        let small: [CGFloat] = [9, 11, 13, 14, 16]
+        let small: [CGFloat] = [11, 11, 13, 14, 16]
         let large: [CGFloat] = [11, 14, 17, 17, 20]
         let i = max(1, min(5, level)) - 1
         return big ? large[i] : small[i]
@@ -176,13 +177,15 @@ struct HeatTile: View {
                 .overlay(shape.strokeBorder(LinearGradient(colors: [HeatLook.shine, HeatLook.clear],
                                                            startPoint: .top, endPoint: .center), lineWidth: 1))
                 .overlay {
+                    // Shrinks to fit a small tile, but never under 11pt (fix 33g).
+                    let size: CGFloat = sizes.font(l)
                     Text(HeatLook.short(amount, money))
-                        .font(HeatLook.fixed(sizes.font(l)))
+                        .font(HeatLook.fixed(size))
                         .monospacedDigit()
                         .foregroundStyle(HeatLook.ink(l))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.5)
-                        .padding(.horizontal, 2)
+                        .minimumScaleFactor(min(1, 11 / size))
+                        .padding(.horizontal, l == 1 ? 0 : 2)
                 }
                 .shadow(color: l == 5 ? HeatLook.glow : HeatLook.clear, radius: l == 5 ? 11 : 0)
                 .frame(width: max(0, g.size.width * (1 - 2 * k)), height: max(0, g.size.height * (1 - 2 * k)))
@@ -569,8 +572,10 @@ struct SpendingCalendarView: View {
         if iso == L.todayIso { aria += ", today" }
         aria += total < 0.005 ? ", nothing spent" : ", \(L.money.f(total)) spent"
         let month: String = Period.key(iso, start: L.cycleStart)
+        // Fix 33f: the day's total under the date.
+        let shown: String? = total < 0.005 ? nil : L.money.num(total)
         return CalendarDayStrip(weekday: DateKit.weekdays[SpendHeat.weekday(iso)], day: d, aria: aria, items: items,
-                                empty: "Nothing spent from the jars") { id in
+                                empty: "Nothing spent from the jars", total: shown) { id in
             withAnimation(Motion.pick(reduce)) {
                 router.open(.activityItem(account: nil, month: month, tx: id))
             }
