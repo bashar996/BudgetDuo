@@ -49,6 +49,12 @@ enum ShellActions {
         router.add(store, L)
     }
 
+    /// Fix 21: a focused page is showing (Want to buy › Add, a page that closes with ×): like Log
+    /// spending, it has no tabs and no plus around it.
+    static func focused(_ router: Router) -> Bool {
+        router.path.last?.closes ?? false
+    }
+
     /// Nothing logged yet today: Log spending pulses.
     static func nothingLoggedToday(_ store: HouseholdStore) -> Bool {
         let today = store.today
@@ -418,6 +424,7 @@ struct ShellRail: View {
         }
         .frame(width: 64)
         .animation(Motion.pick(reduce, Motion.quick), value: router.canGoBack)
+        .animation(Motion.pick(reduce, Motion.quick), value: ShellActions.focused(router))
         .animation(Motion.pick(reduce), value: router.tab)
         .sensoryFeedback(.selection, trigger: router.tab)
         .accessibilityElement(children: .contain)
@@ -425,12 +432,18 @@ struct ShellRail: View {
     }
 
     private func column(ring: Bool, streak: Bool) -> some View {
-        VStack(spacing: 0) {
-            top(ring: ring, streak: streak)
+        // Fix 21 (Fix28WantAdd): a focused page (Want to buy › Add) keeps only × on the rail, like
+        // Log spending: no days ring, no plus, no tabs.
+        let focused: Bool = ShellActions.focused(router)
+        return VStack(spacing: 0) {
+            top(ring: ring && !focused, streak: streak && !focused)
             Spacer(minLength: 14)
-            VStack(spacing: 12) {
-                ShellLogPlus(size: 56)
-                tabs
+            if !focused {
+                VStack(spacing: 12) {
+                    ShellLogPlus(size: 56)
+                    tabs
+                }
+                .transition(.opacity)
             }
         }
     }
@@ -572,11 +585,13 @@ struct ShellFoldedBottom: View {
 
     var body: some View {
         // Log spending is on the rail now (ShellLogPlus); only the toasts float here, with the
-        // Undo bar (Fix28Undo) across the page under them.
+        // Undo bar (Fix28Undo) across the page under them. Fix 22: their height goes to the
+        // pages' bottom padding while one shows (MainView).
         VStack(spacing: 0) {
             ShellToasts(wide: false)
             UndoBarHost(sides: 14, bottom: 10)
         }
+        .reportsBarsHeight()
         .padding(.bottom, ShellFoldedBottom.bottomGap(homeIndicator: homeIndicator))
     }
 }
@@ -610,9 +625,11 @@ struct ShellLogPlus: View {
 
 // MARK: Bottom bar (upright)
 
-/// Toasts, then Log spending (the round glowing plus, 62pt, 24 from the right and 14 above the
-/// bar, on every tab: Up5Today, Bud6Up), then the glass bar (Up5*: 74pt, 14 from the sides, 12
-/// from the bottom, five 70×60 tabs with icon and label; 598 wide on the 626pt upright screen).
+/// Log spending (the round glowing plus, 62pt, 24 from the right and 14 above the bar, on every
+/// tab: Up5Today, Bud6Up) with the toasts and the Undo bar left of it on its row (Fix28Undo,
+/// Fix28Saved, Ask25Up: their feet level with the plus's), then the glass bar (Up5*: 74pt, 14
+/// from the sides, 12 from the bottom, five 70×60 tabs with icon and label; 598 wide on the 626pt
+/// upright screen). On a focused page (fix 21) only the toasts stay.
 @MainActor
 struct ShellBottom: View {
     /// The phone has a home indicator: the bar sits a little into its safe area.
@@ -629,20 +646,40 @@ struct ShellBottom: View {
         barHeight + bottomGap(homeIndicator: homeIndicator) + plusSpace
     }
 
+    /// The gap under the plus's row.
+    static let rowGap: CGFloat = 14
+
+    @Environment(Router.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
     var body: some View {
+        // Fix 21: a focused page (Want to buy › Add, `Route.closes`) has no tabs and no plus,
+        // like Log spending; only a toast can still show at its foot.
+        let focused: Bool = ShellActions.focused(router)
         VStack(spacing: 0) {
-            ShellToasts(wide: false)
-            // Fix28Undo (Up): the Undo bar sits left of the plus, on its row.
-            HStack(spacing: 14) {
-                UndoBarHost(sides: 0, bottom: 0)
-                ShellLogPlus(size: 62)
+            // Fix28Undo, fix 22 (Up): the toasts (the saved bar, "Is this a subscription?") and the
+            // Undo bar sit left of the plus, on its row. Whatever stands taller than the plus goes
+            // to the pages' bottom padding (MainView).
+            HStack(alignment: .bottom, spacing: 14) {
+                VStack(spacing: 0) {
+                    ShellToasts(wide: false, row: true)
+                    UndoBarHost(sides: 0, bottom: 0, top: 10)
+                }
+                .frame(maxWidth: .infinity)
+                .reportsBarsHeight()
+                if !focused {
+                    ShellLogPlus(size: 62).transition(.opacity)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)
             .padding(.leading, 18)
-            .padding(.trailing, 24)
-            .padding(.bottom, 14)
-            ShellTabBar()
+            .padding(.trailing, focused ? 18 : 24)
+            .padding(.bottom, ShellBottom.rowGap)
+            if !focused {
+                ShellTabBar().transition(.opacity)
+            }
         }
+        .animation(Motion.pick(reduce, Motion.quick), value: focused)
         // The bar is 598 wide on the 626pt upright boards (14 from each side): wider windows
         // keep it at that.
         .frame(maxWidth: 626)
@@ -716,8 +753,8 @@ private struct ShellBarTab: View {
 
 // MARK: Toasts
 
-/// One glass pill at a time, above the bar (upright), over the bottom of the page left of the
-/// rail (folded) or bottom right, left of the rail (open):
+/// One glass pill at a time, left of the plus on its row (upright), over the bottom of the page
+/// left of the rail (folded) or at the foot of the right half, at most 350 wide (open):
 /// "64 in Dining out" after Log spending saves (Fix28Saved: 4s, no Undo),
 /// "Is this a subscription?" after a spend (Ask25*, `BillAskCard`: 15s, then 8s once added),
 /// "Settled AED … · Undo" (6s), "Deleted … · Undo" (5s), then any error (5s, tap to put away).
@@ -726,6 +763,8 @@ private struct ShellBarTab: View {
 @MainActor
 struct ShellToasts: View {
     var wide: Bool
+    /// Upright: on the plus's row (no sides or gap of its own).
+    var row = false
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -780,7 +819,7 @@ struct ShellToasts: View {
         SavedSpendBar(note: n)
             .id(n.id)
             .shellNavGlass(radius: 26)
-            .modifier(ShellToastChrome(key: "saved-" + n.id.uuidString, seconds: 4, announce: n.spoken, wide: wide,
+            .modifier(ShellToastChrome(key: "saved-" + n.id.uuidString, seconds: 4, announce: n.spoken, wide: wide, row: row,
                                        announceDelay: 0.7) {
                 if router.saved?.id == n.id { router.saved = nil }
             })
@@ -792,7 +831,7 @@ struct ShellToasts: View {
         let added: Bool = a.addedBillId != nil
         return BillAskCard(prompt: a)
             .modifier(ShellToastChrome(key: "ask-\(a.id.uuidString)-\(added ? "y" : "q")", seconds: added ? 8 : 15,
-                                       announce: BillAskCard.question(a.match, money), wide: wide) {
+                                       announce: BillAskCard.question(a.match, money), wide: wide, row: row) {
                 if router.billAsk?.id == a.id { router.billAsk = nil }
             })
     }
@@ -803,7 +842,7 @@ struct ShellToasts: View {
         let words: String = text.replacingOccurrences(of: " ·", with: "")
         let look = UndoOffer(icon: .done, text: words, hint: label, tab: router.tab, scope: [], deeper: false, run: {})
         return UndoBar(offer: look, undo: undo)
-            .modifier(ShellToastChrome(key: key, seconds: seconds, announce: words, wide: wide, expire: expire))
+            .modifier(ShellToastChrome(key: key, seconds: seconds, announce: words, wide: wide, row: row, expire: expire))
     }
 
     private func errorToast(_ e: String) -> some View {
@@ -825,7 +864,7 @@ struct ShellToasts: View {
         .buttonStyle(.press)
         .accessibilityLabel(e)
         .accessibilityHint("Double-tap to put it away")
-        .modifier(ShellToastChrome(key: "error-" + e, seconds: 5, announce: e, wide: wide) {
+        .modifier(ShellToastChrome(key: "error-" + e, seconds: 5, announce: e, wide: wide, row: row) {
             if store.error == e { store.error = nil }
         })
     }
@@ -838,6 +877,7 @@ private struct ShellToastChrome: ViewModifier {
     var seconds: Double
     var announce: String
     var wide: Bool
+    var row = false
     /// Seconds before VoiceOver reads it (0: as soon as it shows).
     var announceDelay: Double = 0
     var expire: () -> Void
@@ -849,10 +889,11 @@ private struct ShellToastChrome: ViewModifier {
             .gesture(DragGesture(minimumDistance: 12).onEnded { v in
                 if v.translation.height > 16 { expire() }
             })
-            .frame(maxWidth: wide ? CGFloat(440) : CGFloat.infinity)
-            .padding(.horizontal, wide ? 0 : 14)
-            .padding(.trailing, wide ? 16 : 0)
-            .padding(.bottom, wide ? 18 : 10)
+            // Fix 22: open, at most 350 wide so it stays inside the right half (MainView places
+            // it); upright, the plus's row gives it its place.
+            .frame(maxWidth: wide ? CGFloat(350) : CGFloat.infinity)
+            .padding(.horizontal, wide || row ? 0 : 14)
+            .padding(.bottom, wide ? 18 : (row ? 0 : 10))
             .transition(reduce ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
             .task(id: key) {
                 if announceDelay > 0 {

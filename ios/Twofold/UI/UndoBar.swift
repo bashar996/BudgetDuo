@@ -98,8 +98,9 @@ struct UndoBar: View {
     }
 }
 
-/// Where the Undo bar shows on each layout (the open Duo's left half, folded across the page
-/// over the rail's left, upright beside the plus). Only one host is on screen at a time, so it
+/// Where the Undo bar shows on each layout (the open Duo's left half, or the foot of the right
+/// half where the still scene and its Log spending fill the left; folded across the page left of
+/// the rail; upright beside the plus, on its row). Only one host is on screen at a time, so it
 /// also puts the bar away for good when its page is left, or when the keypad or a form opens.
 /// Swiping it down puts it away too. VoiceOver reads it as it appears, and "Undone" after Undo.
 @MainActor
@@ -107,6 +108,8 @@ struct UndoBarHost: View {
     /// Space around the bar when it shows (none when it's hidden).
     var sides: CGFloat
     var bottom: CGFloat
+    /// Space over the bar when it shows (upright: the gap under a toast on the plus's row).
+    var top: CGFloat = 0
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -125,6 +128,7 @@ struct UndoBarHost: View {
                     }
                 })
                 .padding(.horizontal, sides)
+                .padding(.top, top)
                 .padding(.bottom, bottom)
                 .transition(reduce ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
                 .onAppear {
@@ -140,6 +144,25 @@ struct UndoBarHost: View {
         }
         .onChange(of: router.form != nil) { _, open in
             if open { router.dropUndo() }
+        }
+    }
+}
+
+/// Fix 22: how tall the bars floating over the foot of the page are (the Undo bar and a toast,
+/// with their gaps; 0 when none shows). MainView adds it to the pages' bottom safe area while one
+/// shows, so every scrolling page pads its end by it and its last row can scroll clear of the bar.
+struct ShellBarsHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+extension View {
+    /// Reports this view's height as `ShellBarsHeight`.
+    func reportsBarsHeight() -> some View {
+        background {
+            GeometryReader { g in
+                Color.clear.preference(key: ShellBarsHeight.self, value: g.size.height)
+            }
         }
     }
 }
