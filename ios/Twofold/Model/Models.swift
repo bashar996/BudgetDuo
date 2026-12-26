@@ -266,6 +266,21 @@ struct Goal: Codable, Identifiable, Equatable {
     /// Auto-save each payday is switched on (shown on the Mac).
     var auto: Bool?
     var createdAt: Date?
+    /// Goal25: the goal's picture: "beach", "house", "school", "light" or "photo" (your own
+    /// photo, kept in `goalPhotos/{id}`). Missing = picked from the name (`GoalArt.picture`).
+    var pic: String?
+}
+
+/// Your own photo for a goal (Goal25): `households/{code}/goalPhotos/{goal id}`. A small JPEG
+/// (at most `GoalArt.photoMaxSide` px, well under Firestore's 1 MB document limit), kept
+/// apart from the goal so the goals stay light and both phones see the same picture.
+struct GoalPhoto: Codable, Identifiable, Equatable {
+    /// The goal's id.
+    var id: String
+    var jpeg: Data
+    var at: Date?
+    /// Who added it ("A" or "B").
+    var by: String?
 }
 
 struct CustomCategory: Codable, Equatable, Identifiable {

@@ -138,20 +138,16 @@ private struct TabChip: View {
 
 // MARK: - Savings
 
-/// Savings (Duo5HomeSavings): what's saved in the pots with what moved in this month, a card
-/// per pot (tap: Savings pots, where you deposit and withdraw), round-ups ready to move, and
-/// Net worth. New pot sits under the cards.
+/// Savings (Duo5HomeSavings): what's saved in the pots with what moved in this month,
+/// round-ups ready to move, each goal as its picture filling up (Goal25; tap: Savings › Goals,
+/// where you add money, pick the picture and edit it), and Net worth. New goal sits under them.
 @MainActor
 struct SavingsView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
-    /// The pot Savings pots opens on (shared with PotsView).
+    /// The goal Savings › Goals opens on (shared with GoalsView).
     @AppStorage(PotKit.selectionKey) private var selId = ""
-
-    private static let amountColor = Color.dyn(0xBAC3BE, 0x46504A)
-    private static let track = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.08, paper: 0.57)
-    private static let barStart = Color.dyn(0x9FE8CF, 0x2B8C6B)
 
     var body: some View {
         if let L = store.ledger() {
@@ -160,19 +156,17 @@ struct SavingsView: View {
                 summary(L).rise(0)
                 PotsRoundUpCard(L: L)
                 if L.goals.isEmpty {
-                    EmptyState(icon: "🛟", title: "No pots yet",
-                               text: "Make a pot for each thing you save for, like an emergency fund or a trip.",
-                               action: (label: "Make a pot", run: { router.form = .pot(nil) }))
+                    EmptyState(icon: "🏖️", title: "No goals yet",
+                               text: "Make a goal for each thing you save for, like an emergency fund or a trip. Each one gets a picture that fills up as you save.",
+                               action: (label: "Make a goal", run: { router.form = .pot(nil) }))
                         .glassCard(padding: 18, radius: 34)
                         .rise(1)
                 } else {
-                    ForEach(Array(L.goals.enumerated()), id: \.element.id) { i, g in
-                        potCard(g, L).rise(i + 1)
-                    }
+                    goalGrid(L).rise(1)
                 }
-                worthCard(L).rise(L.goals.count + 1)
+                worthCard(L).rise(2)
                 if !L.goals.isEmpty {
-                    Button("New pot") { router.form = .pot(nil) }
+                    Button("New goal") { router.form = .pot(nil) }
                         .buttonStyle(TabPillStyle(height: 44, size: 14, pad: 16))
                 }
             }
@@ -198,38 +192,30 @@ struct SavingsView: View {
         .glassCard(padding: 20, radius: 34)
     }
 
-    /// One pot: emoji and name (16pt), saved of target (13pt), the 8pt bar.
-    private func potCard(_ g: Goal, _ L: Ledger) -> some View {
+    /// The goals as pictures, two to a row (168pt, the folded label size).
+    private func goalGrid(_ L: Ledger) -> some View {
+        let cols: [GridItem] = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        return LazyVGrid(columns: cols, spacing: 12) {
+            ForEach(L.goals) { g in goalTile(g, L) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Goals")
+    }
+
+    private func goalTile(_ g: Goal, _ L: Ledger) -> some View {
         let saved = L.saved(g)
-        let r: Double = g.target > 0 ? min(1, saved / g.target) : 0
+        let pct: Int = GoalArt.percent(saved: saved, target: g.target)
+        let pic: GoalPicture = GoalLook.picture(g, store)
         return Button {
             selId = g.id
             router.open(.pots)
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .top, spacing: 10) {
-                    Text("\(SavingsView.emoji(g.name)) \(g.name)").font(.geist(16)).foregroundStyle(Tok.text).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(L.money.f(saved)) of \(L.money.num(g.target))").font(.geist(13)).foregroundStyle(SavingsView.amountColor)
-                        .lineLimit(1).fixedSize()
-                        .padding(.top, 1)
-                }
-                ZStack(alignment: .leading) {
-                    Capsule().fill(SavingsView.track)
-                    GrowFill(ratio: r, style: LinearGradient(colors: [SavingsView.barStart, Color(hex: 0xD8F59A)], startPoint: .leading, endPoint: .trailing))
-                }
-                .frame(height: 8)
-                .padding(.top, 12)
-            }
-            .padding(.vertical, 16).padding(.horizontal, 18)
-            .glassCard(padding: 0, radius: 34)
-            .contentShape(Rectangle())
+            GoalTile(name: g.name, percent: pct, picture: pic, photo: GoalLook.photo(g, pic, store),
+                     fill: GoalArt.fill(saved: saved, target: g.target), height: 168, on: false, compact: true)
         }
         .buttonStyle(.press)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(g.name), \(L.money.f(saved)) of \(L.money.f(g.target)), \(PotKit.status(g, L))")
-        .accessibilityHint("Opens Savings pots to deposit or withdraw")
-        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel("\(g.name), \(pct)% full, \(L.money.f(saved)) of \(L.money.f(g.target)), \(PotKit.status(g, L))")
+        .accessibilityHint("Opens Goals to add money, change the picture or edit it")
     }
 
     /// Net worth · AED 312,400 (16pt semibold), "Assets, investments, gains", and ›.
@@ -251,25 +237,6 @@ struct SavingsView: View {
         }
         .buttonStyle(.press)
         .accessibilityElement(children: .combine)
-    }
-
-    /// The boards give each pot an emoji; pots only have a name, so pick one from it.
-    private static func emoji(_ name: String) -> String {
-        let n = name.lowercased()
-        let table: [([String], String)] = [
-            (["emergency", "rainy", "buffer", "safety"], "🛟"),
-            (["house", "home", "deposit", "flat", "apartment"], "🏡"),
-            (["school", "fees", "tuition", "education", "uni"], "🎒"),
-            (["trip", "travel", "holiday", "summer", "vacation", "getaway"], "🏖️"),
-            (["car", "vehicle"], "🚗"),
-            (["wedding", "ring"], "💍"),
-            (["baby", "kid"], "🍼"),
-            (["eid", "gift", "christmas", "birthday"], "🎁"),
-            (["laptop", "phone", "tech", "computer"], "💻"),
-            (["health", "medical", "dental"], "🩺"),
-        ]
-        for (words, e) in table where words.contains(where: { n.contains($0) }) { return e }
-        return "🫙"
     }
 }
 

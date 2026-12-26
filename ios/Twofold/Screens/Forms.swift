@@ -792,6 +792,9 @@ struct PotSheet: View {
     @State private var monthly = ""
     @State private var acct = ""
     @State private var roundUps = false
+    /// Needed by a month ("yyyy-MM"; Plan ahead shows the goal on it).
+    @State private var hasDue = false
+    @State private var due = ""
     @State private var error = ""
     @State private var deleting = false
     @State private var loaded = false
@@ -834,7 +837,11 @@ struct PotSheet: View {
                     ForEach(savings) { a in CreamChip(label: a.name, on: acct == a.id) { acct = a.id; error = "" } }
                 }
             }
-            SwitchRow(title: "Round-ups go to this pot", sub: nil, isOn: $roundUps, first: true).padding(.top, 10)
+            SwitchRow(title: "Needed by", sub: hasDue ? nil : "A month to reach it by, shown in Plan ahead",
+                      isOn: neededBinding(L), first: true)
+                .padding(.top, 10)
+            if hasDue { dueStepper(L) }
+            SwitchRow(title: "Round-ups go to this pot", sub: nil, isOn: $roundUps)
             sheetError(error).padding(.top, 10)
             GlowButton("Save", kind: .primary, full: true) { save(L) }.padding(.top, 6)
             if editing != nil {
@@ -846,6 +853,28 @@ struct PotSheet: View {
                 .padding(.top, 8)
             }
         }
+    }
+
+    private func neededBinding(_ L: Ledger) -> Binding<Bool> {
+        Binding(get: { hasDue }, set: { (on: Bool) in
+            hasDue = on
+            if on && due.isEmpty { due = DateKit.addMonths(L.calendarYm, 6) }
+        })
+    }
+
+    /// The month it's needed by, a month at a time (never before this month).
+    private func dueStepper(_ L: Ledger) -> some View {
+        let month: String = DateKit.monthLabel(due)
+        return HStack(spacing: 10) {
+            RoundButton(icon: "minus", label: "A month earlier", size: 40) { due = DateKit.addMonths(due, -1) }
+                .disabled(due <= L.calendarYm)
+                .opacity(due <= L.calendarYm ? 0.42 : 1)
+            Text(month).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Needed by \(month)")
+            RoundButton(icon: "plus", label: "A month later", size: 40) { due = DateKit.addMonths(due, 1) }
+        }
+        .padding(.top, 2).padding(.bottom, 8)
     }
 
     private func deleteStep(_ L: Ledger, _ g: Goal) -> some View {
@@ -874,6 +903,7 @@ struct PotSheet: View {
         if let g = editing {
             name = g.name; target = formNum(g.target); monthly = g.monthly > 0 ? formNum(g.monthly) : ""; acct = g.acct
             roundUps = L.household.roundUpPot == g.id
+            if let ym = GoalArt.neededBy(g.due) { hasDue = true; due = ym }
         } else {
             acct = L.accounts.first { $0.type == .save }?.id ?? ""
         }
@@ -889,7 +919,8 @@ struct PotSheet: View {
         let auto: Bool = m > 0 ? (editing.map { ($0.auto ?? false) || $0.monthly == 0 } ?? true) : false
         // New pots start at 0; an edited pot keeps what's in it.
         let g = Goal(id: editing?.id ?? "", name: n, target: t, startSaved: editing?.startSaved ?? 0, monthly: m,
-                     acct: acct, due: editing?.due, auto: auto, createdAt: editing?.createdAt)
+                     acct: acct, due: hasDue && !due.isEmpty ? due : nil, auto: auto, createdAt: editing?.createdAt,
+                     pic: editing?.pic)
         let id = store.save(g)
         if roundUps {
             if L.household.roundUpPot != id { store.setRoundUpPot(id) }

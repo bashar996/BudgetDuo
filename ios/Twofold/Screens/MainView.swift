@@ -250,7 +250,7 @@ struct RouteView: View {
         case .subs: SubscriptionsView()
         case .export: ExportView()
         case .loan(let id): LoanPage(id: id)
-        case .pots: PotsView()
+        case .pots: GoalsView()
         case .worth: NetWorthView()
         }
     }
