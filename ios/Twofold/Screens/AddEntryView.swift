@@ -742,12 +742,14 @@ struct AddEntryView: View {
     /// What's left in the jar this month once this spend is saved (nil: no limit set, or not
     /// this month). Worked out only when saving, for the bar afterwards: never shown before.
     private func leftAfterSaving(_ L: Ledger, cat: String, amount: Double) -> Double? {
-        guard let row = L.rows.first(where: { $0.id == cat }) else { return nil }
+        // As the jars count it (`Ledger.jarRows`): your parents' cheques are their bill's.
+        guard let row = L.jarRows.first(where: { $0.id == cat }) else { return nil }
         if row.avail <= 0 && row.spent <= 0 { return nil }
         guard L.period.contains(DateKit.iso(d.date)) else { return nil }
         var left = row.left
-        // An entry being edited already counts in what's spent.
-        if let old = store.tx.first(where: { $0.id == d.txId }), old.type == .expense, old.cat == row.id, L.period.contains(old.date) {
+        // An entry being edited already counts in what's spent (a parents' cheque never does).
+        if let old = store.tx.first(where: { $0.id == d.txId }), old.type == .expense, old.cat == row.id,
+           L.period.contains(old.date), !RentJar.isParentsCheque(old, L.household) {
             left += old.amt
         }
         return left - amount
