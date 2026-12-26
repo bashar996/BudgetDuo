@@ -7,8 +7,9 @@ import Foundation
 // - The month is the budget month ("Month starts on", `Period`). Spent is every expense in it.
 // - Where it went: the jar's height is what was spent, on one scale across the shelf. Stones are
 //   the bills and debt payments (one per bill or loan, biggest first, at most 4: the rest join
-//   the last). Sand is everything else, one layer per category ("jar"), the biggest at the
-//   bottom; with more than 6, the smallest become "Other jars". The dashed line is last month
+//   the last), and entries in a category whose jar is "bill" (one stone per such category;
+//   Subscriptions keeps its own jar). Sand is everything else, one layer per category ("jar"),
+//   the biggest at the bottom; with more than 6, the smallest become "Other jars". The dashed line is last month
 //   (in a live month: last month up to the same day).
 // - Best jar: a jar inside its limit and furthest below its usual (the average of up to 3 earlier
 //   finished months that have entries; in a live month, the same days of them). With no history:
@@ -222,12 +223,14 @@ enum MonthJarBuilder {
         let names: [String: (name: String, group: CatGroup)] = catalog(h)
         let total: Double = spend.reduce(0) { $0 + $1.amt }
 
-        // Stones: bills and loan payments.
+        // Stones: bills and loan payments, and anything in a category paid with the bills.
+        let billCats: Set<String> = billCategories(h)
         var stoneMap: [String: MonthJarStone] = [:]
         var sand: [Tx] = []
         for t in spend {
-            if let key = t.billId ?? t.debtId {
-                var s: MonthJarStone = stoneMap[key] ?? MonthJarStone(id: key, name: t.name, cat: t.cat, amount: 0,
+            if let key = stoneKey(t, billCats: billCats) {
+                let name: String = t.billId != nil || t.debtId != nil ? t.name : (names[t.cat]?.name ?? t.name)
+                var s: MonthJarStone = stoneMap[key] ?? MonthJarStone(id: key, name: name, cat: t.cat, amount: 0,
                                                                      emoji: Catalog.emoji(t.cat))
                 s.amount += t.amt
                 stoneMap[key] = s
@@ -299,7 +302,7 @@ enum MonthJarBuilder {
         for (cat, limit) in h.budgets where limit > 0.005 {
             guard let info = names[cat], info.group != .personal, cat != "debt" else { continue }
             let all: [Tx] = spend.filter { $0.cat == cat }
-            let own: [Tx] = all.filter { $0.billId == nil && $0.debtId == nil }
+            let own: [Tx] = all.filter { (t: Tx) -> Bool in stoneKey(t, billCats: billCats) == nil }
             var usual: Double? = nil
             if !history.isEmpty {
                 let sums: [Double] = history.map { (q: Period) -> Double in
@@ -391,6 +394,23 @@ enum MonthJarBuilder {
     }
 
     // MARK: Pieces
+
+    /// The stone an entry goes on: its bill or loan, else its category when that category is paid
+    /// with the bills; nil for sand.
+    static func stoneKey(_ t: Tx, billCats: Set<String>) -> String? {
+        if let key = t.billId ?? t.debtId { return key }
+        return billCats.contains(t.cat) ? "cat:" + t.cat : nil
+    }
+
+    /// The categories whose jar is "bill" (`Catalog.jar`, the household's choice or the default),
+    /// pocket money aside. Subscriptions keeps a jar of its own on Budget, so it stays sand.
+    static func billCategories(_ h: Household) -> Set<String> {
+        var out: Set<String> = []
+        for c in Catalog.effective(h) where c.id != WeekJar.subsCat {
+            if Catalog.jar(c.id, group: c.group, variable: c.variable, h) == "bill" { out.insert(c.id) }
+        }
+        return out
+    }
 
     private static func expenses(_ tx: [Tx], from: String, to: String) -> [Tx] {
         tx.filter { $0.type == .expense && $0.date >= from && $0.date <= to && $0.amt > 0 }
