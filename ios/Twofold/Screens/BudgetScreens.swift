@@ -1228,7 +1228,8 @@ struct BudgetView: View {
         let jar: RentJarState? = RentJar.state(L.household, today: L.todayIso)
         let book: ParentsBook? = RentJar.parents(L.household, bills: L.bills, today: L.todayIso)
         let behind: Int = jar?.behind ?? 0
-        let pill: String = behind == 0 ? "On track" : (behind == 1 ? "1 month behind" : "\(behind) months behind")
+        let pill: String = jar?.status ?? "On track"
+        let onTrack: Bool = behind == 0 && jar?.dueToday == nil
         let big: String = jar.map { m.f($0.inJar) } ?? (book.map { "\($0.count) of 12" } ?? "")
         let word: String = jar.map { "in of \(m.num($0.amt))" } ?? (book == nil ? "" : "parents' cheques paid")
         let parents: String = book.map { " · parents' cheque \($0.count) of 12" } ?? ""
@@ -1249,7 +1250,7 @@ struct BudgetView: View {
                     Text("Rent jar").font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if jar != nil {
-                        BudWordPill(text: pill, color: behind == 0 ? BudTok.lime : BudTok.amber)
+                        BudWordPill(text: pill, color: onTrack ? BudTok.lime : BudTok.amber)
                     } else if !isSet {
                         LineGlyph(name: "chevron.right", size: 16, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
                     }

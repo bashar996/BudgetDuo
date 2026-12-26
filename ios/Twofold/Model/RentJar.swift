@@ -8,8 +8,9 @@ import Foundation
 //   in `Household.rentIn` ("yyyy-MM" → amount), put in with hold to confirm on the Rent jar page.
 // - The next cheque is the first one dated today or later; the ones before it have cleared (a
 //   cheque clears on its date, as post-dated cheques do), so their money has gone.
-// - A month whose 1st has come (this month included) with nothing put in is missed: the jar is
-//   that many months behind, and the "Should be here" line shows where it would be.
+// - A month whose 1st is today with nothing put in yet is due today (Fix28Quick): not behind.
+//   A month whose 1st went by (this month included, from the 2nd) with nothing put in is missed:
+//   the jar is that many months behind, and the "Should be here" line shows where it would be.
 // - Your parents' rent is 12 monthly cheques: a bill (`Household.parentsBill`), each month's
 //   cheque paid as that bill is marked paid. The book of 12 starts at `parentsFrom` and again
 //   every 12 months after it.
@@ -20,7 +21,9 @@ import Foundation
 enum RentMonthState: Equatable {
     /// Its share went in.
     case filled
-    /// Its 1st has come and nothing went in.
+    /// Its 1st is today and nothing went in yet.
+    case due
+    /// Its 1st went by and nothing went in.
     case missed
     /// Its 1st is still to come.
     case coming
@@ -61,8 +64,17 @@ struct RentJarState: Equatable {
     var toGo: Double { max(0, amt - inJar) }
     /// Months missed (their 1st has come, nothing went in).
     var behind: Int { months.filter { $0.state == .missed }.count }
-    /// The oldest missed month: what hold to add puts in.
+    /// The oldest missed month.
     var firstMissed: RentMonth? { months.first { $0.state == .missed } }
+    /// This month, when today is its 1st and nothing went in yet.
+    var dueToday: RentMonth? { months.first { $0.state == .due } }
+    /// What hold to add puts in: the oldest missed month, else the one due today.
+    var toPut: RentMonth? { firstMissed ?? dueToday }
+    /// "Due today" on the 1st, "1 month behind" from the 2nd, "On track" otherwise.
+    var status: String {
+        if behind > 0 { return behind == 1 ? "1 month behind" : "\(behind) months behind" }
+        return dueToday == nil ? "On track" : "Due today"
+    }
     /// Where the jar should be by now: a share for each month whose 1st has come.
     var expected: Double { min(amt, Double(months.filter { $0.state != .coming }.count) * share) }
     /// How full the jar is (0…1).
@@ -134,11 +146,21 @@ enum RentJar {
         let e = max(1, every)
         let ym = String(date.prefix(7))
         let nowYm = String(today.prefix(7))
+        let firstToday: Bool = (Int(today.suffix(2)) ?? 0) == 1
         let share: Double = amt / Double(e)
         return (1...e).reversed().map { (back: Int) -> RentMonth in
             let m = DateKit.addMonths(ym, -back)
             let put: Double = max(0, rentIn[m] ?? 0)
-            let state: RentMonthState = put >= 0.5 ? .filled : (m <= nowYm ? .missed : .coming)
+            let state: RentMonthState
+            if put >= 0.5 {
+                state = .filled
+            } else if m < nowYm || (m == nowYm && !firstToday) {
+                state = .missed
+            } else if m == nowYm {
+                state = .due
+            } else {
+                state = .coming
+            }
             return RentMonth(ym: m, share: share, put: put, state: state)
         }
     }

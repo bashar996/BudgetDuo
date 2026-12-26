@@ -254,12 +254,15 @@ private func sheetTitle(_ kicker: String?, _ title: String) -> some View {
 
 /// Tap a category on Budget (or "+ New category"): name, Needs / Wants, which jar it
 /// goes in (or Bills), monthly limit. Pocket money only has the limit. Delete swaps the sheet's content for
-/// the "where should its entries go?" step.
+/// the "where should its entries go?" step. A new category marked "A bill" (Fix28Quick) goes on
+/// to the bill form, filled in with its name, category and amount, so it becomes a real bill in
+/// Bills and on Budget's checklist.
 @MainActor
 struct BudgetSheet: View {
     /// nil: a new category.
     var cat: String?
     @Environment(HouseholdStore.self) private var store
+    @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var group = "needs"
@@ -545,8 +548,15 @@ struct BudgetSheet: View {
                 if mv > 0 { store.moveBudget(from: moveFrom, to: id, amount: mv) }
             }
         } else {
-            let id = store.addCategory(name: n, group: group, limit: monthly(L))
+            let amount: Double = monthly(L)
+            let id = store.addCategory(name: n, group: group, limit: amount)
             if let j = jarToSave(L) { store.setCategoryJar(id, j) }
+            if placeKind(L) == .bill {
+                // A bill: on to the bill form (the sheet swaps), filled in, for its day.
+                let draft = Bill(id: "", day: 1, name: n, amt: amount, cat: id, sub: false, paid: [:])
+                router.form = .bill(draft)
+                return
+            }
         }
         dismiss()
     }
@@ -726,11 +736,22 @@ struct BillForm: View {
     @State private var cat = ""
     @State private var sub = false
 
+    /// A new bill: nothing to edit, or a draft with no id yet (a new category marked "A bill"
+    /// hands one in with its name, category and amount).
+    private var isNew: Bool { (editing?.id ?? "").isEmpty }
+
+    /// Delete, for a bill that's saved.
+    private var deleteAction: (() -> Void)? {
+        guard !isNew, let b = editing else { return nil }
+        let id: String = b.id
+        return { store.deleteBill(id) }
+    }
+
     var body: some View {
         let L = store.ledger()
-        FormSheetFrame(kicker: editing == nil ? "New bill" : "Edit bill", title: name.isEmpty ? "Bill" : name,
+        FormSheetFrame(kicker: isNew ? "New bill" : "Edit bill", title: name.isEmpty ? "Bill" : name,
                        canSave: !name.trimmingCharacters(in: .whitespaces).isEmpty && (parseAmount(amt) ?? 0) > 0,
-                       onSave: save, onDelete: editing.map { b in { store.deleteBill(b.id) } },
+                       onSave: save, onDelete: deleteAction,
                        deleteMessage: "Payments already logged stay in Activity.") {
             FormLabel("Name")
             CreamField(placeholder: "e.g. Rent", text: $name)
@@ -759,7 +780,7 @@ struct BillForm: View {
         .presentationDetents([.large])
         .onAppear {
             if let b = editing {
-                name = b.name; amt = formNum(b.amt); day = b.day; cat = b.cat; sub = b.sub
+                name = b.name; amt = b.amt > 0 ? formNum(b.amt) : ""; day = b.day; cat = b.cat; sub = b.sub
             } else if cat.isEmpty {
                 // Utilities, or the first category left if it was deleted.
                 cat = L?.catOr("utilities") ?? "utilities"
