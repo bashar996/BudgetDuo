@@ -3,18 +3,19 @@ import SwiftUI
 /// Bills' month calendar (Bill8Duo / Bill8Fold / Bill8Up, the ".card" under the summary): a
 /// Sunday-first grid of the budget month's days ("S M T W T F S", 11pt grey, 4pt below) with a
 /// column on the right for each week's weight, then the legend.
-/// - A day (".dc": square, 13pt corners, 5pt apart, faint glass, its number 10pt in the top left)
-///   shows one coin, bigger when more goes out that day (√ of the day's total against the
+/// - A day (".dc": square, 13pt corners, 5pt apart, faint glass, its date 12pt in the top left:
+///   the text colour, days gone by grey at 4.5:1 or better in Night and Paper) shows one coin in
+///   the bottom right, bigger when more goes out that day (√ of the day's total against the
 ///   heaviest day). Lavender glow: still due; red with a slow pulse: late; faded with a tick:
 ///   all paid; a rounded square: only subscriptions. A count badge when a day has more than one
 ///   charge; the biggest charge's emoji on coins 20pt and up.
-/// - Today has a 2pt ring, days gone by are dimmer, a payday is dashed mint with a "+" (and a
+/// - Today has a 2pt ring, days gone by have a fainter box, a payday is dashed mint with a "+" (and a
 ///   mint 💰 coin when nothing goes out that day). The picked day has a 2pt lime ring outside a
 ///   2pt gap.
 /// - The week column (".wk"): the week's total (12pt semibold) over a 6pt bar, paid part soft
 ///   lime, still-to-pay part lavender. The week ahead with the most still to pay turns amber.
-/// Days with a charge or a payday are buttons (`onPick` with the day of the month; what picking
-/// the picked day again does is up to the page); the others only read out. A budget month that
+/// Every day is a button (`onPick` with the day of the month): the page shows that day above the
+/// calendar (`CalendarDayStrip`), "Nothing due" when nothing goes out. A budget month that
 /// doesn't start on the 1st runs across two months: the 1st of the next one says its month.
 /// Reduce Motion: the late coins hold still.
 @MainActor
@@ -64,7 +65,7 @@ struct BillCalendar: View {
     var days: [Day]
     /// "yyyy-MM-dd" of today (which weeks are ahead).
     var todayIso: String
-    /// The lit day (day of the month), nil when every day shows.
+    /// The lit day (day of the month): the one shown above the calendar.
     var picked: Int?
     var sizes: Sizes = .open
     var money: Money
@@ -208,19 +209,13 @@ struct BillCalendar: View {
         if let d {
             let on: Bool = picked == d.day
             let ratio: CGFloat = CGFloat((d.total / maxDay).squareRoot())
-            if d.pickable {
-                Button { onPick(d.day) } label: {
-                    DayFace(day: d, selected: on, ratio: ratio, sizes: sizes)
-                }
-                .buttonStyle(PressStyle(scale: 0.96))
-                .accessibilityLabel(d.aria)
-                .accessibilityAddTraits(on ? .isSelected : [])
-                .accessibilityHint(on ? "Shows every day again" : "Shows only this day")
-            } else {
-                DayFace(day: d, selected: false, ratio: 0, sizes: sizes)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(d.aria)
+            Button { onPick(d.day) } label: {
+                DayFace(day: d, selected: on, ratio: d.look == nil ? 0 : ratio, sizes: sizes)
             }
+            .buttonStyle(PressStyle(scale: 0.96))
+            .accessibilityLabel(d.aria)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .accessibilityHint(on ? "Shown above the calendar" : "Shows this day above the calendar")
         } else {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
@@ -306,10 +301,11 @@ private struct DayFace: View {
             .aspectRatio(1, contentMode: .fit)
             .background { box }
             .overlay {
+                // The coin in the bottom right (5pt in), clear of the date.
                 GeometryReader { g in
                     coin(g.size.width)
-                        .offset(y: 2.5)
-                        .frame(width: g.size.width, height: g.size.height)
+                        .padding(.trailing, 5).padding(.bottom, 5)
+                        .frame(width: g.size.width, height: g.size.height, alignment: .bottomTrailing)
                 }
             }
             .overlay(alignment: .topLeading) { number }
@@ -348,27 +344,33 @@ private struct DayFace: View {
         }
     }
 
-    /// ".dn": 10pt medium grey, 5pt in from the left and 3pt down (inside the 1pt edge).
+    /// Fix28 ".dy .n": the date 12pt, 6pt in from the left and 4pt down; days to come and today in
+    /// the text colour, days gone by grey (Tok.sub, no fading: 4.5:1 or better on the box in Night
+    /// and Paper).
     private var number: some View {
         let label: String = day.monthMark.map { "\(day.day) \($0)" } ?? "\(day.day)"
+        let ink: Color = day.past && !day.today ? Tok.sub : Tok.text
         return Text(label)
-            .font(BillCalendar.fixed(10, day.today ? .semibold : .medium))
-            .foregroundStyle(day.today ? Tok.text : Tok.sub)
-            .opacity(day.past ? 0.55 : 1)
+            .font(BillCalendar.fixed(12, day.today ? .semibold : .medium))
+            .foregroundStyle(ink)
             .lineLimit(1)
-            .padding(.leading, 6).padding(.top, 2)
+            .padding(.leading, 6).padding(.top, 4)
     }
 
     @ViewBuilder
     private func coin(_ w: CGFloat) -> some View {
         if let look = day.look {
-            let hi: CGFloat = min(sizes.coinMax, (w * 0.73).rounded())
+            // At most the cell less the date's corner (19pt; 24 when it says its month), so the
+            // two never meet.
+            let room: CGFloat = max(12, (w - (day.monthMark == nil ? 19 : 24)).rounded())
+            let hi: CGFloat = min(sizes.coinMax, (w * 0.73).rounded(), room)
             let lo: CGFloat = min(sizes.coinMin, (w * 0.36).rounded(), hi)
             let px: CGFloat = (lo + (hi - lo) * ratio).rounded()
             BillCalendar.Coin(look: look, square: day.square, size: px, emoji: px >= 20 ? day.emoji : "",
                               count: day.count, tick: look == .paid)
         } else if day.payday {
-            BillCalendar.Coin(look: .payday, size: 24, emoji: "💰", emojiSize: 13)
+            let px: CGFloat = min(24, max(12, (w - 19).rounded()))
+            BillCalendar.Coin(look: .payday, size: px, emoji: "💰", emojiSize: (px * 0.54).rounded())
         }
     }
 
@@ -569,6 +571,165 @@ extension BillCalendar {
             }
             if !cur.items.isEmpty { out.append(cur) }
             return out
+        }
+    }
+}
+
+// MARK: - The tapped day
+
+/// Fix28Bill ".dstp": the tapped day, above a calendar (Bills and the spending calendar). A 58pt
+/// mint tile with the weekday (12pt medium) over the date (24pt semibold), then the day's items
+/// as buttons (".dit": at least 60pt tall, 20pt corners, faint glass with a 1pt edge; a 32pt coin
+/// or emoji tile, the name 14pt semibold over the amount 12pt grey), two to a row, more wrapping
+/// onto further rows; the picked one has a 2pt mint ring inside. "Nothing due" (or the page's
+/// words) in a dashed box when the day has none. 8 apart.
+@MainActor
+struct CalendarDayStrip: View {
+    struct Item: Identifiable {
+        let id: String
+        let emoji: String
+        /// A bill coin's look; nil: the emoji on a glass tile (spending).
+        var look: BillCalendar.Look? = nil
+        /// A subscription's square coin.
+        var square = false
+        let name: String
+        /// "350"
+        let amount: String
+        /// VoiceOver: "Phone bills, AED 350, due".
+        let aria: String
+        /// Nil: it only reads out (the salaries on a payday).
+        var hint: String? = "Opens its page"
+        var selected = false
+    }
+
+    /// "Fri"
+    let weekday: String
+    let day: Int
+    /// VoiceOver: "Friday, December 18".
+    let aria: String
+    let items: [Item]
+    /// "Nothing due"
+    let empty: String
+    var onTap: (String) -> Void
+
+    /// var(--zl): the boxes' edge.
+    private static let edge = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.13)
+    private static let glassTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 0.8)
+    private static let glassBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.04, paper: 0.8)
+    /// var(--za): the picked item's ring.
+    private static let ring = Color.dyn(0x9FE8CF, 0x1B6B52)
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            dayTile
+                .frame(maxHeight: .infinity)
+            if items.isEmpty {
+                Text(empty).font(.geist(14)).foregroundStyle(Tok.sub)
+                    .padding(.horizontal, 16)
+                    .frame(maxWidth: .infinity, minHeight: 60, maxHeight: .infinity, alignment: .leading)
+                    .background {
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(CalendarDayStrip.edge, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    }
+            } else {
+                VStack(spacing: 8) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: 8) {
+                            ForEach(row) { it in button(it) }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("The day you tapped")
+    }
+
+    /// The items two by two.
+    private var rows: [[Item]] {
+        var out: [[Item]] = []
+        var k = 0
+        while k < items.count {
+            out.append(Array(items[k..<min(k + 2, items.count)]))
+            k += 2
+        }
+        return out
+    }
+
+    /// ".wh": #F2FFF9 → #BDEFD9 in Night and Paper, ink #0B120F.
+    private var dayTile: some View {
+        VStack(spacing: 4) {
+            Text(weekday).font(.geist(12, .medium))
+            Text("\(day)").font(.geist(24, .semibold)).tracking(em: -0.03, size: 24)
+                .lineBox(1, size: 24)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+        .foregroundStyle(Color(hex: 0x0B120F))
+        .frame(width: 58)
+        .frame(minHeight: 60, maxHeight: .infinity)
+        .background {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: 0xF2FFF9), Color(hex: 0xBDEFD9)], startPoint: .top, endPoint: .bottom))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private func button(_ it: Item) -> some View {
+        if let hint = it.hint {
+            Button { onTap(it.id) } label: { face(it) }
+                .buttonStyle(PressStyle(scale: 0.97))
+                .accessibilityLabel(it.aria)
+                .accessibilityAddTraits(it.selected ? .isSelected : [])
+                .accessibilityHint(hint)
+        } else {
+            face(it)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(it.aria)
+        }
+    }
+
+    private func face(_ it: Item) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return HStack(spacing: 8) {
+            icon(it)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(it.name).font(.geist(14, .semibold)).foregroundStyle(Tok.text)
+                Text(it.amount).font(.geist(12)).foregroundStyle(Tok.sub)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+        .background {
+            shape.fill(LinearGradient(colors: [CalendarDayStrip.glassTop, CalendarDayStrip.glassBottom],
+                                      startPoint: .top, endPoint: .bottom))
+            shape.strokeBorder(CalendarDayStrip.edge, lineWidth: 1)
+            if it.selected {
+                shape.strokeBorder(CalendarDayStrip.ring, lineWidth: 2)
+            }
+        }
+        .contentShape(shape)
+    }
+
+    @ViewBuilder
+    private func icon(_ it: Item) -> some View {
+        if let look = it.look {
+            BillCalendar.Coin(look: look, square: it.square, size: 32, emoji: it.emoji, emojiSize: 16, still: true)
+        } else {
+            Text(it.emoji).font(.system(size: 16))
+                .frame(width: 32, height: 32)
+                .background {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous).fill(HeatLook.cell)
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(HeatLook.cellLine, lineWidth: 1))
+                }
+                .accessibilityHidden(true)
         }
     }
 }
