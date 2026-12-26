@@ -97,6 +97,25 @@ struct Household: Codable, Equatable {
     /// Payees someone answered No for after a spend ("Is this a subscription?", `BillAsk`):
     /// never asked about again, on either phone. Each is a `BillAsk.key` (missing = none).
     var billAskNo: [String]?
+    // MARK: Rent jar (Rent25)
+    /// Your own rent: what one cheque is (missing or 0: no rent jar yet). See `RentJar`.
+    var rentAmt: Double?
+    /// Months between your rent cheques (missing = 3). A share goes into the jar each 1st.
+    var rentEvery: Int?
+    /// One of your rent cheques' dates ("yyyy-MM-dd"); the others fall every `rentEvery` months
+    /// before and after it, on the same day.
+    var rentDate: String?
+    /// What went into the rent jar on each 1st: "yyyy-MM" → amount (0: taken back out).
+    var rentIn: [String: Double]?
+    /// The bill that is your parents' rent (one cheque a month), if any.
+    var parentsBill: String?
+    /// The month of the first of your parents' 12 cheques ("yyyy-MM"); a new book of 12 starts
+    /// every 12 months from it.
+    var parentsFrom: String?
+    // MARK: Studio cheques (Chq25)
+    /// Cheques for a place you're buying (paid in instalments to the developer): id → cheque.
+    /// See `StudioPlan`.
+    var studio: [String: StudioCheque]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]
