@@ -48,6 +48,7 @@ enum TwofoldLink: Equatable {
         case "pots": self = .page(.savings, .pots)
         case "worth": self = .page(.savings, .worth)
         case "match": self = .matchBank
+        case "money-date", "moneydate": self = .page(.today, .moneyDate)
         case "renewal":
             // twofold://renewal/<id>: the id is the first path part after the host.
             let parts: [String] = url.pathComponents.filter { $0 != "/" }

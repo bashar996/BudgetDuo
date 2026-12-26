@@ -53,6 +53,9 @@ enum Route: Hashable {
     /// Subscriptions › Renewal check (Renew25*) for one subscription, by bill id: keep it or
     /// cancel it in two steps, 7 days before it renews. Back returns to Subscriptions.
     case renewal(String)
+    /// Today › Money date (Date25*): this week's jars, the bills and debt payments ahead, the
+    /// debts stepping down, then each of you taps your own coin. Opened from Today on the day.
+    case moneyDate
 
     /// The page's title.
     var title: String {
@@ -77,6 +80,7 @@ enum Route: Hashable {
         case .studio: return "Studio cheques"
         case .matchBank: return "Match your bank"
         case .renewal: return "Renewal check"
+        case .moneyDate: return "Money date"
         case .loan: return "Loan"
         case .pots: return "Goals"
         case .worth: return "Net worth"
@@ -90,7 +94,7 @@ enum Route: Hashable {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
-        case .rentJar, .studio, .matchBank, .renewal: return nil
+        case .rentJar, .studio, .matchBank, .renewal, .moneyDate: return nil
         }
     }
 

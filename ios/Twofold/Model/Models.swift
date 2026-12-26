@@ -124,6 +124,13 @@ struct Household: Codable, Equatable {
     /// The renewal check: subscription (bill) id → the renewal ("yyyy-MM-dd") you said you'd keep
     /// it for, so neither phone asks again for that renewal ("" = undone; see `RenewalCheck`).
     var renewKept: [String: String]?
+    // MARK: Money date (Date25)
+    /// The money date's weekday, 1 Sunday … 7 Saturday (missing = 7, Saturday).
+    var moneyDateDay: Int?
+    /// The money date's time, minutes after midnight (missing = 1200, 8:00 PM).
+    var moneyDateMinute: Int?
+    /// Who has tapped their coin for each money date: "yyyy-MM-dd:A" / "yyyy-MM-dd:B" → true.
+    var moneyDateSeen: [String: Bool]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]
