@@ -1,0 +1,133 @@
+import Foundation
+import Observation
+import UserNotifications
+
+/// A twofold:// link: from a widget, the Log spending control, a reminder or anywhere else.
+///
+/// - twofold://log opens Log spending (the keypad)
+/// - twofold://today, budget, plan, savings, more open that tab (at its first page)
+/// - twofold://bills, subs, debts, activity, accounts, reports, us, settings open that page
+///   under More, and twofold://pots, worth under Savings
+/// Anything else just opens the app.
+enum TwofoldLink: Equatable {
+    case log
+    case tab(AppTab)
+    case bills
+    case subs
+    case debts
+    /// A page on a tab.
+    case page(AppTab, Route)
+
+    static let scheme = "twofold"
+
+    init?(_ url: URL) {
+        guard url.scheme?.lowercased() == TwofoldLink.scheme else { return nil }
+        // twofold://log, or twofold:///log
+        let host: String = url.host ?? ""
+        let first: String = url.pathComponents.first { $0 != "/" } ?? ""
+        let name: String = (host.isEmpty ? first : host).lowercased()
+        switch name {
+        case "log", "add": self = .log
+        case "today", "": self = .tab(.today)
+        case "budget": self = .tab(.budget)
+        case "plan": self = .tab(.plan)
+        case "savings": self = .tab(.savings)
+        case "more": self = .tab(.more)
+        case "bills": self = .bills
+        case "subs", "subscriptions": self = .subs
+        case "debts", "debt": self = .debts
+        case "activity": self = .page(.more, .activity(account: nil))
+        case "accounts": self = .page(.more, .accounts)
+        case "reports": self = .page(.more, .reports)
+        case "us": self = .page(.more, .us)
+        case "settings": self = .page(.more, .settings)
+        case "pots": self = .page(.savings, .pots)
+        case "worth": self = .page(.savings, .worth)
+        default: return nil
+        }
+    }
+}
+
+/// The link waiting to be opened. Links can arrive before the household is ready (signed out,
+/// still loading); it's kept until `HouseholdHost` can act on it (for up to 10 minutes, so an
+/// old tap doesn't pop the keypad much later).
+@MainActor
+@Observable
+final class DeepLinks {
+    static let shared = DeepLinks()
+
+    private(set) var pending: TwofoldLink?
+    @ObservationIgnored private var receivedAt = Date.distantPast
+
+    /// A twofold:// URL arrived (onOpenURL, a tapped reminder). Unknown links are ignored.
+    func receive(_ url: URL) {
+        guard let link = TwofoldLink(url) else { return }
+        pending = link
+        receivedAt = Date()
+    }
+
+    /// Takes the waiting link (nil when there's none, or it's too old).
+    func take() -> TwofoldLink? {
+        guard let link = pending else { return nil }
+        pending = nil
+        return Date().timeIntervalSince(receivedAt) < 600 ? link : nil
+    }
+
+    /// Does what a link says, once the household is loaded.
+    static func open(_ link: TwofoldLink, _ store: HouseholdStore, _ router: Router) {
+        switch link {
+        case .log:
+            // Already on the keypad: nothing to do. A form is open: close it first, then open
+            // the keypad once the sheet has gone.
+            if router.entry != nil { return }
+            if router.form != nil {
+                router.form = nil
+                Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    ShellActions.logSpending(store, router)
+                }
+            } else {
+                ShellActions.logSpending(store, router)
+            }
+        case .tab(let t):
+            router.select(t)
+        case .bills:
+            router.openBills()
+        case .subs:
+            router.openSubs()
+        case .debts:
+            router.openDebts()
+        case .page(let t, let r):
+            router.go(t, r)
+        }
+    }
+}
+
+/// Reminders (`LocalReminders`): shows them as a banner while Twofold is open, and opens a
+/// tapped one's link (`userInfo["link"]`, a twofold:// URL) through `DeepLinks`. Set as the
+/// notification centre's delegate at launch (`TwofoldApp.init`), so a tap that launches the
+/// app is delivered too.
+final class NotificationLinks: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = NotificationLinks()
+
+    @MainActor
+    static func install() {
+        UNUserNotificationCenter.current().delegate = shared
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let link: String? = response.notification.request.content.userInfo["link"] as? String
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier, let link, let url = URL(string: link) {
+            Task { @MainActor in
+                DeepLinks.shared.receive(url)
+            }
+        }
+        completionHandler()
+    }
+}

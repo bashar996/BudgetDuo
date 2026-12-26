@@ -54,6 +54,11 @@ final class HouseholdStore {
     @ObservationIgnored private var billing: [String: (to: Int, at: Date)] = [:]
     @ObservationIgnored private var billQueued = false
 
+    /// Called on the main actor whenever the data behind the ledger changes (a snapshot from
+    /// Firestore, a save on this phone, a new day). The iPhone app sets it to refresh the Home and
+    /// Lock Screen widgets (`WidgetBridge`, which waits for a quiet moment); the Mac leaves it nil.
+    static var ledgerChanged: ((HouseholdStore) -> Void)?
+
     init(uid: String, householdId: String) {
         self.uid = uid
         self.householdId = householdId
@@ -77,6 +82,7 @@ final class HouseholdStore {
                 if !snap.metadata.isFromCache, !snap.metadata.hasPendingWrites { self.checkLimitEdits() }
                 // Card plans may be waiting for the household (billPlans needs it).
                 if self.household != nil { self.queueBilling() }
+                self.changed()
             } else if let err {
                 self.error = err.localizedDescription
                 self.syncFailed = true
@@ -105,7 +111,13 @@ final class HouseholdStore {
             if !snap.metadata.isFromCache { self.synced.insert(name) }
             // Card plans bill themselves whenever their data changes (billPlans).
             if name == "tx" || name == "debts" || name == "accounts" { self.queueBilling() }
+            self.changed()
         })
+    }
+
+    /// Tells `ledgerChanged` (the widgets) that the numbers may have moved.
+    private func changed() {
+        Self.ledgerChanged?(self)
     }
 
     private func track(_ key: String, _ isPending: Bool) {
@@ -152,6 +164,7 @@ final class HouseholdStore {
         t.id = ref.documentID
         if t.createdAt == nil { t.createdAt = Date() }
         write { try ref.setData(from: t, completion: report) }
+        changed()
     }
 
     /// The month a bill payment marked paid: the end of its fixed id ("bill-{billId}-{yyyy-MM}"),
@@ -783,7 +796,7 @@ final class HouseholdStore {
     func dayTick(force: Bool = false) {
         let d = DateKit.iso(Date())
         let changed = d != today
-        if changed { today = d }
+        if changed { today = d; self.changed() }
         if changed || force { billPlans(today: d) }
     }
 
