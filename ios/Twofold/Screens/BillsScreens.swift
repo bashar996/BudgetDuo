@@ -5,19 +5,24 @@ import SwiftUI
 ///   "Bills" with a 🔁 Subs button (opens Subscriptions); the summary card (the % paid ring,
 ///   "AED X to go · AED Y paid", the colour bar of paid, late and still due, and the
 ///   "1 late · AED 389" pill), with the Bills | Spending switch above it (Spending opens the
-///   spending calendar, `Route.spending`); then the calendar (`BillCalendar`): one coin a day, bigger when
-///   more goes out, a week column with the heaviest week ahead in amber. Tap a day to see only
-///   its charges (`router.billDay`), tap it again (or All days ✕) for every day.
-/// - Right (open Duo) / below (narrow): "Coming up · Still to pay": Late, Next 7 days and Later
-///   in the month, each row with its coin, day and weekday, name, amount and a Pay hold button;
-///   the paid ones fold into one row of coins that opens them (each with a tick to undo);
-///   "+ Add a bill". A picked day shows its total, its charges (paid ones with the tick) and,
-///   on a payday, the salaries coming in.
-/// - A charge (tap its row): its coin, name and amount, late pill, chips (date, how often,
-///   the account it's paid from, category, a subscription's year), Hold to pay (tap Paid to
-///   undo), the last 3 months, Edit (the bill form), Manage (a subscription: Subscriptions),
-///   Delete (confirmed). Open Duo: on the right with "‹ All bills"; folded and upright: its own
-///   page with Back. Touch and hold a row for Edit, Mark paid / unpaid and Delete.
+///   spending calendar, `Route.spending`); the tapped day (Fix28Bill, `CalendarDayStrip`: today
+///   until a day is tapped, `router.billDay`) with its charges as buttons and, on a payday, the
+///   salaries coming in; then the calendar (`BillCalendar`): one coin a day, bigger when more
+///   goes out, a week column with the heaviest week ahead in amber.
+/// - Under it, the list: Late, Next 7 days and Later in the month, each row with its coin, day
+///   and weekday, name, amount and a Pay hold button; the paid ones fold into one row of coins
+///   that opens them (each with a tick to undo); "+ Add a bill".
+/// - A charge (tap its row, or it above the calendar): its coin, name and amount, late pill,
+///   chips (date, how often, the account it's paid from, category, a subscription's year), Hold
+///   to pay (tap Paid to undo), the last 3 months, Edit (the bill form; a weekly or yearly
+///   subscription: the subscription form), Manage (a subscription: its page in Subscriptions),
+///   Delete (confirmed). Touch and hold a row for Edit, Mark paid / unpaid and Delete.
+/// Open Duo (Fix28Bill): the calendar and the list on the left up to the hinge, the picked
+/// charge on the right (the next one to pay until one is picked; tapping a day picks its first
+/// charge). Folded and upright: one column; a charge opens on its own page (`Route.billItem`,
+/// this view with `item` set, "Bills" over its name), so there's one Back: the rail's when
+/// folded, beside the title upright. Unfolded there, the two panes show with that charge picked;
+/// deleted (here or on the other phone), the page goes back to Bills.
 /// Subscriptions are bills with `sub`: weekly ones charge every 7 days from `anchor`, yearly
 /// ones once a year on it, monthly ones on `day`; paused ones (and loans paid off) show only
 /// charges already paid; nothing after `stopAfter`. A weekly charge's payment is its own entry
@@ -25,19 +30,28 @@ import SwiftUI
 /// and yearly charges use `paid["yyyy-MM"]` and `store.togglePaid` as before.
 @MainActor
 struct BillsView: View {
+    /// `Route.billItem`: this charge on its own page (folded and upright): a charge's id
+    /// ("<bill id>|<yyyy-MM-dd>") or a bill's id (its next charge to pay). nil: the list.
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
     @Environment(\.barInset) private var barInset
     @Environment(\.railShown) private var railShown
     @Environment(\.accessibilityReduceMotion) private var reduce
-    /// The charge whose details show (`BillCharge.id`), nil: the list.
+    /// Open Duo: the charge whose details show (`BillCharge.id`, or a bill's id); nil: the next
+    /// one to pay.
     @State private var selected: String?
     @State private var deleting: Bill?
-    /// Folded and upright: the charge's details are open in place of the page.
-    @State private var narrowOpen = false
+    /// A weekly or yearly subscription's form (the bill form only knows every month).
+    @State private var subEditing: SubEdit?
     /// The paid ones are unfolded under their row of coins.
     @State private var showPaid = false
+
+    init(item: String? = nil) {
+        self.item = item
+        _selected = State(initialValue: item)
+    }
 
     private var wide: Bool { router.isWide && !halfPane }
     /// Folded (rail on the right): 16 left, 8 before the rail.
@@ -52,26 +66,43 @@ struct BillsView: View {
     private static let pill = GlowStyle(compact: true, height: 44, fontSize: 14, hPad: 16)
 
     var body: some View {
-        Group {
-            if let L = store.ledger() {
-                page(L, BillsMonth(L))
-            }
-        }
-        .pageBackground()
-        .foregroundStyle(Tok.text)
-        .toolbar(.hidden, for: .navigationBar)
-        .confirmationDialog("Delete \(deleting?.name ?? "this bill")?",
-                            isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-                            titleVisibility: .visible, presenting: deleting) { b in
-            Button("Delete", role: .destructive) {
-                if selected?.hasPrefix(b.id + "|") == true {
-                    selected = nil
-                    narrowOpen = false
+        if let L = store.ledger() {
+            let M = BillsMonth(L)
+            // This charge's page while its bill is gone (folded or upright): back to Bills.
+            let gone: Bool = !wide && item != nil && itemCharge(M) == nil
+            // A ZStack (not a Group) so the dialog and the sheet sit on one view that stays put
+            // when the page switches between the charge's page and the panes (folding, unfolding).
+            ZStack {
+                if item != nil && !wide, let c = itemCharge(M) {
+                    ItemPage(cap: router.titleUnder(.billItem(item ?? ""), or: "Bills"), title: c.bill.name) {
+                        details(c, L, M)
+                    }
+                } else {
+                    page(L, M)
+                        .pageBackground()
+                        .foregroundStyle(Tok.text)
+                        .toolbar(.hidden, for: .navigationBar)
                 }
-                store.deleteBill(b.id)
             }
-        } message: { _ in
-            Text("Payments already logged stay in Activity.")
+            .confirmationDialog("Delete \(deleting?.name ?? "this bill")?",
+                                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+                                titleVisibility: .visible, presenting: deleting) { b in
+                Button("Delete", role: .destructive) {
+                    if selected == b.id || selected?.hasPrefix(b.id + "|") == true { selected = nil }
+                    store.deleteBill(b.id)
+                }
+            } message: { _ in
+                Text("Payments already logged stay in Activity.")
+            }
+            .sheet(item: $subEditing) { e in SubEditSheet(editing: e.bill) }
+            .onAppear { if gone { leaveItem() } }
+            .onChange(of: gone) { _, now in
+                if now { leaveItem() }
+            }
+        } else {
+            Color.clear
+                .pageBackground()
+                .toolbar(.hidden, for: .navigationBar)
         }
     }
 
@@ -79,9 +110,6 @@ struct BillsView: View {
     private func page(_ L: Ledger, _ M: BillsMonth) -> some View {
         if wide {
             wideBody(L, M)
-        } else if narrowOpen, let c = M.charge(selected) {
-            narrowDetail(c, L, M)
-                .transition(.opacity)
         } else {
             narrowBody(L, M)
         }
@@ -89,8 +117,9 @@ struct BillsView: View {
 
     // MARK: Layouts
 
-    /// Bill8Duo: the calendar pane up to the hinge (18 top, 20 left, 14 right, 24 bottom), the
-    /// list or details pane to the rail (18 top, 14 left, 12 right), each scrolling on its own.
+    /// Fix28Bill open Duo: the calendar and the list up to the hinge (18 top, 20 left, 14 right,
+    /// 24 bottom), the picked charge to the rail (18 top, 14 left, 12 right), each scrolling on
+    /// its own.
     private func wideBody(_ L: Ledger, _ M: BillsMonth) -> some View {
         GeometryReader { g in
             // The left pane ends on the hinge: half the whole screen, minus the leading inset.
@@ -98,9 +127,13 @@ struct BillsView: View {
             let left: CGFloat = max(280, min(g.size.width - 280, total / 2 - g.safeAreaInsets.leading))
             HStack(alignment: .top, spacing: 0) {
                 ScrollView {
-                    calendarColumn(L, M)
-                        .padding(.top, 18).padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 24)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 0) {
+                        calendarColumn(L, M)
+                            .padding(.bottom, 12)
+                        list(L, M)
+                    }
+                    .padding(.top, 18).padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollIndicators(.hidden)
                 .frame(width: left)
@@ -137,36 +170,10 @@ struct BillsView: View {
         .scrollIndicators(.hidden)
     }
 
-    /// Folded and upright: one charge on its own page, Back (50pt) beside "Bill · Internet"
-    /// (24pt), 14 below.
-    private func narrowDetail(_ c: BillCharge, _ L: Ledger, _ M: BillsMonth) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 12) {
-                    backButton("Back to Bills", hint: "Shows every bill again") { close() }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Cap(c.bill.sub ? "Subscription" : "Bill")
-                        Text(c.bill.name).font(.geist(24, .semibold)).tracking(em: -0.02, size: 24)
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 14)
-                details(c, L, M)
-            }
-            .padding(.top, 18)
-            .padding(.leading, tight ? 16 : 18)
-            .padding(.trailing, tight ? 8 : 18)
-            .padding(.bottom, (tight ? 24 : 20) + barInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollIndicators(.hidden)
-    }
-
     // MARK: Calendar side
 
-    /// The page head, the summary and the calendar, 12 apart.
+    /// The page head, the Bills | Spending switch, the summary, the tapped day and the calendar,
+    /// 12 apart.
     private func calendarColumn(_ L: Ledger, _ M: BillsMonth) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             head(L)
@@ -179,9 +186,10 @@ struct BillsView: View {
             } else {
                 summaryCard(L, M).rise(0)
             }
-            BillCalendar(days: calendarDays(L, M), todayIso: L.todayIso, picked: pickedDay(L), sizes: sizes,
+            if !L.bills.isEmpty { dayStrip(L, M) }
+            BillCalendar(days: calendarDays(L, M), todayIso: L.todayIso, picked: shownDay(L), sizes: sizes,
                          money: L.money) { d in
-                pickDay(d)
+                pickDay(d, L, M)
             }
             .rise(1)
         }
@@ -292,27 +300,68 @@ struct BillsView: View {
                                 past: iso < L.todayIso, payday: payday, aria: aria)
     }
 
+    // MARK: The tapped day
+
+    /// Fix28Bill ".dstp": the day shown above the calendar (today until one is tapped), its
+    /// charges as buttons (the open Duo rings the one on the right) and, on a payday, the
+    /// salaries; "Nothing due" when nothing goes out.
+    private func dayStrip(_ L: Ledger, _ M: BillsMonth) -> some View {
+        let iso: String = shownIso(L)
+        let list: [BillCharge] = M.byDay[iso] ?? []
+        let pay: [Income] = incomes(on: iso, L)
+        let on: String? = wide ? current(M)?.id : nil
+        var items: [CalendarDayStrip.Item] = list.map { stripItem($0, on: on, L) }
+        if !pay.isEmpty { items.append(salaryItem(pay, L)) }
+        let d: Int = Int(iso.suffix(2)) ?? 1
+        let wd: Int = DateKit.cal.component(.weekday, from: DateKit.date(iso)) - 1
+        let weekday: String = DateKit.weekdays[max(0, min(6, wd))]
+        return CalendarDayStrip(weekday: weekday, day: d, aria: dayAria(iso, L), items: items,
+                                empty: "Nothing due") { id in
+            openCharge(id)
+        }
+    }
+
+    /// "Friday, December 18, today"
+    private func dayAria(_ iso: String, _ L: Ledger) -> String {
+        let d: Int = Int(iso.suffix(2)) ?? 1
+        var out: String = HeatLook.weekdayName(iso) + ", " + DateKit.monthName(String(iso.prefix(7))) + " \(d)"
+        if iso == L.todayIso { out += ", today" }
+        return out
+    }
+
+    private func stripItem(_ c: BillCharge, on: String?, _ L: Ledger) -> CalendarDayStrip.Item {
+        var aria: String = "\(c.bill.name), \(L.money.f(c.amt))"
+        aria += c.late ? ", late" : (c.paid ? ", paid" : ", due")
+        if c.bill.sub { aria += ", subscription" }
+        let hint: String = wide ? "Shows it on the right" : "Opens its page"
+        return CalendarDayStrip.Item(id: c.id, emoji: c.icon, look: c.look, square: c.bill.sub, name: c.bill.name,
+                                     amount: L.money.num(c.amt), aria: aria, hint: hint, selected: c.id == on)
+    }
+
+    /// The pay landing that day: it reads out, there's no page for it.
+    private func salaryItem(_ pay: [Income], _ L: Ledger) -> CalendarDayStrip.Item {
+        var names: [String] = []
+        for p in pay where !names.contains(L.name(p.who)) { names.append(L.name(p.who)) }
+        let total: Double = pay.reduce(0.0) { $0 + $1.amt }
+        let title: String = pay.count > 1 ? "Salaries in" : "Salary in"
+        let aria: String = "\(title), \(L.money.f(total)), " + names.joined(separator: " and ")
+        return CalendarDayStrip.Item(id: "pay", emoji: "💰", look: .payday, name: title,
+                                     amount: "+" + L.money.num(total), aria: aria, hint: nil)
+    }
+
     // MARK: List side
 
-    /// Open Duo: the right pane's title (12pt caption over 22pt), then the list or one charge.
+    /// Open Duo: the right pane's title (12pt caption over 22pt), then the picked charge (the
+    /// next one to pay until one is picked).
     @ViewBuilder
     private func rightPane(_ L: Ledger, _ M: BillsMonth) -> some View {
-        let item: BillCharge? = M.charge(selected)
         VStack(alignment: .leading, spacing: 0) {
-            if let item {
-                paneTitle(cap: item.bill.sub ? "Subscription" : "Bill", title: item.bill.name)
-                Button { close() } label: { Text("‹ All bills") }
-                    .buttonStyle(GlowStyle(compact: true, height: 40, fontSize: 13, hPad: 14))
-                    .accessibilityLabel("All bills")
-                    .accessibilityHint("Shows the list again")
-                    .padding(.bottom, 12)
-                details(item, L, M)
-            } else if let day = pickedIso(L) {
-                paneTitle(cap: "Day", title: DateKit.dayLabel(day))
-                list(L, M)
+            if let c = current(M) {
+                paneTitle(cap: c.bill.sub ? "Subscription" : "Bill", title: c.bill.name)
+                details(c, L, M)
             } else {
-                paneTitle(cap: "Coming up", title: "Still to pay")
-                list(L, M)
+                paneTitle(cap: "Bills", title: L.monthName)
+                softCard(L.bills.isEmpty ? "Add a bill and its details show here." : "Nothing goes out in \(L.monthName).")
             }
         }
     }
@@ -328,14 +377,10 @@ struct BillsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The month's charges grouped, or the picked day's; then "+ Add a bill".
+    /// The month's charges grouped; then "+ Add a bill".
     @ViewBuilder
     private func list(_ L: Ledger, _ M: BillsMonth) -> some View {
-        if let day = pickedIso(L) {
-            dayList(day, L, M)
-        } else {
-            monthList(L, M)
-        }
+        monthList(L, M)
         Button { router.form = .bill(nil) } label: { Text("＋ Add a bill") }
             .buttonStyle(GlowStyle(compact: true, full: true, height: 48, fontSize: 15))
             .accessibilityLabel("Add a bill")
@@ -348,9 +393,11 @@ struct BillsView: View {
         let soon: [BillCharge] = unpaid.filter { !$0.late && L.daysUntil($0.iso) <= 7 }
         let later: [BillCharge] = unpaid.filter { !$0.late && L.daysUntil($0.iso) > 7 }
         let paid: [BillCharge] = M.charges.filter { $0.paid }
-        group("⚠️", "Late", late, L)
-        group("⏳", "Next 7 days", soon, L)
-        group("🗓️", "Later in \(L.monthName)", later, L)
+        // Open Duo: the row whose details are on the right is ringed.
+        let on: String? = wide ? current(M)?.id : nil
+        group("⚠️", "Late", late, on, L)
+        group("⏳", "Next 7 days", soon, on, L)
+        group("🗓️", "Later in \(L.monthName)", later, on, L)
         if unpaid.isEmpty && !L.bills.isEmpty {
             softCard(paid.isEmpty ? "Nothing to pay in \(L.monthName)." : "Everything for \(L.monthName) is paid.")
                 .padding(.top, 4)
@@ -358,7 +405,7 @@ struct BillsView: View {
         if !paid.isEmpty {
             paidRow(paid, L)
             if showPaid {
-                rowsCard(paid, L)
+                rowsCard(paid, on, L)
                     .transition(.opacity)
             }
         }
@@ -366,59 +413,11 @@ struct BillsView: View {
 
     /// ".lay" (11pt medium caps, 16 above, 10 below) and its card of rows.
     @ViewBuilder
-    private func group(_ icon: String, _ title: String, _ rows: [BillCharge], _ L: Ledger) -> some View {
+    private func group(_ icon: String, _ title: String, _ rows: [BillCharge], _ on: String?, _ L: Ledger) -> some View {
         if !rows.isEmpty {
             BillsLay(icon: icon, title: title, sum: L.money.f(rows.reduce(0.0) { $0 + $1.amt }))
-            rowsCard(rows, L)
+            rowsCard(rows, on, L)
         }
-    }
-
-    /// A picked day: its total ("Fri 18 Dec · In 6d"), the salaries on a payday, its charges.
-    @ViewBuilder
-    private func dayList(_ iso: String, _ L: Ledger, _ M: BillsMonth) -> some View {
-        let list: [BillCharge] = M.byDay[iso] ?? []
-        let pay: [Income] = incomes(on: iso, L)
-        dayHead(iso, list, pay, L)
-            .padding(.bottom, 12)
-        if !pay.isEmpty {
-            salaries(pay, L)
-                .padding(.bottom, 12)
-        }
-        if !list.isEmpty {
-            rowsCard(list, L)
-        } else if pay.isEmpty {
-            softCard("Nothing goes out on \(DateKit.dayLabel(iso)).")
-        }
-    }
-
-    /// ".card" 14 × 16: the caption "Fri 18 Dec · In 6d" over the day's total (30pt), and the
-    /// 44pt "All days ✕" pill.
-    private func dayHead(_ iso: String, _ list: [BillCharge], _ pay: [Income], _ L: Ledger) -> some View {
-        let out: Double = list.reduce(0.0) { $0 + $1.amt }
-        let inc: Double = pay.reduce(0.0) { $0 + $1.amt }
-        let big: String = (list.isEmpty && inc > 0) ? "+" + L.money.f(inc) : L.money.f(out)
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Cap(DateKit.dayLabel(iso) + " · " + when(iso, L))
-                Text(big).font(.geist(30, .semibold)).tracking(em: -0.02, size: 30)
-                    .lineBox(1.1, size: 30)
-                    .lineLimit(1).minimumScaleFactor(0.6)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            Button { clearDay() } label: { Text("All days ✕") }
-                .buttonStyle(GlowStyle(compact: true, height: 44, fontSize: 14, hPad: 14))
-                .accessibilityLabel("All days")
-                .accessibilityHint("Shows every day again")
-        }
-        .glassCard(vertical: 14, horizontal: 16)
-    }
-
-    /// "Today", "3d ago", "In 6d".
-    private func when(_ iso: String, _ L: Ledger) -> String {
-        let n = L.daysUntil(iso)
-        if n == 0 { return "Today" }
-        return n < 0 ? "\(-n)d ago" : "In \(n)d"
     }
 
     /// The pay landing on a day (each income on its day, the last day of a short month).
@@ -426,22 +425,6 @@ struct BillsView: View {
         let d = Int(iso.suffix(2)) ?? 0
         let dim = DateKit.daysIn(String(iso.prefix(7)))
         return L.household.incomes.filter { $0.amt > 0 && min($0.day, dim) == d }
-    }
-
-    /// A payday: the 40pt mint coin, "Salaries in" (15pt) over the names (13pt).
-    private func salaries(_ pay: [Income], _ L: Ledger) -> some View {
-        var names: [String] = []
-        for p in pay where !names.contains(L.name(p.who)) { names.append(L.name(p.who)) }
-        return HStack(spacing: 12) {
-            BillCalendar.Coin(look: .payday, size: 40, emoji: "💰", emojiSize: 20)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(pay.count > 1 ? "Salaries in" : "Salary in").font(.geist(15, .medium))
-                Text(names.joined(separator: " and ")).font(.geist(13, .medium)).foregroundStyle(Tok.sub)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .glassCard(vertical: 14, horizontal: 16)
-        .accessibilityElement(children: .combine)
     }
 
     private func softCard(_ text: String) -> some View {
@@ -452,10 +435,10 @@ struct BillsView: View {
     }
 
     /// ".card" 2 × 14 (12 on the right): the rows, a hairline between them.
-    private func rowsCard(_ rows: [BillCharge], _ L: Ledger) -> some View {
+    private func rowsCard(_ rows: [BillCharge], _ on: String?, _ L: Ledger) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { k, c in
-                row(c, first: k == 0, L)
+                row(c, first: k == 0, on: c.id == on, L)
             }
         }
         .padding(.vertical, 2).padding(.leading, 14).padding(.trailing, 12)
@@ -467,14 +450,14 @@ struct BillsView: View {
     /// ".brow8" (8pt above and below): the 34pt coin (36 folded and upright), the day (15pt
     /// semibold) over its weekday (10pt caps), the name (15pt medium) over the amount (13pt),
     /// 10 apart; then Pay (hold, 44 × 76) or, when paid, the 44pt tick that undoes it.
-    private func row(_ c: BillCharge, first: Bool, _ L: Ledger) -> some View {
+    private func row(_ c: BillCharge, first: Bool, on: Bool, _ L: Ledger) -> some View {
         let amount: String = L.money.f(c.amt)
         var aria: String = "\(c.bill.name), \(c.weekday) \(c.day), \(amount)"
         if c.late { aria += ", late" } else if c.paid { aria += ", paid" }
         if c.bill.sub { aria += ", subscription" }
-        let on: Bool = wide && selected == c.id
+        let hint: String = wide ? "Shows it on the right. Touch and hold for more" : "Opens its page. Touch and hold for more"
         return HStack(spacing: 10) {
-            Button { open(c) } label: {
+            Button { openCharge(c.id) } label: {
                 HStack(spacing: 10) {
                     BillCalendar.Coin(look: c.look, square: c.bill.sub, size: wide ? 34 : 36, emoji: c.icon)
                     VStack(spacing: 0) {
@@ -499,7 +482,7 @@ struct BillsView: View {
             .buttonStyle(PressStyle(scale: 0.98))
             .accessibilityLabel(aria)
             .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityHint(on ? "Shows the list again. Touch and hold for more" : "Opens its details. Touch and hold for more")
+            .accessibilityHint(hint)
             .contextMenu { menu(c, L) }
             if c.paid {
                 undoButton(c, L)
@@ -519,7 +502,7 @@ struct BillsView: View {
 
     @ViewBuilder
     private func menu(_ c: BillCharge, _ L: Ledger) -> some View {
-        Button { router.form = .bill(c.bill) } label: { Label("Edit", systemImage: "pencil") }
+        Button { edit(c.bill) } label: { Label("Edit", systemImage: "pencil") }
         Button { pay(c, L) } label: {
             Label(c.paid ? "Mark unpaid" : "Mark paid", systemImage: c.paid ? "arrow.uturn.backward" : "checkmark")
         }
@@ -717,11 +700,11 @@ struct BillsView: View {
     private func actions(_ c: BillCharge) -> some View {
         let b: Bill = c.bill
         return BillCalendar.Flow(spacing: 8, lineSpacing: 8) {
-            Button { router.form = .bill(b) } label: { Text("✏️ Edit") }
+            Button { edit(b) } label: { Text("✏️ Edit") }
                 .buttonStyle(BillsView.pill)
                 .accessibilityLabel("Edit")
             if b.sub {
-                Button { router.open(.subs) } label: { Text("🔁 Manage") }
+                Button { withAnimation(Motion.pick(reduce)) { router.open(.subItem(b.id)) } } label: { Text("🔁 Manage") }
                     .buttonStyle(BillsView.pill)
                     .accessibilityLabel("Manage in Subscriptions")
             }
@@ -733,45 +716,70 @@ struct BillsView: View {
 
     // MARK: Actions
 
-    /// The picked day, if it's in this budget month.
-    private func pickedDay(_ L: Ledger) -> Int? {
-        guard let d = router.billDay, L.period.date(forDay: d) != nil else { return nil }
-        return d
+    /// The day shown above the calendar: the one tapped (in this budget month), else today.
+    private func shownIso(_ L: Ledger) -> String {
+        router.billDay.flatMap { L.period.date(forDay: $0) } ?? L.todayIso
     }
 
-    private func pickedIso(_ L: Ledger) -> String? {
-        router.billDay.flatMap { L.period.date(forDay: $0) }
+    private func shownDay(_ L: Ledger) -> Int? {
+        Int(shownIso(L).suffix(2))
     }
 
-    /// A day: show only its charges; the picked day again: every day.
-    private func pickDay(_ d: Int) {
+    /// A day: shown above the calendar. Open Duo: its first charge on the right too.
+    private func pickDay(_ d: Int, _ L: Ledger, _ M: BillsMonth) {
+        let iso: String? = L.period.date(forDay: d)
+        let list: [BillCharge] = iso.flatMap { M.byDay[$0] } ?? []
         withAnimation(Motion.pick(reduce, Motion.quick)) {
-            router.billDay = router.billDay == d ? nil : d
-            selected = nil
-            narrowOpen = false
+            router.billDay = d
+            if wide, let c = list.first { selected = c.id }
+        }
+        guard let iso else { return }
+        let what: String = list.isEmpty ? "nothing due" : list.map { $0.bill.name }.joined(separator: ", ")
+        AccessibilityNotification.Announcement("\(dayAria(iso, L)): \(what), above the calendar").post()
+    }
+
+    /// Open Duo: the charge on the right. Folded and upright: its own page.
+    private func openCharge(_ id: String) {
+        if wide {
+            withAnimation(Motion.pick(reduce, Motion.quick)) { selected = id }
+        } else {
+            withAnimation(Motion.pick(reduce)) { router.open(.billItem(id)) }
         }
     }
 
-    private func clearDay() {
-        withAnimation(Motion.pick(reduce, Motion.quick)) { router.billDay = nil }
+    /// Open Duo: the picked charge; nothing picked (or it's since gone): the next one to pay, else
+    /// the month's first.
+    private func current(_ M: BillsMonth) -> BillCharge? {
+        if let c = resolve(selected, M) { return c }
+        return M.charges.first { !$0.paid } ?? M.charges.first
     }
 
-    /// Open Duo: the charge on the right (again: the list). Folded: its own page.
-    private func open(_ c: BillCharge) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
-            if wide {
-                selected = selected == c.id ? nil : c.id
-            } else {
-                selected = c.id
-                narrowOpen = true
-            }
-        }
+    /// The charge this page was opened on (`Route.billItem`), while its bill has one this month.
+    private func itemCharge(_ M: BillsMonth) -> BillCharge? {
+        resolve(item, M)
     }
 
-    private func close() {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
-            selected = nil
-            narrowOpen = false
+    /// A charge's id, or a bill's id: that bill's next charge to pay, else its first this month.
+    private func resolve(_ id: String?, _ M: BillsMonth) -> BillCharge? {
+        guard let id, !id.isEmpty else { return nil }
+        if let c = M.charge(id) { return c }
+        let bid: String = id.split(separator: "|").first.map(String.init) ?? id
+        let mine: [BillCharge] = M.charges.filter { $0.bill.id == bid }
+        return mine.first { !$0.paid } ?? mine.first
+    }
+
+    /// Off this charge's page, once (only when it's the page on top).
+    private func leaveItem() {
+        if let item, router.path.last == Route.billItem(item) { router.back() }
+    }
+
+    /// Quick fix 2: a weekly or yearly subscription edits in the subscription form (Week, Month,
+    /// Year and its next charge); bills and monthly ones in the bill form.
+    private func edit(_ b: Bill) {
+        if b.sub && BillsChargeDays.cycle(b) != "month" {
+            subEditing = SubEdit(bill: b)
+        } else {
+            router.form = .bill(b)
         }
     }
 
@@ -818,6 +826,15 @@ struct BillsView: View {
         .buttonStyle(PressStyle(scale: 0.94))
         .accessibilityLabel(label)
         .accessibilityHint(hint)
+    }
+}
+
+extension Router {
+    /// The page Back returns to from the item page `r` (the caption over its title, "Back to …"):
+    /// the page under it in this tab's stack, else the tab; `fallback` when `r` isn't in it.
+    func titleUnder(_ r: Route, or fallback: String) -> String {
+        guard let i = path.lastIndex(of: r) else { return fallback }
+        return i > 0 ? path[i - 1].title : tab.rawValue
     }
 }
 

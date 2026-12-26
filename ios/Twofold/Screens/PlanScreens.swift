@@ -4,17 +4,23 @@ import UIKit
 // MARK: Plan ahead (tab)
 
 /// Plan ahead (Plan7Duo, Plan7Fold, Plan7Up): a look ahead.
-/// - Coming up: what goes out and comes in, grouped by week (This week, Next week, Week after,
-///   Later), over the next 3 weeks or through the end of the month after next, with the total
-///   going out. Bills, loan installments, card statements, the payoff plan's extra, salaries,
-///   the lowest balance, goals that fall due and planned buys (in their month). A bill row
-///   opens Bills (a subscription opens Subscriptions); a debt row opens Debts.
-/// - The debt line (debt-free date, what's left, the monthly amount, cards and loans): opens
-///   Debts under More. Then two tiles: Bills (a coin per bill this month, what's still to go)
-///   and Subscriptions (each one's share of the monthly total), each opening its page.
+/// - The 30-day forecast (Fix28Plan): the lowest balance and its day against the cushion, the
+///   line, a coin per payment. Folded and upright: first, under the title; open Duo: at the top
+///   of the right column.
+/// - Coming up: the money that moves, grouped by week (This week, Next week, Week after, Later),
+///   over the next 3 weeks or through the end of the month after next, with the total going
+///   out: the same payments the forecast counts (`MoneyAhead`): bills, subscriptions (yearly
+///   ones in their renewal month, paused ones never), loans, card statements, the rent, parents'
+///   and studio cheques, the payoff plan's extra and pay. A bill row opens Bills (a
+///   subscription opens Subscriptions); a debt row opens Debts; a cheque the rent jar or Studio
+///   cheques.
+/// - Debt-free: both dates, 🏁 Normal end and ⚡ Faster, from the same plans as Debts, with
+///   what's left, the monthly amount, cards and loans: opens Debts under More. Then two
+///   tiles: Bills (a coin per bill this month, what's still to go) and Subscriptions (each
+///   one's share of the monthly total), each opening its page.
 /// - Cash, goals and buys: goals and trips as picture cards (Add 500 with the burst, Log
-///   spending), the next 30 days with the cushion dashed, then Planned buys: the month bar
-///   (bills, budget, each buy's set-aside and what's left), a row per buy (icon, NEED or WANT,
+///   spending), then Planned buys: the month bar (bills, budget, each buy's set-aside and
+///   what's left), a row per buy (icon, NEED or WANT,
 ///   saved so far, the monthly set-aside and its month) and Plan a buy. A buy opens its sheet.
 ///   Under them: the Wait list (Wait26, things not bought yet, waiting a few days) and Studio
 ///   cheques, each a link card opening its page.
@@ -124,7 +130,7 @@ struct PlanAheadView: View {
         let tight = railShown || halfPane
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                comingColumn(L, fc)
+                comingColumn(L, fc, forecast: true)
                 lookingColumn(L, fc, header: false).padding(.top, 12)
             }
             .padding(.top, 18)
@@ -138,13 +144,18 @@ struct PlanAheadView: View {
 
     // MARK: Coming up (left column)
 
+    /// Folded and upright put the forecast first, under the title (Fix28Plan); the open Duo has
+    /// it at the top of the right column.
     @ViewBuilder
-    private func comingColumn(_ L: Ledger, _ fc: Ledger.Forecast) -> some View {
+    private func comingColumn(_ L: Ledger, _ fc: Ledger.Forecast, forecast: Bool = false) -> some View {
         let end = PlanAhead.end(L, range)
         let items = PlanAhead.items(L, fc, through: end)
         let weeks = PlanAhead.weeks(L, items)
         let out: Double = items.filter { $0.amt < 0 }.reduce(0.0) { $0 - $1.amt }
         PlanHead(cap: capLine(L), title: "Plan ahead", size: 28, sync: true)
+        if forecast {
+            PlanForecastCard(L: L, fc: fc).rise(0)
+        }
         PlanLay(title: "Coming up") {
             PlanLayText("\(L.money.f(out)) going out")
                 .contentTransition(.numericText())
@@ -199,36 +210,67 @@ struct PlanAheadView: View {
     }
 
     /// Bills open Bills (subscriptions open Subscriptions); loans, cards and the payoff plan
-    /// open Debts. Pay, the lowest balance, goals and buys are notes.
+    /// open Debts; the rent and parents' cheques open the rent jar, the studio cheques their
+    /// page. Pay is a note.
     private func opener(_ r: PlanItem) -> (() -> Void)? {
         switch r.kind {
         case .bill:
             if r.sub { return { router.openSubs() } }
             return { router.openBills() }
         case .debt: return { router.openDebts() }
-        default: return nil
+        case .cheque:
+            if r.source == .studio { return { router.open(.studio) } }
+            return { router.open(.rentJar) }
+        case .income: return nil
         }
     }
 
-    /// "Debt-free by Mar 2029" over "AED 92,860 left · AED 3,758 a month · 3 cards · 2 loans",
-    /// "Debts" and the chevron: opens Debts under More.
+    /// "💳 Debt-free" and the chevron, then both dates side by side from the same plans as Debts
+    /// (Fix28Plan): "🏁 Normal end" (`payoffNormal`) and "⚡ Faster" (`payoffFaster`, in the lime).
+    /// Not on the board, kept from before: what's left, the monthly amount and the counts, under
+    /// the title. Opens Debts under More.
     private func debtLine(_ L: Ledger) -> some View {
         let debts = L.allDebts
         let none = debts.isEmpty
         let owed: Double = debts.reduce(0.0) { $0 + $1.balance }
         let monthly: Double = L.debtMonthly + L.extraPayment
-        let free = L.debtFreeLabel
-        let stuck = !none && free == "Not at this rate"
-        let title: String = none ? "No debts" : stuck ? "Not debt-free at this rate" : "Debt-free by \(free)"
+        let normal: String = L.debtFreeLabel
+        let faster: String = L.debtFreeFasterLabel
         let counts = PlanAhead.debtCounts(L)
         let money = "\(L.money.f(owed)) left · \(L.money.f(monthly)) a month"
         let sub: String = none ? (counts.isEmpty ? "Nothing owed" : "Nothing owed · " + counts)
             : (counts.isEmpty ? money : money + " · " + counts)
-        let what: String = none ? "nothing owed" : stuck ? "not debt-free at this rate" : "debt-free by \(free)"
-        let aria: String = none ? "Debts, \(what). Opens Debts in More"
-            : "Debts, \(what), \(L.money.f(owed)) left, \(L.money.f(monthly)) a month. Opens Debts in More"
-        return PlanLinkCard(icon: "💳", title: title, sub: sub, label: "Debts", titleColor: stuck ? Tok.hot : Tok.text,
-                            aria: aria, hint: "Opens Debts") { router.openDebts() }
+        let aria: String = none ? "Debt-free, nothing owed. Opens Debts in More"
+            : "Debt-free: normal end \(normal), faster \(faster). \(L.money.f(owed)) left, \(L.money.f(monthly)) a month. Opens Debts in More"
+        return Button { router.openDebts() } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    Text("💳 Debt-free").font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    LineGlyph(name: "chevron.right", size: 18, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
+                }
+                Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 3)
+                if !none {
+                    HStack(alignment: .top, spacing: 12) {
+                        PlanDebtDate(label: "🏁 Normal end", value: normal,
+                                     color: normal == "Not at this rate" ? Tok.hot : Tok.text)
+                        PlanDebtDate(label: "⚡ Faster", value: faster,
+                                     color: faster == "Not at this rate" ? Tok.hot : PayoffLook.fast)
+                    }
+                    .padding(.top, 10)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .glassCard(vertical: 16, horizontal: 18)
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint("Opens Debts")
+        .accessibilityAddTraits(.isButton)
     }
 
     /// Two tiles side by side (10 apart, the same height): Bills and Subscriptions.
@@ -246,9 +288,9 @@ struct PlanAheadView: View {
     private func lookingColumn(_ L: Ledger, _ fc: Ledger.Forecast, header: Bool) -> some View {
         if header {
             PlanHead(cap: "Looking ahead", title: "Cash, goals and buys", size: 22)
+            PlanForecastCard(L: L, fc: fc).rise(0)
         }
         forYouTwo(L)
-        PlanForecastCard(L: L, fc: fc).padding(.top, 12).rise(3)
         PlanBuysCard(L: L, open: openBuy).padding(.top, 12).rise(4)
         waitLine(L).padding(.top, 12).rise(5)
         studioLine(L).padding(.top, 12).rise(6)
@@ -426,7 +468,7 @@ private struct PlanLayText: View {
 private enum PlanRange { case three, all }
 
 /// What a row is; also its order on a day.
-private enum PlanKind: Int { case debt = 0, bill, income, low, goal, buy }
+private enum PlanKind: Int { case debt = 0, bill, cheque, income }
 
 private struct PlanItem: Identifiable {
     let id: String
@@ -434,13 +476,15 @@ private struct PlanItem: Identifiable {
     let iso: String
     let name: String
     let note: String
-    /// Positive comes in, negative goes out, 0 has no amount (the lowest balance).
+    /// Positive comes in, negative goes out.
     let amt: Double
     let kind: PlanKind
-    /// The lowest balance below the cushion.
+    /// Overdue: the note in the warm red.
     var hot: Bool = false
     /// A subscription's charge: opens Subscriptions instead of Bills.
     var sub: Bool = false
+    /// What it is in the model (which page a cheque opens).
+    var source: AheadKind = .bill
 }
 
 private struct PlanWeek: Identifiable {
@@ -476,8 +520,11 @@ private struct PlanUpRow: View {
     }
 
     private var hint: String {
-        if item.kind == .bill { return item.sub ? "Opens Subscriptions" : "Opens Bills" }
-        return "Opens Debts"
+        switch item.kind {
+        case .bill: return item.sub ? "Opens Subscriptions" : "Opens Bills"
+        case .cheque: return item.source == .studio ? "Opens Studio cheques" : "Opens the rent jar"
+        default: return "Opens Debts"
+        }
     }
 
     /// Paper draws the rows that open a page in the link green (".paper a"); Night in white.
@@ -487,10 +534,8 @@ private struct PlanUpRow: View {
         switch item.kind {
         case .debt: return PlanInk.debtDot
         case .bill: return Tok.text
+        case .cheque: return PlanInk.chequeSlice
         case .income: return Tok.cap
-        case .low: return item.hot ? Tok.hot : Tok.cap
-        case .goal: return PlanInk.goalDot
-        case .buy: return PlanInk.buyDot
         }
     }
 
@@ -538,6 +583,22 @@ private struct PlanUpRow: View {
         .overlay(alignment: .top) {
             if !first { Rectangle().fill(PlanInk.upLine).frame(height: 1) }
         }
+    }
+}
+
+/// One of the debt-free dates (".ds"): its label (13, grey) over the month (22/600, -0.02em, 4 under).
+private struct PlanDebtDate: View {
+    var label: String
+    var value: String
+    var color: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.geist(13)).foregroundStyle(Tok.sub).lineLimit(1)
+            Text(value).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22).foregroundStyle(color)
+                .lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -663,25 +724,28 @@ private enum PlanAhead {
         return parts.joined(separator: " · ")
     }
 
-    /// Every row up to `end`, by date.
+    /// Every row up to `end`, by date: the money that moves, as the forecast counts it
+    /// (`MoneyAhead`): bills, subscriptions (yearly ones in their renewal month only, paused ones
+    /// never), loans, card statements, the cheques, the payoff plan's extra and pay. Goal targets,
+    /// planned buys and the lowest balance aren't money that moves (the forecast card shows the
+    /// lowest balance).
     static func items(_ L: Ledger, _ fc: Ledger.Forecast, through end: String) -> [PlanItem] {
-        let ms = months(L, through: end)
-        var out: [PlanItem] = []
-        out += bills(L, ms, end)
-        out += loans(L, end)
-        out += cards(L, end)
-        out += extra(L, ms, end)
-        out += pay(L, ms, end)
-        out += lowest(L, fc, end)
-        out += goals(L, end)
-        out += buys(L, end)
-        return out.sorted(by: before)
+        L.ahead(through: end).map(row)
     }
 
-    private static func before(_ a: PlanItem, _ b: PlanItem) -> Bool {
-        if a.iso != b.iso { return a.iso < b.iso }
-        if a.kind != b.kind { return a.kind.rawValue < b.kind.rawValue }
-        return a.name < b.name
+    private static func row(_ a: AheadItem) -> PlanItem {
+        let kind: PlanKind
+        if a.kind.isDebt {
+            kind = .debt
+        } else if a.kind.isCheque {
+            kind = .cheque
+        } else if a.kind == .pay {
+            kind = .income
+        } else {
+            kind = .bill
+        }
+        return PlanItem(id: a.id, iso: a.iso, name: a.name, note: a.note, amt: a.amt, kind: kind,
+                        hot: a.late, sub: a.kind == .sub, source: a.kind)
     }
 
     /// In 7-day blocks from today: This week, Next week, Week after, then Later.
@@ -694,197 +758,6 @@ private enum PlanAhead {
             } else {
                 out.append(PlanWeek(index: k, title: weekTitles[k], rows: [it]))
             }
-        }
-        return out
-    }
-
-    /// Unpaid bills on their day each month (this month's late ones today, "Overdue"). A bill
-    /// that shows a loan's installment is a debt row under the loan's name ("32 of 60").
-    private static func bills(_ L: Ledger, _ ms: [String], _ end: String) -> [PlanItem] {
-        var out: [PlanItem] = []
-        let today = L.todayIso
-        for b in L.bills where !L.billEnded(b) {
-            let loan: Debt? = b.debtId.flatMap { id in L.debts.first { $0.id == id } }
-            for m in ms where !(b.paid[m] ?? false) {
-                let due = day(m, b.day)
-                let late = due < today
-                if late && m != L.calendarYm { continue }
-                let at = late ? today : due
-                guard at <= end else { continue }
-                let id = "bill-\(b.id)-\(m)"
-                if let d = loan {
-                    let note = late ? "Overdue" : loanNote(L, d, month: m)
-                    out.append(PlanItem(id: id, iso: at, name: d.name, note: note, amt: -b.amt, kind: .debt))
-                } else {
-                    let note = late ? "Overdue" : (b.sub ? "Subscription" : "Bills")
-                    out.append(PlanItem(id: id, iso: at, name: b.name, note: note, amt: -b.amt, kind: .bill, sub: b.sub))
-                }
-            }
-        }
-        return out
-    }
-
-    /// "32 of 60": which installment falls in that month.
-    private static func loanNote(_ L: Ledger, _ d: Debt, month m: String) -> String {
-        let st = L.loanState(d)
-        guard let next = st.nextDue, let term = st.termMonths ?? d.termMonths, term > 0 else { return d.kindLabel }
-        let n = st.installmentsPaid + 1 + max(0, monthsBetween(String(next.prefix(7)), m))
-        return "\(min(n, term)) of \(term)"
-    }
-
-    /// Loans no bill shows: each installment from the next one on (a late one today).
-    private static func loans(_ L: Ledger, _ end: String) -> [PlanItem] {
-        var out: [PlanItem] = []
-        let today = L.todayIso
-        for d in L.activeLoans where L.loanBill(d) == nil {
-            let st = L.loanState(d)
-            guard let next = st.nextDue, st.installment > 0 else { continue }
-            let count = max(1, min(st.installmentsLeft, 4))
-            for j in 0..<count {
-                let first: String? = d.firstDue.flatMap { $0.count >= 10 ? $0 : nil }
-                let later: String = first.map { Loans.nthDue($0, st.installmentsPaid + j) } ?? Loans.nthDue(next, j)
-                let due: String = j == 0 ? next : later
-                let late = due < today
-                let at = late ? today : due
-                guard at <= end else { break }
-                let note = late ? "Overdue" : loanNote(L, d, month: String(due.prefix(7)))
-                out.append(PlanItem(id: "loan-\(d.id)-\(j)", iso: at, name: d.name, note: note,
-                                    amt: -st.installment, kind: .debt))
-            }
-        }
-        return out
-    }
-
-    /// Each card with something on it: its next statement due, for what's on the card.
-    private static func cards(_ L: Ledger, _ end: String) -> [PlanItem] {
-        var out: [PlanItem] = []
-        for a in L.cards {
-            let cs = L.cardState(a)
-            guard cs.owedOnCard >= 0.5, let due = cs.nextDue, due <= end else { continue }
-            out.append(PlanItem(id: "card-\(a.id)", iso: due, name: "\(a.name) statement", note: cardNote(L, a),
-                                amt: -cs.owedOnCard, kind: .debt))
-        }
-        return out
-    }
-
-    /// "Shared card ··0937", "Bashar ··5512".
-    private static func cardNote(_ L: Ledger, _ a: Account) -> String {
-        let owner: String = a.who == .joint ? "Shared card" : L.name(a.who)
-        guard let last = a.last4, !last.isEmpty else { return owner }
-        return owner + " ··" + last
-    }
-
-    /// The payoff plan's extra each month ("Debt payments · From your payoff plan"), on the
-    /// payment day of the debt it goes to first.
-    private static func extra(_ L: Ledger, _ ms: [String], _ end: String) -> [PlanItem] {
-        let amt = L.extraPayment
-        guard amt > 0, !L.allDebts.isEmpty else { return [] }
-        let d = extraDay(L)
-        var out: [PlanItem] = []
-        for m in ms {
-            let at = day(m, d)
-            guard at >= L.todayIso, at <= end else { continue }
-            out.append(PlanItem(id: "extra-\(m)", iso: at, name: "Debt payments", note: "From your payoff plan",
-                                amt: -amt, kind: .debt))
-        }
-        return out
-    }
-
-    /// The first debt in the payoff order (as `Ledger.debtPlan`): its payment day; else
-    /// payday; else the 1st.
-    private static func extraDay(_ L: Ledger) -> Int {
-        let snow = L.strategy == "snowball"
-        let ordered: [DebtLine] = L.allDebts.sorted { snow ? $0.balance < $1.balance : $0.apr > $1.apr }
-        if let id = ordered.first?.id, let d = dueDay(L, id) { return d }
-        return L.household.incomes.first(where: { $0.amt > 0 })?.day ?? 1
-    }
-
-    private static func dueDay(_ L: Ledger, _ id: String) -> Int? {
-        if let a = L.cards.first(where: { $0.id == id }) {
-            return a.dueDay.flatMap { $0 > 0 ? $0 : nil }
-        }
-        guard let d = L.debts.first(where: { $0.id == id }) else { return nil }
-        if Loans.isPlan(d) {
-            return L.cards.first(where: { $0.id == d.acct })?.dueDay.flatMap { $0 > 0 ? $0 : nil }
-        }
-        return L.loanState(d).nextDue.flatMap { Int($0.suffix(2)) }
-    }
-
-    /// Pay from tomorrow on, one row a day ("Salaries in · Bashar and Eman").
-    private static func pay(_ L: Ledger, _ ms: [String], _ end: String) -> [PlanItem] {
-        var byDay: [String: [Income]] = [:]
-        for inc in L.household.incomes where inc.amt > 0 {
-            for m in ms {
-                let at = day(m, inc.day)
-                if at > L.todayIso && at <= end { byDay[at, default: []].append(inc) }
-            }
-        }
-        return byDay.map { entry -> PlanItem in
-            let list = entry.value
-            var names: [String] = []
-            for inc in list where !names.contains(L.name(inc.who)) { names.append(L.name(inc.who)) }
-            let total: Double = list.reduce(0.0) { $0 + $1.amt }
-            let title = list.count > 1 ? "Salaries in" : "Salary in"
-            return PlanItem(id: "pay-\(entry.key)", iso: entry.key, name: title,
-                            note: names.joined(separator: " and "), amt: total, kind: .income)
-        }
-    }
-
-    /// The lowest point of the 30-day forecast (when it isn't today), against the cushion.
-    private static func lowest(_ L: Ledger, _ fc: Ledger.Forecast, _ end: String) -> [PlanItem] {
-        guard !L.accounts.isEmpty, let low = fc.series.min(), let k = fc.series.firstIndex(of: low), k > 0 else { return [] }
-        let d = DateKit.cal.date(byAdding: .day, value: k, to: L.today) ?? L.today
-        let at = DateKit.iso(d)
-        guard at <= end else { return [] }
-        let cushion = L.money.f(L.cushion)
-        let below = low < L.cushion
-        let note = below ? "Below your \(cushion) cushion" : "Still above your \(cushion) cushion"
-        return [PlanItem(id: "low", iso: at, name: "Lowest balance, \(L.money.f(low))", note: note,
-                         amt: 0, kind: .low, hot: below)]
-    }
-
-    /// Goals needed by a month in range, on its last day, with what they'll have by then.
-    private static func goals(_ L: Ledger, _ end: String) -> [PlanItem] {
-        var out: [PlanItem] = []
-        for g in L.goals where g.target > 0 {
-            guard let due = g.due, due.count >= 7 else { continue }
-            let ym = String(due.prefix(7))
-            let at = day(ym, 31)
-            guard at >= L.todayIso, at <= end else { continue }
-            let n = max(0, monthsBetween(L.calendarYm, ym))
-            let reach: Double = min(g.target, L.saved(g) + g.monthly * Double(n))
-            out.append(PlanItem(id: "goal-\(g.id)", iso: at, name: g.name, note: "Goal reaches \(L.money.f(reach))",
-                                amt: -g.target, kind: .goal))
-        }
-        return out
-    }
-
-    /// Planned buys: one with a month on the last day of that month ("set aside by then", or
-    /// who it's still waiting on). One without a month only once you've both said yes, at the
-    /// end of the month it fits (as `Ledger.verdict`: this month's safe-to-spend, or saving
-    /// what's unassigned).
-    private static func buys(_ L: Ledger, _ end: String) -> [PlanItem] {
-        var out: [PlanItem] = []
-        let spare = max(0, L.leftToAssign)
-        let safe = L.safeToSpend
-        for p in L.planned {
-            guard let m = PlanBuys.month(p) else { continue }
-            let ym: String = max(m, L.calendarYm)
-            let at = day(ym, 31)
-            guard at <= end else { continue }
-            let note: String = "Planned buy, " + PlanBuys.voteNote(L, p, both: "set aside by then")
-            out.append(PlanItem(id: "buy-\(p.id)", iso: at, name: p.name, note: note, amt: -p.cost, kind: .buy))
-        }
-        for p in L.planned where p.A && p.B && PlanBuys.month(p) == nil {
-            var ym = L.calendarYm
-            if safe < p.cost {
-                guard spare > 0 else { continue }
-                ym = DateKit.addMonths(L.calendarYm, Int((p.cost / spare).rounded(.up)))
-            }
-            let at = day(ym, 31)
-            guard at <= end else { continue }
-            out.append(PlanItem(id: "buy-\(p.id)", iso: at, name: p.name, note: "Planned buy, both said yes",
-                                amt: -p.cost, kind: .buy))
         }
         return out
     }
@@ -910,8 +783,28 @@ private enum PlanInk {
     /// The burst (".burst" / ".paper .burst"): the ring and the glow.
     static let burstRing = Color.dyn(0xE6FFF3, 0x3CBE96, night: 0.95, paper: 0.7)
     static let burstGlow = Color.dyn(0x96F0C8, 0x46C8A0, night: 0.85, paper: 0.55)
-    /// The forecast's cushion line (the same in both looks).
-    static let cushion = Color(hex: 0xF5A0A4, opacity: 0.6)
+    // Fix28Plan: the forecast card.
+    /// "N under" (".zwarn") and "N above" (".zok"): the same in both looks.
+    static let warnText = Color(hex: 0x2A1206)
+    static let okText = Color(hex: 0x08110D)
+    static let warnGradient = LinearGradient(colors: [Color(hex: 0xFFE2A6), Color(hex: 0xF5A76B)],
+                                             startPoint: .leading, endPoint: .trailing)
+    static let okGradient = LinearGradient(colors: [Color(hex: 0xD8F59A), Color(hex: 0x8FE3F0)],
+                                           startPoint: .leading, endPoint: .trailing)
+    /// The area under the line, faded down.
+    static let areaTop = Color(hex: 0x8FE3F0, opacity: 0.28)
+    static let areaBottom = Color(hex: 0x8FE3F0, opacity: 0)
+    /// The cushion: the dashed line and its "🛟 5,000" (--zy).
+    static let cushionLine = Color(hex: 0xF3C86B)
+    static let cushionText = Color.dyn(0xF3D98B, 0x7A5200)
+    /// The lowest day's dot and halo.
+    static let lowDot = Color(hex: 0xF5A76B)
+    /// A picked coin's ring and glow.
+    static let pickRing = Color.dyn(0xD8F59A, 0x1B6B52)
+    static let pickGlow = Color.dyn(0xD8F59A, 0x1B6B52, night: 0.5, paper: 0.3)
+    /// The picked payment's panel (--zw, --zl).
+    static let well = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06)
+    static let wellEdge = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.13)
 
     // Plan7* (planned buys, the month bar, the Bills and Subscriptions tiles, the buy sheet).
     /// --b8: tracks, the grab, the sheet's field and month borders.
@@ -1238,123 +1131,466 @@ private struct PlanTripCard: View {
 
 // MARK: Forecast
 
-/// Cash in current and cash accounts over the next 30 days (".card", 22 in): "Next 30 days"
-/// (15, grey), the 90pt chart with the cushion dashed, and the lowest point (13). Not on the
-/// board: tapping the card shows today's cash and the cash in 30 days under it (what's coming
-/// in and out is Coming up now).
+/// The 30-day forecast (Fix28Plan's ".card.fc", 18 · 18 · 16): "Lowest in 30 days" over the
+/// lowest balance (46pt) and its day (14, grey), and "N under" (amber) or "N above" (green)
+/// against the cushion; the balance day by day (a step line that draws once, its area faded,
+/// the cushion dashed with "🛟 5,000", the lowest day ringed); then a coin per payment under it,
+/// sized by amount; tap one for its name, day and amount, and a dotted line on the chart.
+/// Not on the board: before a coin is tapped, the panel shows today's cash and the cash in 30
+/// days (kept from the old card); on a rent or studio cheque it says where that money waits,
+/// which decides whether the cheque comes off this balance (`MoneyAhead`).
 @MainActor
 private struct PlanForecastCard: View {
     var L: Ledger
     var fc: Ledger.Forecast
+    @Environment(HouseholdStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var drawn = false
-    @State private var showCash = false
+    @State private var picked: String?
 
     var body: some View {
-        let series = fc.series
-        let cushion = L.cushion
-        let minV = series.min() ?? 0
-        let minIdx = series.firstIndex(of: minV) ?? 0
-        let low = minV < cushion
-        let noAccounts = L.accounts.isEmpty
-        let end = series.last ?? fc.cash
-        let lowest: String = "Lowest \(L.money.f(minV)) on \(shortDay(minIdx)). Your cushion is \(L.money.f(cushion))."
-        let line: String = noAccounts ? "Add an account and your bills, and the next 30 days appear here."
-            : (low ? lowest + " That’s below your cushion." : lowest)
-        let cash: String = "Today \(L.money.f(fc.cash)) · in 30 days \(L.money.f(end))"
-        let a11y: String = "Cash forecast: lowest point \(L.money.f(minV)) on \(shortDay(minIdx)), "
-            + (low ? "below" : "above") + " your \(L.money.f(cushion)) cushion. " + cash
+        let a: AheadForecast = fc.ahead ?? MoneyAhead.forecast(L)
+        let pays: [PlanPayment] = PlanPayment.list(a.items, today: L.todayIso)
+        let pick: PlanPayment? = pays.first { $0.id == picked }
         VStack(alignment: .leading, spacing: 0) {
-            Text("Next 30 days").font(.geist(15)).foregroundStyle(Tok.sub2)
-            chart(series, cushion: cushion)
-                .frame(height: 90)
-                .padding(.top, 10)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(a11y)
-            Text(line).font(.geist(13)).foregroundStyle(low && !noAccounts ? Tok.hot : Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
-            if showCash && !noAccounts {
-                Text(cash).font(.geist(13)).foregroundStyle(Tok.sub2)
+            if L.accounts.isEmpty {
+                Cap("Next 30 days")
+                Text("Add an account and your bills, and the next 30 days appear here.")
+                    .font(.geist(13)).foregroundStyle(Tok.sub)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+            } else {
+                head(a)
+                chart(a, mark: pick)
+                    .frame(height: 168)
+                    .padding(.top, 4)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(chartLabel(a))
+                    .accessibilityAddTraits(.isImage)
+                coins(pays, max: pays.map(\.amt).max() ?? 0)
                     .padding(.top, 6)
-                    .transition(.opacity)
-                    .accessibilityHidden(true)
+                panel(a, pick)
+                    .padding(.top, 12)
             }
         }
-        .glassCard(padding: 22, radius: 34)
-        .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
-        .onTapGesture {
-            guard !noAccounts else { return }
-            withAnimation(Motion.pick(reduce, Motion.quick)) { showCash.toggle() }
-        }
+        .padding(.top, 18).padding(.horizontal, 18).padding(.bottom, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(padding: 0, radius: 34)
         .onAppear {
             guard !drawn else { return }
-            withAnimation(reduce ? nil : .easeOut(duration: 1.0)) { drawn = true }
+            if reduce {
+                drawn = true
+            } else {
+                withAnimation(.easeOut(duration: 1.6)) { drawn = true }
+            }
         }
     }
 
-    /// As the board's 300 × 96 chart drawn 90 tall: the line between 20 and 78 (of 96) down,
-    /// the cushion on 78 when it's the lowest value.
-    private func chart(_ series: [Double], cushion: Double) -> some View {
-        let lo: Double = min(series.min() ?? 0, cushion)
-        let hi: Double = max(series.max() ?? 0, cushion)
-        return ZStack {
-            PlanLevelLine(value: cushion, lo: lo, hi: hi)
-                .stroke(PlanInk.cushion, style: StrokeStyle(lineWidth: 1, dash: [4, 5]))
-            PlanSeriesLine(values: series, lo: lo, hi: hi)
-                .trim(from: 0, to: drawn || reduce ? 1 : 0)
-                .stroke(Tok.accentGradient, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+    // MARK: The lowest day
+
+    private func head(_ a: AheadForecast) -> some View {
+        let m = L.money
+        let low = a.low
+        let gap: Double = low - L.cushion
+        let under = gap < 0
+        let badge: String = m.num(abs(gap)) + (under ? " under" : " above")
+        let side: String = under ? "under" : "above"
+        let aria: String = "Lowest in 30 days: \(m.f(low)) on \(longDay(a.lowIndex)). \(m.f(abs(gap))) \(side) your \(m.f(L.cushion)) cushion"
+        return HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 0) {
+                Cap("Lowest in 30 days")
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(m.num(low)).font(.geist(46, .semibold)).tracking(em: -0.045, size: 46)
+                        .foregroundStyle(Tok.text)
+                        .contentTransition(.numericText())
+                    Text(shortDay(a.lowIndex)).font(.geist(14, .medium)).foregroundStyle(Tok.sub)
+                }
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .padding(.top, 10)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(badge).font(.geist(13, .semibold))
+                .foregroundStyle(under ? PlanInk.warnText : PlanInk.okText)
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal, 12).frame(height: 30)
+                .background(Capsule().fill(under ? PlanInk.warnGradient : PlanInk.okGradient))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+    }
+
+    // MARK: The chart
+
+    private func chart(_ a: AheadForecast, mark: PlanPayment?) -> some View {
+        let cushion = L.cushion
+        let lo: Double = min(a.series.min() ?? 0, cushion, a.cash)
+        let hi: Double = max(a.series.max() ?? 0, cushion, a.cash)
+        let scale = PlanChartScale(lo: lo, hi: hi, count: a.series.count)
+        let lowIndex = a.lowIndex
+        let low = a.low
+        let label: String = "🛟 " + L.money.num(cushion)
+        return GeometryReader { g in
+            let size: CGSize = g.size
+            let cy: CGFloat = scale.y(cushion, size.height)
+            let lowPt = CGPoint(x: scale.x(lowIndex, size.width), y: scale.y(low, size.height))
+            ZStack(alignment: .topLeading) {
+                PlanStepLine(series: a.series, cash: a.cash, daily: a.daily, scale: scale, closed: true)
+                    .fill(LinearGradient(colors: [PlanInk.areaTop, PlanInk.areaBottom], startPoint: .top, endPoint: .bottom))
+                    .opacity(drawn ? 1 : 0)
+                PlanLevel(y: cy)
+                    .stroke(PlanInk.cushionLine, style: StrokeStyle(lineWidth: 1.5, dash: [5, 5]))
+                Text(label).font(.geist(11, .medium)).foregroundStyle(PlanInk.cushionText)
+                    .fixedSize()
+                    .offset(x: size.width * 14 / 360, y: max(0, cy - 20))
+                PlanStepLine(series: a.series, cash: a.cash, daily: a.daily, scale: scale, closed: false)
+                    .trim(from: 0, to: drawn ? 1 : 0)
+                    .stroke(Tok.accentGradient, style: StrokeStyle(lineWidth: 3.2, lineCap: .round, lineJoin: .round))
+                if let mark {
+                    PlanMark(x: scale.x(mark.offset, size.width))
+                        .stroke(Tok.text, style: StrokeStyle(lineWidth: 1.5, dash: [2, 4]))
+                }
+                PlanLowDot(reduce: reduce)
+                    .position(lowPt)
+                    .opacity(drawn ? 1 : 0)
+            }
         }
     }
 
-    /// "Jan 2", as on the board.
+    /// "Balance for the next 30 days. Lowest AED 1,892 on February 20, below the AED 5,000 cushion"
+    private func chartLabel(_ a: AheadForecast) -> String {
+        let m = L.money
+        let side: String = a.low < L.cushion ? "below" : "at or above"
+        return "Balance for the next 30 days. Lowest \(m.f(a.low)) on \(longDay(a.lowIndex)), \(side) the \(m.f(L.cushion)) cushion"
+    }
+
+    // MARK: The payments
+
+    /// One coin per payment, spread across the card; when there are too many to fit at 44 wide,
+    /// they scroll sideways.
+    @ViewBuilder
+    private func coins(_ pays: [PlanPayment], max top: Double) -> some View {
+        if pays.isEmpty {
+            Text("Nothing to pay in the next 30 days.").font(.geist(13)).foregroundStyle(Tok.sub)
+                .padding(.vertical, 8)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(pays) { p in coin(p, top: top).frame(minWidth: 44, maxWidth: .infinity) }
+                }
+                ScrollView(.horizontal) {
+                    HStack(alignment: .bottom, spacing: 4) {
+                        ForEach(pays) { p in coin(p, top: top).frame(width: 48) }
+                    }
+                }
+                .scrollIndicators(.hidden)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Everything counted")
+        }
+    }
+
+    private func coin(_ p: PlanPayment, top: Double) -> some View {
+        let on = picked == p.id
+        let ratio: Double = top > 0 ? p.amt / top : 0
+        let side: CGFloat = 22 + 20 * CGFloat(ratio.squareRoot())
+        let day: String = String(Int(p.iso.suffix(2)) ?? 1)
+        let lead: String = p.name + ", " + longDate(p.iso) + ", " + L.money.f(p.amt)
+        let outside: String = p.counted ? "" : ", " + p.note + ", not in this balance"
+        let aria: String = lead + outside
+        return Button {
+            withAnimation(Motion.pick(reduce, Motion.quick)) { picked = on ? nil : p.id }
+        } label: {
+            VStack(spacing: 6) {
+                PlanPayCoin(icon: p.icon, style: p.style, side: side, on: on)
+                    .opacity(p.counted ? 1 : 0.55)
+                Text(day).font(.geist(11, on ? .semibold : .medium))
+                    .foregroundStyle(on ? Tok.text : Tok.sub)
+                    .lineLimit(1)
+            }
+            .frame(minHeight: 62, alignment: .bottom)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint(on ? "Hides it on the chart" : "Shows it on the chart")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// The picked payment (".pik": name 15/600 over its day and note, 12 grey; the amount 18/600),
+    /// or today's cash and the cash in 30 days before anything is picked.
+    @ViewBuilder
+    private func panel(_ a: AheadForecast, _ p: PlanPayment?) -> some View {
+        let m = L.money
+        VStack(alignment: .leading, spacing: 0) {
+            if let p {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(p.name).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                            .lineLimit(2)
+                        Text(RentJar.shortDay(p.iso) + " · " + p.note).font(.geist(12)).foregroundStyle(Tok.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(m.num(-p.amt)).font(.geist(18, .semibold)).foregroundStyle(p.counted ? Tok.text : Tok.sub)
+                        .lineLimit(1).fixedSize()
+                }
+                .accessibilityElement(children: .combine)
+                if let field = p.keptField {
+                    keptMenu(field: field, cheque: field == "studioAcct" ? "studio" : "rent")
+                        .padding(.top, 8)
+                }
+            } else {
+                let end: Double = a.series.last ?? a.cash
+                Text("Today \(m.f(a.cash)) · in 30 days \(m.f(end))").font(.geist(13, .medium)).foregroundStyle(Tok.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Tap a payment to see it on the line").font(.geist(12)).foregroundStyle(Tok.sub)
+                    .padding(.top, 3)
+            }
+        }
+        .padding(.vertical, 12).padding(.horizontal, 16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(PlanInk.well))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(PlanInk.wellEdge, lineWidth: 1))
+    }
+
+    /// "Kept in: With the everyday money ⌄": where the rent jar's (or studio) money waits.
+    private func keptMenu(field: String, cheque: String) -> some View {
+        let h = L.household
+        let current: String? = field == "rentAcct" ? h.rentAcct : h.studioAcct
+        let acct: Account? = L.accounts.first { $0.id == current && !(current ?? "").isEmpty }
+        let name: String = acct?.name ?? "With the everyday money"
+        let choices: [Account] = L.accounts.filter { $0.type != .card }
+        return Menu {
+            Button { store.updateHousehold([field: ""]) } label: {
+                Label("With the everyday money", systemImage: acct == nil ? "checkmark" : "banknote")
+            }
+            ForEach(choices) { c in
+                Button { store.updateHousehold([field: c.id]) } label: {
+                    Label(c.name, systemImage: acct?.id == c.id ? "checkmark" : "building.columns")
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text("Money kept in").font(.geist(12)).foregroundStyle(Tok.sub)
+                Text(name).font(.geist(12, .semibold)).foregroundStyle(Tok.text).lineLimit(1)
+                LineGlyph(name: "chevron.down", size: 12, weight: 2.2).foregroundStyle(Tok.sub)
+            }
+            .frame(minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Where the \(cheque) money waits: \(name)")
+        .accessibilityHint("A cheque paid from an account this balance leaves out isn’t taken off it")
+    }
+
+    // MARK: Days
+
+    private func date(_ offset: Int) -> Date {
+        DateKit.cal.date(byAdding: .day, value: offset, to: L.today) ?? L.today
+    }
+
+    /// "Feb 20"
     private func shortDay(_ offset: Int) -> String {
-        let d = DateKit.cal.date(byAdding: .day, value: offset, to: L.today) ?? L.today
+        let d = date(offset)
         return "\(DateKit.monthName(DateKit.ym(d), short: true)) \(DateKit.day(d))"
+    }
+
+    /// "February 20"
+    private func longDay(_ offset: Int) -> String {
+        let d = date(offset)
+        return "\(DateKit.monthName(DateKit.ym(d))) \(DateKit.day(d))"
+    }
+
+    /// "February 20" for a "yyyy-MM-dd".
+    private func longDate(_ iso: String) -> String {
+        "\(DateKit.monthName(String(iso.prefix(7)))) \(Int(iso.suffix(2)) ?? 1)"
     }
 }
 
-/// Where a value sits on the chart: between 20/96 (the highest) and 78/96 (the lowest).
-private enum PlanPlot {
-    static func y(_ v: Double, lo: Double, hi: Double, height h: CGFloat) -> CGFloat {
-        let top = h * 20 / 96
-        let bottom = h * 78 / 96
+/// A payment's coin under the chart: bills purple, debts yellow, cheques a rounded square.
+private enum PlanPayStyle { case bill, debt, cheque }
+
+/// One coin under the chart: a payment, or a day's bills together ("Bills · Internet, Phone").
+private struct PlanPayment: Identifiable {
+    let id: String
+    let iso: String
+    /// Days from today.
+    let offset: Int
+    var name: String
+    var note: String
+    /// What goes out (positive).
+    var amt: Double
+    let icon: String
+    let style: PlanPayStyle
+    let counted: Bool
+    let source: AheadKind
+    var count: Int = 1
+
+    /// The household field that says where a cheque's money waits (rent or studio), else nil.
+    var keptField: String? {
+        switch source {
+        case .rent: return "rentAcct"
+        case .studio: return "studioAcct"
+        default: return nil
+        }
+    }
+
+    /// Every payment going out, by date; a day's plain bills share one coin.
+    static func list(_ items: [AheadItem], today: String) -> [PlanPayment] {
+        var out: [PlanPayment] = []
+        for it in items where it.amt < 0 {
+            if it.kind == .bill, let i = out.firstIndex(where: { $0.iso == it.iso && $0.source == .bill }) {
+                let names: String = out[i].count == 1 ? out[i].name : out[i].note
+                out[i].note = names + ", " + it.name
+                out[i].name = "Bills"
+                out[i].amt += -it.amt
+                out[i].count += 1
+                continue
+            }
+            let style: PlanPayStyle = it.kind.isDebt ? .debt : (it.kind.isCheque ? .cheque : .bill)
+            out.append(PlanPayment(id: it.id, iso: it.iso, offset: max(0, Period.daysBetween(today, it.iso)),
+                                   name: it.name, note: it.note, amt: -it.amt, icon: it.icon, style: style,
+                                   counted: it.counted, source: it.kind))
+        }
+        return out
+    }
+}
+
+/// The coin (".dr i"): its radial fill by kind, the emoji at half its size; picked, a ring.
+private struct PlanPayCoin: View {
+    var icon: String
+    var style: PlanPayStyle
+    var side: CGFloat
+    var on: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: style == .cheque ? side * 0.34 : side / 2, style: .continuous)
+        return Text(icon).font(.system(size: side * 0.5))
+            .frame(width: side, height: side)
+            .background(shape.fill(RadialGradient(colors: colors, center: UnitPoint(x: 0.35, y: 0.3),
+                                                  startRadius: 0, endRadius: side * 0.75)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.35), lineWidth: 2))
+            .overlay {
+                if on {
+                    RoundedRectangle(cornerRadius: style == .cheque ? side * 0.34 + 5 : side / 2 + 5, style: .continuous)
+                        .stroke(PlanInk.pickRing, lineWidth: 2)
+                        .padding(-5)
+                }
+            }
+            .shadow(color: on ? PlanInk.pickGlow : .clear, radius: 11)
+    }
+
+    private var colors: [Color] {
+        switch style {
+        case .bill: return [Color(hex: 0xF6EEFF), Color(hex: 0xCDB0FF), Color(hex: 0x8C6BD8)]
+        case .debt: return [Color(hex: 0xFFFBDD), Color(hex: 0xF3E56B), Color(hex: 0xC9A93A)]
+        case .cheque: return [Color(hex: 0xFFFFFF), Color(hex: 0xD6F2E6), Color(hex: 0x8FD3E8)]
+        }
+    }
+}
+
+/// The lowest day: a 13pt halo that breathes (still with Reduce Motion) round a 6.5pt dot.
+private struct PlanLowDot: View {
+    var reduce: Bool
+    @State private var dim = false
+
+    var body: some View {
+        ZStack {
+            Circle().fill(PlanInk.lowDot.opacity(0.35)).frame(width: 26, height: 26)
+                .opacity(dim ? 0.35 : 1)
+            Circle().fill(PlanInk.lowDot).frame(width: 13, height: 13)
+                .overlay(Circle().stroke(Color.white, lineWidth: 2))
+        }
+        .accessibilityHidden(true)
+        .onAppear {
+            guard !reduce else { return }
+            withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) { dim = true }
+        }
+        .onChange(of: reduce) { _, now in
+            if now {
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { dim = false }
+            }
+        }
+    }
+}
+
+/// Where days and balances sit on the chart (the board's 360 × 192: x from 12 to 348, the
+/// highest value 14 down, the lowest 176 down, the area to 190).
+private struct PlanChartScale {
+    var lo: Double
+    var hi: Double
+    var count: Int
+
+    func x(_ k: Int, _ w: CGFloat) -> CGFloat {
+        let left = w * 12 / 360
+        let right = w * 348 / 360
+        let n = CGFloat(max(count - 1, 1))
+        return left + (right - left) * CGFloat(k) / n
+    }
+
+    func y(_ v: Double, _ h: CGFloat) -> CGFloat {
+        let top = h * 14 / 192
+        let bottom = h * 176 / 192
         let span = hi - lo
         guard span > 0 else { return (top + bottom) / 2 }
         return top + CGFloat((hi - v) / span) * (bottom - top)
     }
 }
 
-/// The forecast line, left to right over the card.
-private struct PlanSeriesLine: Shape {
-    var values: [Double]
-    var lo: Double
-    var hi: Double
+/// The balance as steps: from today's cash, each day slopes by the everyday spending, then
+/// drops (or jumps) by that day's payments. Closed, it is the faded area under the line.
+private struct PlanStepLine: Shape {
+    var series: [Double]
+    var cash: Double
+    var daily: Double
+    var scale: PlanChartScale
+    var closed: Bool
 
     func path(in rect: CGRect) -> Path {
         var p = Path()
-        let n = max(values.count - 1, 1)
-        for k in values.indices {
-            let x = rect.width * CGFloat(k) / CGFloat(n)
-            let pt = CGPoint(x: x, y: PlanPlot.y(values[k], lo: lo, hi: hi, height: rect.height))
-            if k == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
+        guard !series.isEmpty else { return p }
+        let w = rect.width
+        let h = rect.height
+        p.move(to: CGPoint(x: scale.x(0, w), y: scale.y(cash, h)))
+        p.addLine(to: CGPoint(x: scale.x(0, w), y: scale.y(series[0], h)))
+        for k in 1..<series.count {
+            let x = scale.x(k, w)
+            let before: Double = series[k - 1] - daily
+            p.addLine(to: CGPoint(x: x, y: scale.y(before, h)))
+            p.addLine(to: CGPoint(x: x, y: scale.y(series[k], h)))
+        }
+        if closed {
+            let base = h * 190 / 192
+            p.addLine(to: CGPoint(x: scale.x(series.count - 1, w), y: base))
+            p.addLine(to: CGPoint(x: scale.x(0, w), y: base))
+            p.closeSubpath()
         }
         return p
     }
 }
 
-/// A level across the chart (the cushion).
-private struct PlanLevelLine: Shape {
-    var value: Double
-    var lo: Double
-    var hi: Double
+/// A level across the chart (the cushion), 12 in from each side.
+private struct PlanLevel: Shape {
+    var y: CGFloat
 
     func path(in rect: CGRect) -> Path {
-        let y = PlanPlot.y(value, lo: lo, hi: hi, height: rect.height)
         var p = Path()
-        p.move(to: CGPoint(x: 0, y: y))
-        p.addLine(to: CGPoint(x: rect.width, y: y))
+        p.move(to: CGPoint(x: rect.width * 12 / 360, y: y))
+        p.addLine(to: CGPoint(x: rect.width * 348 / 360, y: y))
+        return p
+    }
+}
+
+/// The picked payment's day: a dotted line down the chart (14 to 186 of 192).
+private struct PlanMark: Shape {
+    var x: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: x, y: rect.height * 14 / 192))
+        p.addLine(to: CGPoint(x: x, y: rect.height * 186 / 192))
         return p
     }
 }

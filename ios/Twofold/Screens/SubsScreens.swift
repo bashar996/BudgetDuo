@@ -28,7 +28,8 @@ import Observation
 // price, how often, next charge, Delete), and the last charges (the three months before this
 // one, from its entries).
 // Open Duo: list beside details, each scrolling on its own (Back is on the rail). Folded and
-// upright: the list; a tile opens its details in place of the list, with Back beside the title.
+// upright: the list; a tile opens its subscription on its own page (`Route.subItem`) with one
+// Back (the rail's folded, beside the title upright), "Subscriptions" over its name.
 // The renewal check (Renew25, RenewScreens.swift): while a yearly one renews within 7 days and
 // hasn't been answered, a card above the jar opens it; a yearly one's details also have
 // "✂️ Renewal check".
@@ -558,8 +559,15 @@ enum SubTok {
 
 // MARK: - The page
 
+/// More › Subscriptions. Open Duo: the list up to the hinge, the picked one's details on the
+/// right. Folded and upright: the list alone; a tile (or a jar slice) opens its subscription on
+/// its own page (`Route.subItem`, this view with `item` set, "Subscriptions" over its name), so
+/// there's one Back: the rail's when folded, beside the title upright. Unfolded there, the two
+/// panes show with it picked; deleted (here or on the other phone), the page goes back.
 @MainActor
 struct SubscriptionsView: View {
+    /// `Route.subItem`: this subscription (its bill id) on its own page. nil: the list.
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
@@ -568,25 +576,39 @@ struct SubscriptionsView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     /// The subscription whose details show (nil: the first one).
     @State private var picked: String?
-    /// Folded and upright: the details are open in place of the list.
-    @State private var open = false
     /// The edit sheet: a subscription, or a new one.
     @State private var editing: SubEdit?
     @State private var deleting: Bill?
 
-    init() {}
+    init(item: String? = nil) {
+        self.item = item
+        _picked = State(initialValue: item)
+    }
 
     private var wide: Bool { router.isWide && !halfPane }
 
     var body: some View {
         if let L = store.ledger() {
             let rows = SubPlan.rows(L)
-            Group {
-                if wide { wideBody(L, rows) } else { narrowBody(L, rows) }
+            let mine: SubRow? = item.flatMap { id in rows.first { $0.id == id } }
+            // This subscription's page while it's gone (folded or upright): back to the list.
+            let gone: Bool = !wide && item != nil && mine == nil
+            // A ZStack (not a Group) so the sheet and the dialog stay put when the page switches
+            // between the subscription's page and the panes (folding, unfolding).
+            ZStack {
+                if item != nil && !wide, let r = mine {
+                    ItemPage(cap: router.titleUnder(.subItem(r.id), or: "Subscriptions"), title: r.bill.name, spacing: 12) {
+                        details(L, rows)
+                    }
+                } else {
+                    Group {
+                        if wide { wideBody(L, rows) } else { narrowBody(L, rows) }
+                    }
+                    .pageBackground()
+                    .foregroundStyle(Tok.text)
+                    .toolbar(.hidden, for: .navigationBar)
+                }
             }
-            .pageBackground()
-            .foregroundStyle(Tok.text)
-            .toolbar(.hidden, for: .navigationBar)
             .sheet(item: $editing) { e in SubEditSheet(editing: e.bill) }
             .confirmationDialog("Delete \(deleting?.name ?? "this subscription")?",
                                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
@@ -595,17 +617,29 @@ struct SubscriptionsView: View {
             } message: { _ in
                 Text("Charges already logged stay in Activity.")
             }
-            .onAppear { takeLink() }
+            .onAppear {
+                takeLink()
+                if gone { leaveItem() }
+            }
+            .onChange(of: gone) { _, now in
+                if now { leaveItem() }
+            }
             .onChange(of: SubsLink.shared.sub) { _, _ in takeLink() }
         }
     }
 
-    /// Budget's Subscriptions jar asked for one of them.
+    /// Budget's Subscriptions jar asked for one of them: picked on the open Duo; folded and
+    /// upright it opens on its own page over the list (only the list takes the link).
     private func takeLink() {
-        guard let id = SubsLink.shared.sub else { return }
+        guard item == nil, let id = SubsLink.shared.sub else { return }
         SubsLink.shared.sub = nil
         picked = id
-        if !wide { open = true }
+        if !wide { router.open(.subItem(id)) }
+    }
+
+    /// Off this subscription's page, once (only when it's the page on top).
+    private func leaveItem() {
+        if let item, router.path.last == Route.subItem(item) { router.back() }
     }
 
     private func current(_ rows: [SubRow]) -> SubRow? {
@@ -613,17 +647,18 @@ struct SubscriptionsView: View {
         return rows.first
     }
 
+    /// Open Duo: shows it on the right. Folded and upright: opens it as its own page.
     private func pick(_ id: String) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
-            picked = id
-            if !wide { open = true }
+        if wide {
+            withAnimation(Motion.pick(reduce, Motion.quick)) { picked = id }
+        } else {
+            withAnimation(Motion.pick(reduce)) { router.open(.subItem(id)) }
         }
     }
 
     private func remove(_ b: Bill) {
         withAnimation(Motion.pick(reduce, Motion.quick)) {
             if picked == b.id { picked = nil }
-            open = false
         }
         store.deleteBill(b.id)
     }
@@ -676,41 +711,18 @@ struct SubscriptionsView: View {
 
     // MARK: Folded, upright, ordinary iPhones
 
-    /// The list; a tile opens its details as a page (Back beside "SUBSCRIPTION" over the name,
-    /// 24pt). Folded: 18 top, 16 left, 6 before the rail, 24 below; upright: 18 all round.
+    /// The list; a tile opens its subscription on its own page (`Route.subItem`). Folded: 18
+    /// top, 16 left, 6 before the rail, 24 below; upright: 18 all round.
     private func narrowBody(_ L: Ledger, _ rows: [SubRow]) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: 0).id("subs-top")
-                    if open, let p = picked, let r = rows.first(where: { $0.id == p }) {
-                        pageHeader(r).padding(.top, 4).padding(.horizontal, 4).padding(.bottom, 14)
-                        VStack(alignment: .leading, spacing: 12) { details(L, rows) }
-                            .id(r.id)
-                            .transition(reduce ? AnyTransition.opacity : AnyTransition.page)
-                    } else {
-                        list(L, rows).transition(.opacity)
-                    }
-                }
+        ScrollView {
+            list(L, rows)
                 .padding(.top, 18)
                 .padding(.leading, railShown ? 16 : 18)
                 .padding(.trailing, railShown ? 6 : 18)
                 .padding(.bottom, (railShown ? 24 : 20) + barInset)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollIndicators(.hidden)
-            .onChange(of: open) { _, _ in proxy.scrollTo("subs-top", anchor: .top) }
         }
-    }
-
-    private func pageHeader(_ r: SubRow) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            SubBackButton(label: "Back to Subscriptions") {
-                withAnimation(Motion.pick(reduce)) { open = false }
-            }
-            PageTitle(cap: "Subscription", title: r.bill.name)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
+        .scrollIndicators(.hidden)
     }
 
     // MARK: The list
@@ -962,7 +974,7 @@ struct SubscriptionsView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(SubPlan.aria(r, L.money))
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-        .accessibilityHint("Shows it. Touch and hold for more")
+        .accessibilityHint(wide ? "Shows it on the right. Touch and hold for more" : "Opens its page. Touch and hold for more")
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 20, style: .continuous))
         .contextMenu {
             Button { editing = SubEdit(bill: r.bill) } label: { Label("Edit", systemImage: "pencil") }

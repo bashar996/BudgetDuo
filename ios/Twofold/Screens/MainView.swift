@@ -277,6 +277,11 @@ struct RouteView: View {
         case .usItem(let item): UsTwoView(item: item)
         case .goalItem(let id): GoalsView(item: id)
         case .importItem(let k): ImportPage(item: k)
+        case .billItem(let id): BillsView(item: id)
+        case .subItem(let id): SubscriptionsView(item: id)
+        case .budgetItem(let item): BudgetView(item: item)
+        case .accountItem(let id): AccountsView(item: id)
+        case .worthItem(let id): NetWorthView(item: id)
         }
     }
 }

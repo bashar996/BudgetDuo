@@ -8,7 +8,11 @@ import SwiftUI
 // line's legend. The details on the right: the picked jar (or bill, debt payments, or the
 // month), each pane scrolling on its own. Folded (rail on the right) and upright / ordinary
 // iPhones (bottom bar): the list in one column; tapping a jar, a bill or the month card opens
-// its details as a page (Back beside the title).
+// its details as their own page (`Route.budgetItem`, "Budget" above its name), so there's one
+// Back: the rail's when folded, beside the title upright; the edge swipe does the same. If what
+// the page shows goes away (a jar or bill deleted, here or on the other phone), the page goes
+// back to Budget. Unfolded to the open Duo on such a page, it shows the two panes with that
+// item picked.
 //
 // Everything is worked out from the Ledger (`Blend`); the only stored choices are `catJar`
 // (set on a category's edit sheet) and the weekly jar's mode (this phone).
@@ -70,6 +74,34 @@ fileprivate enum BlendSel: Hashable {
     case jar(String)
     case bill(String)
     case debt
+
+    /// `Route.budgetItem`'s value: "month", "week", "jar:<category id>", "bill:<bill id>", "debt".
+    var key: String {
+        switch self {
+        case .month: return "month"
+        case .week: return "week"
+        case .jar(let id): return "jar:" + id
+        case .bill(let id): return "bill:" + id
+        case .debt: return "debt"
+        }
+    }
+
+    /// From `Route.budgetItem`'s value (nil: not one of them).
+    init?(key: String) {
+        if key == "month" {
+            self = .month
+        } else if key == "week" {
+            self = .week
+        } else if key == "debt" {
+            self = .debt
+        } else if key.hasPrefix("jar:") {
+            self = .jar(String(key.dropFirst(4)))
+        } else if key.hasPrefix("bill:") {
+            self = .bill(String(key.dropFirst(5)))
+        } else {
+            return nil
+        }
+    }
 }
 
 /// The pace word and its colour (see the top of the file).
@@ -635,8 +667,13 @@ enum BudgetPayday {
 ///   are many; New category) and Reports.
 /// Two edits to one limit: the pick-one card tops the details (folded: the list), and the jar
 /// says "● Two edits, pick one" until one of you picks.
+/// Folded and upright the details are their own page (`Route.budgetItem`, this view with `item`
+/// set); the open Duo shows them on the right.
 @MainActor
 struct BudgetView: View {
+    /// `Route.budgetItem`: what this page shows on its own (folded and upright), as
+    /// `BlendSel.key`. nil: Budget's first page (the list).
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
@@ -645,12 +682,10 @@ struct BudgetView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("twofold.budget.weekMode") private var modeRaw = BlendMode.spread.rawValue
-    /// nil: the first jar (or the month when there are none).
+    /// nil: the first jar (or the month when there are none). On an item's page: that item.
     @State private var sel: BlendSel?
     /// The category whose limit card shows.
     @State private var cat: String?
-    /// Folded / upright: the details of `sel` are open as a page.
-    @State private var open = false
     /// Edit limit is open under the picked jar.
     @State private var editing = false
     /// Search and filter in the details' category cards.
@@ -671,19 +706,38 @@ struct BudgetView: View {
     /// Move money in: one tap.
     private static let step: Double = 100
 
+    init(item: String? = nil) {
+        self.item = item
+        _sel = State(initialValue: item.flatMap { BlendSel(key: $0) })
+    }
+
     private var mode: BlendMode { BlendMode(rawValue: modeRaw) ?? .spread }
     private var wide: Bool { router.isWide && !halfPane }
 
     var body: some View {
         if let L = store.ledger() {
             let B = Blend(L, mode: mode)
-            Group {
-                if wide { wideBody(L, B) } else { narrowBody(L, B) }
+            // This item's page while its jar, bill or line is gone (folded or upright): back to Budget.
+            let gone: Bool = !wide && item != nil && !itemShown(B)
+            // A ZStack (not a Group) so the modifiers below sit on one view that stays put when
+            // the page switches between the item's page and the panes (folding, unfolding).
+            ZStack {
+                if wide {
+                    wideBody(L, B)
+                } else if item != nil && itemShown(B) {
+                    itemBody(L, B)
+                } else {
+                    narrowBody(L, B)
+                }
             }
             .pageBackground()
             .foregroundStyle(Tok.text)
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear { kept = [] }
+            .onAppear { if gone { leaveItem() } }
+            .onChange(of: gone) { _, now in
+                if now { leaveItem() }
+            }
         }
     }
 
@@ -704,16 +758,31 @@ struct BudgetView: View {
         return .month
     }
 
+    /// Open Duo: shows it on the right. Folded and upright: opens it as its own page.
     private func pick(_ s: BlendSel) {
+        guard wide else {
+            withAnimation(Motion.pick(reduce)) { router.open(.budgetItem(s.key)) }
+            return
+        }
         withAnimation(Motion.pick(reduce, Motion.quick)) {
             sel = s
-            if !wide { open = true }
             cat = nil
             editing = false
             search = ""
             filter = .all
             moveNote = nil
         }
+    }
+
+    /// An item's page: what it shows still exists (always true for the month).
+    private func itemShown(_ B: Blend) -> Bool {
+        guard let s = sel else { return false }
+        return B.has(s)
+    }
+
+    /// Off this item's page, once (only when it's the page on top).
+    private func leaveItem() {
+        if let item, router.path.last == Route.budgetItem(item) { router.back() }
     }
 
     private func pickCat(_ id: String) {
@@ -807,76 +876,54 @@ struct BudgetView: View {
     // MARK: Folded, upright, ordinary iPhones
 
     /// The list under "DECEMBER · DAY 12 OF 31" / "Budget" (28pt); a tapped jar, bill or the
-    /// month opens as a page ("BUDGET" over its name, 24pt, Back beside it). Folded: 18 top,
-    /// 16 left, 6 before the rail, 24 below; upright: 18 all round, 20 below.
+    /// month opens as its own page (`itemBody`). Folded: 18 top, 16 left, 6 before the rail, 24
+    /// below; upright: 18 all round, 20 below.
     private func narrowBody(_ L: Ledger, _ B: Blend) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Color.clear.frame(height: 0).id("blend-top")
-                    if open {
-                        pageHeader(L, B).padding(.top, 4).padding(.horizontal, 4).padding(.bottom, 14)
-                        VStack(alignment: .leading, spacing: 12) {
-                            conflicts(L)
-                            details(L, B)
-                        }
-                        .id(current(B))
-                        .transition(reduce ? AnyTransition.opacity : AnyTransition.page)
-                    } else {
-                        HStack(alignment: .center, spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Cap("\(L.monthName) · day \(L.dayIndex) of \(L.periodDays)")
-                                Text("Budget").font(.geist(28, .semibold)).tracking(em: -0.02, size: 28)
-                                    .foregroundStyle(Tok.text).lineLimit(1)
-                                    .accessibilityAddTraits(.isHeader)
-                                SyncIssueLine()
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            // Payday (Pay26): from the Budget header.
-                            if Payday.hasPay(L.household) { BudgetPaydayChip(L: L) }
-                        }
-                        .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
-                        if !store.limitConflicts.isEmpty || !kept.isEmpty {
-                            VStack(alignment: .leading, spacing: 12) { conflicts(L) }.padding(.bottom, 12)
-                        }
-                        list(L, B)
-                            .transition(.opacity)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Cap("\(L.monthName) · day \(L.dayIndex) of \(L.periodDays)")
+                        Text("Budget").font(.geist(28, .semibold)).tracking(em: -0.02, size: 28)
+                            .foregroundStyle(Tok.text).lineLimit(1)
+                            .accessibilityAddTraits(.isHeader)
+                        SyncIssueLine()
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // Payday (Pay26): from the Budget header.
+                    if Payday.hasPay(L.household) { BudgetPaydayChip(L: L) }
                 }
-                .padding(.top, 18)
-                .padding(.leading, railShown ? 16 : (halfPane ? 16 : 18))
-                .padding(.trailing, railShown ? 6 : (halfPane ? 8 : 18))
-                .padding(.bottom, (railShown ? 24 : 20) + barInset)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
+                if !store.limitConflicts.isEmpty || !kept.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) { conflicts(L) }.padding(.bottom, 12)
+                }
+                list(L, B)
             }
-            .scrollIndicators(.hidden)
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: open) { _, _ in proxy.scrollTo("blend-top", anchor: .top) }
-            .onChange(of: cat) { _, c in
-                if c != nil { withAnimation(Motion.spring) { proxy.scrollTo("blend-limit", anchor: .top) } }
-            }
-            .onChange(of: editing) { _, e in
-                if e && cat == nil { withAnimation(Motion.spring) { proxy.scrollTo("blend-edit", anchor: .top) } }
-            }
+            .padding(.top, 18)
+            .padding(.leading, railShown ? 16 : (halfPane ? 16 : 18))
+            .padding(.trailing, railShown ? 6 : (halfPane ? 8 : 18))
+            .padding(.bottom, (railShown ? 24 : 20) + barInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
     }
 
-    /// Back (50pt nav glass, 12pt gap) beside "BUDGET" over the name (24pt).
-    private func pageHeader(_ L: Ledger, _ B: Blend) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Button {
-                withAnimation(Motion.pick(reduce)) { open = false; cat = nil; editing = false }
-            } label: {
-                LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
-                    .foregroundStyle(Tok.text)
-                    .frame(width: 50, height: 50)
-                    .navGlass(radius: 25)
-                    .contentShape(Circle())
+    /// Folded and upright: the picked jar, bill, debt payments or the month on its own page
+    /// ("BUDGET" over its name, 24pt; Back the rail's when folded, beside the title upright),
+    /// the pick-one card on top while two edits clash.
+    private func itemBody(_ L: Ledger, _ B: Blend) -> some View {
+        ScrollViewReader { proxy in
+            ItemPage(cap: "Budget", title: detailTitle(L, B), spacing: 12) {
+                conflicts(L)
+                details(L, B)
             }
-            .buttonStyle(PressStyle(scale: 0.94))
-            .accessibilityLabel("Back to Budget")
-            PageTitle(cap: "Budget", title: detailTitle(L, B))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: cat) { _, c in
+                if c != nil { withAnimation(Motion.pick(reduce, Motion.spring)) { proxy.scrollTo("blend-limit", anchor: .top) } }
+            }
+            .onChange(of: editing) { _, e in
+                if e && cat == nil { withAnimation(Motion.pick(reduce, Motion.spring)) { proxy.scrollTo("blend-edit", anchor: .top) } }
+            }
         }
     }
 
@@ -916,18 +963,16 @@ struct BudgetView: View {
     }
 
     /// The month (".card" 16 × 18): the caption, what's left (34pt) and "left to spend" (15pt
-    /// medium, soft), the bar with today's line, what's spent and what that leaves a day (13pt).
+    /// medium, soft), the bar with today's line and what's spent (13pt). Fix28: no daily amount
+    /// here; Safe today is the one daily amount in the app.
     private func headCard(_ L: Ledger, _ B: Blend) -> some View {
         let m = L.money
         let g = B.total
         let over = g.left < -0.5
         let big: String = over ? m.f(-g.left) : m.f(g.left)
         let word: String = over ? " over" : " left to spend"
-        let days = B.monthDaysLeft
-        let daysText: String = "\(days) day" + (days == 1 ? "" : "s")
-        let sub: String = over
-            ? m.f(g.spent) + " spent of " + m.num(g.limit) + " · move money in to cover it"
-            : m.f(g.spent) + " spent of " + m.num(g.limit) + " · about " + m.f(g.perDay) + " a day for " + daysText
+        let spentOf: String = m.f(g.spent) + " spent of " + m.num(g.limit)
+        let sub: String = over ? spentOf + " · move money in to cover it" : spentOf
         let cap: String = wide ? "Budget · \(L.monthName) · day \(L.dayIndex) of \(L.periodDays)" : "This month"
         let aria: String = m.f(g.spent) + " spent of " + m.f(g.limit) + ". By today you would expect about " + m.f(g.line) + "."
         return Button { pick(.month) } label: {
@@ -1181,7 +1226,8 @@ struct BudgetView: View {
         let jar: RentJarState? = RentJar.state(L.household, today: L.todayIso)
         let book: ParentsBook? = RentJar.parents(L.household, bills: L.bills, today: L.todayIso)
         let behind: Int = jar?.behind ?? 0
-        let pill: String = behind == 0 ? "On track" : (behind == 1 ? "1 month behind" : "\(behind) months behind")
+        let pill: String = jar?.status ?? "On track"
+        let onTrack: Bool = behind == 0 && jar?.dueToday == nil
         let big: String = jar.map { m.f($0.inJar) } ?? (book.map { "\($0.count) of 12" } ?? "")
         let word: String = jar.map { "in of \(m.num($0.amt))" } ?? (book == nil ? "" : "parents' cheques paid")
         let parents: String = book.map { " · parents' cheque \($0.count) of 12" } ?? ""
@@ -1202,7 +1248,7 @@ struct BudgetView: View {
                     Text("Rent jar").font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if jar != nil {
-                        BudWordPill(text: pill, color: behind == 0 ? BudTok.lime : BudTok.amber)
+                        BudWordPill(text: pill, color: onTrack ? BudTok.lime : BudTok.amber)
                     } else if !isSet {
                         LineGlyph(name: "chevron.right", size: 16, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
                     }
@@ -2290,22 +2336,10 @@ struct BudgetView: View {
         }
     }
 
-    /// Extra to debt in steps of 250, the debt-free date and the buffer after it, the payoff plan.
+    /// Extra to debt (Fix28Extra, `ExtraToDebtCard`): − / + in steps of 250 moves the bolt, both
+    /// debt-free dates under it, then months sooner, less interest and what's left in the buffer.
     private func extraCard(_ L: Ledger, _ B: Blend) -> some View {
-        let m = L.money
-        let extra = L.extraPayment
-        return card {
-            Cap("Extra to debt · paid with the bills")
-            stepRow("Each month", value: m.f(extra), less: "Pay \(m.num(250)) less", more: "Pay \(m.num(250)) more",
-                    minus: { store.setExtra(max(0, extra - 250)) }, plus: { store.setExtra(extra + 250) })
-            HStack(alignment: .top, spacing: 10) {
-                stat("Debt-free by", L.debtFreeLabel, color: Tok.text)
-                stat("Bill buffer after this", m.f(B.buffer), color: B.buffer < 0 ? Tok.hot : Tok.text)
-            }
-            .padding(.top, 12)
-            pill("Open payoff plan") { router.openDebts() }
-                .padding(.top, 12)
-        }
+        ExtraToDebtCard(ledger: L, buffer: B.buffer)
     }
 
     private func stat(_ label: String, _ value: String, color: Color) -> some View {

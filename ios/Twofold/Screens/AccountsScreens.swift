@@ -18,10 +18,16 @@ import UniformTypeIdentifiers
 /// the minimum or another amount, each opening the keypad), its installment plans, Add entry,
 /// Edit card, Add a plan and Import statement. Touch and hold an account for Edit and Entries.
 /// Open Duo: a tap shows the item on the right (tap it again for All accounts). Folded and
-/// upright (Fold5Split): a tap opens the details in place of the list, with Back to the list.
+/// upright (Fold5Split): a tap opens the details as their own page (`Route.accountItem`, ""
+/// for All accounts; "Accounts" above its name), so there's one Back: the rail's when folded,
+/// beside the title upright. If that account is deleted (here or on the other phone) the page
+/// goes back to Accounts; unfolded to the open Duo, it shows the two panes with it picked.
 /// Under All accounts, "Match your bank" opens the monthly check (Match25, MatchScreens.swift).
 @MainActor
 struct AccountsView: View {
+    /// `Route.accountItem`: this account's details on their own page (folded and upright); ""
+    /// is All accounts. nil: the list.
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
@@ -30,28 +36,53 @@ struct AccountsView: View {
     @State private var selected: String?
     @State private var query = ""
     @State private var range: MSRange = .six
-    /// Folded and upright: the details are open in place of the list.
-    @State private var narrowOpen = false
+
+    init(item: String? = nil) {
+        self.item = item
+        _selected = State(initialValue: (item?.isEmpty ?? true) ? nil : item)
+    }
 
     private var wide: Bool { router.isWide && !halfPane }
 
     var body: some View {
         if let L = store.ledger() {
             let hist = history(L, ids: L.accounts.map(\.id))
-            if !wide && narrowOpen {
-                MSNarrowDetail(cap: "Accounts", line: detailLine(L), back: { closeDetail() }) {
-                    details(L, hist)
-                }
-                .transition(.opacity)
-            } else {
-                SplitPage(title: "Accounts", cap: "More", route: .accounts, note: MSKit.count(L.accounts.count, "account"),
-                          spacing: 0) {
-                    list(L, hist)
-                } detail: {
-                    if wide { details(L, hist) }
+            // This account's page while it's gone (folded or upright): go back to Accounts.
+            let gone: Bool = !wide && !itemExists(L)
+            // A ZStack (not a Group) so the modifiers below sit on one view that stays put when
+            // the page switches between the item's page and the panes (folding, unfolding).
+            ZStack {
+                if item != nil && !wide && !gone {
+                    ItemPage(cap: "Accounts", title: detailLine(L)) {
+                        details(L, hist)
+                    }
+                } else {
+                    SplitPage(title: "Accounts", cap: "More", route: .accounts, note: MSKit.count(L.accounts.count, "account"),
+                              spacing: 0) {
+                        list(L, hist)
+                    } detail: {
+                        if wide { details(L, hist) }
+                    }
                 }
             }
+            .onAppear { if gone { leaveItem() } }
+            .onChange(of: gone) { _, now in
+                if now { leaveItem() }
+            }
         }
+    }
+
+    /// What this page shows still exists (always true on the list; All accounts while there
+    /// are accounts).
+    private func itemExists(_ L: Ledger) -> Bool {
+        guard item != nil else { return true }
+        guard let id = selected else { return !L.accounts.isEmpty }
+        return L.accounts.contains { $0.id == id }
+    }
+
+    /// Off this account's page, once (only when it's the page on top).
+    private func leaveItem() {
+        if let item, router.path.last == Route.accountItem(item) { router.back() }
     }
 
     /// The balance of `ids` from the first of the range's first month to today.
@@ -78,7 +109,7 @@ struct AccountsView: View {
             let all = groups(L, many: many)
             let shown = filtered(all, L, many: many)
             MSOverviewCard(cap: "All accounts", big: L.money.f(L.accountsTotal),
-                           note: overviewNote(L, hist, many: many, groups: all.count), on: selected == nil) {
+                           note: overviewNote(L, hist, many: many, groups: all.count), on: wide && selected == nil) {
                 pick(nil)
             }
             .rise(0)
@@ -93,7 +124,7 @@ struct AccountsView: View {
             ForEach(shown) { g in
                 let whole: AcctGroup = all.first { $0.id == g.id } ?? g
                 MSGroupHead(title: g.name, sum: L.money.f(groupSum(whole, L)))
-                ForEach(g.accounts) { a in item(a, L) }
+                ForEach(g.accounts) { a in accountRow(a, L) }
             }
             if shown.isEmpty {
                 Text("No accounts match “\(query)”")
@@ -160,8 +191,9 @@ struct AccountsView: View {
     }
 
     @ViewBuilder
-    private func item(_ a: Account, _ L: Ledger) -> some View {
-        let on = selected == a.id
+    private func accountRow(_ a: Account, _ L: Ledger) -> some View {
+        // Folded and upright nothing is picked (a tap opens the account's own page).
+        let on = wide && selected == a.id
         Group {
             if a.type == .card {
                 Button { pick(a.id) } label: { cardFace(a, L, on: on) }
@@ -179,7 +211,7 @@ struct AccountsView: View {
         }
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityHint(wide && on ? "Shows all accounts again. Touch and hold to edit it"
-                           : "Shows its details. Touch and hold to edit it")
+                           : wide ? "Shows its details. Touch and hold to edit it" : "Opens its details. Touch and hold to edit it")
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: a.type == .card ? 20 : 34, style: .continuous))
         .contextMenu {
             Button { router.form = .account(a) } label: { Label("Edit account", systemImage: "pencil") }
@@ -192,7 +224,7 @@ struct AccountsView: View {
     /// and the limit used as the thin bar.
     private func cardFace(_ a: Account, _ L: Ledger, on: Bool) -> some View {
         let cs = L.cardState(a)
-        return MSPayCard(name: cardName(a, L), tagLabel: "Owed", tagValue: L.money.f(cs.owed), last4: a.last4 ?? "",
+        return MSPayCard(name: cardName(a, L), tagLabel: "Owed", tagValue: L.money.f(cs.owedOnCard), last4: a.last4 ?? "",
                          foot: cardFoot(cs), ratio: cs.utilisation ?? 0, palette: palette(a, L), on: on)
     }
 
@@ -207,7 +239,7 @@ struct AccountsView: View {
         let cs = L.cardState(a)
         var s = cardName(a, L)
         if let l4 = a.last4, !l4.isEmpty { s += " ending \(l4)" }
-        s += ", \(L.money.f(cs.owed)) owed"
+        s += ", \(L.money.f(cs.owedOnCard)) owed"
         if let u = cs.utilisation { s += ", \(Int((u * 100).rounded()))% of the limit used" }
         if let d = cs.nextDue { s += ", due \(MSKit.monthDay(d))" }
         return s
@@ -225,25 +257,21 @@ struct AccountsView: View {
         L.cards.firstIndex { $0.id == a.id } ?? 0
     }
 
-    /// Open Duo: show the item on the right (again: All accounts). Folded: open its details.
+    /// Open Duo: shows the item on the right (again: All accounts). Folded and upright: opens
+    /// its details as their own page.
     private func pick(_ id: String?) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
-            if wide {
+        if wide {
+            withAnimation(Motion.pick(reduce, Motion.quick)) {
                 selected = (id != nil && selected == id) ? nil : id
-            } else {
-                selected = id
-                narrowOpen = true
             }
+        } else {
+            withAnimation(Motion.pick(reduce)) { router.open(.accountItem(id ?? "")) }
         }
     }
 
-    private func closeDetail() {
-        withAnimation(Motion.pick(reduce, Motion.quick)) { narrowOpen = false }
-    }
-
-    /// Folded: what the details show, under the page's caption.
+    /// Folded and upright: the item's page title (the account, or All accounts).
     private func detailLine(_ L: Ledger) -> String {
-        guard let id = selected, let a = L.accounts.first(where: { $0.id == id }) else { return "Overview" }
+        guard let id = selected, let a = L.accounts.first(where: { $0.id == id }) else { return "All accounts" }
         return cardOr(a, L)
     }
 
@@ -357,8 +385,9 @@ struct AccountsView: View {
                                          ("Minimum", L.money.f(cs.minDue))]
         MSDetailMain(icon: "💳", title: l4.isEmpty ? name : "\(name) ··\(l4)",
                      sub: limit > 0 ? "Credit card · limit \(limitText)" : "Credit card", onEdit: { router.form = .account(a) },
-                     bigCap: "Owed this statement", big: L.money.f(cs.owed), bigColor: cs.owed > 0.005 ? Tok.hot : Tok.text,
-                     bar: bar, facts: facts) {
+                     bigCap: "Owed this statement", big: L.money.f(cs.owedOnCard),
+                     bigColor: cs.owedOnCard > 0.005 ? Tok.hot : Tok.text, bar: bar, facts: facts,
+                     later: cs.planRemaining > 0.005 ? L.money.f(cs.planRemaining) : nil) {
             MSPayCard(name: name, tagLabel: "Limit", tagValue: limitText, last4: l4,
                       foot: a.who == .joint ? "Shared card" : L.name(a.who), ratio: cs.utilisation ?? 0,
                       palette: palette(a, L), big: true)
@@ -857,56 +886,6 @@ struct MSDetailStack<Content: View>: View {
     }
 }
 
-/// Folded and upright (Fold5Split / Up5Split, the details view): the details on their own in
-/// place of the list. Back (the 50pt nav-glass circle) beside the page's caption over what's
-/// open (15pt soft), 14pt above the cards; the page's padding (18 top; 16 left and 8 before the
-/// folded rail, else 18; 24 below with the rail, else 20).
-@MainActor
-struct MSNarrowDetail<Content: View>: View {
-    var cap: String
-    var line: String
-    var back: () -> Void
-    @ViewBuilder var content: Content
-    @Environment(\.barInset) private var barInset
-    @Environment(\.railShown) private var railShown
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 12) {
-                    Button(action: back) {
-                        LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
-                            .foregroundStyle(Tok.text)
-                            .frame(width: 50, height: 50)
-                            .navGlass(radius: 25)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(PressStyle(scale: 0.94))
-                    .accessibilityLabel("Back to \(cap)")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Cap(cap)
-                        Text(line).font(.geist(15)).foregroundStyle(Tok.sub2).lineLimit(1)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.bottom, 14)
-                content
-            }
-            .padding(.top, 18)
-            .padding(.leading, railShown ? 16 : 18)
-            .padding(.trailing, railShown ? 8 : 18)
-            .padding(.bottom, (railShown ? 24 : 20) + barInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollIndicators(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-        .pageBackground()
-        .foregroundStyle(Tok.text)
-        .toolbar(.hidden, for: .navigationBar)
-    }
-}
-
 /// The bar under the big figure (8pt) and its 12pt note.
 struct MSBar {
     var ratio: Double
@@ -917,7 +896,8 @@ struct MSBar {
 /// The details' first card (".card", 22pt): the tile with the name (17pt 600) and its line
 /// (12pt, 2 below), Edit (".gg" 38pt, 13pt, 14pt sides); then anything extra (a card's face);
 /// the caption (13pt soft, 16 above), the figure (32pt 600, −0.02em), the optional bar with
-/// its note, and the facts two to a row (12pt label, 15pt value; 10pt apart, 14 above).
+/// its note, and the facts two to a row (12pt label, 15pt value; 10pt apart, 14 above). A card
+/// with installments still to bill shows them as their own line under the figure (`later`).
 struct MSDetailMain<Extra: View>: View {
     var icon: String
     var title: String
@@ -929,6 +909,8 @@ struct MSDetailMain<Extra: View>: View {
     var bigColor: Color = Tok.text
     var bar: MSBar? = nil
     var facts: [(String, String)] = []
+    /// A card: its installments still to be billed (not part of the figure), nil: none.
+    var later: String? = nil
     @ViewBuilder var extra: Extra
 
     var body: some View {
@@ -953,6 +935,9 @@ struct MSDetailMain<Extra: View>: View {
             Text(big).font(.geist(32, .semibold)).tracking(em: -0.02, size: 32).foregroundStyle(bigColor)
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .contentTransition(.numericText())
+            if let later {
+                LaterInstallmentsLine(amount: later).padding(.top, 10)
+            }
             if let bar {
                 MSThinBar(ratio: bar.ratio, hot: bar.hot, height: 8).padding(.top, 8)
                 Text(bar.note).font(.geist(12)).foregroundStyle(Tok.sub)
@@ -972,6 +957,37 @@ extension MSDetailMain where Extra == EmptyView {
          bigCap: String, big: String, bigColor: Color = Tok.text, bar: MSBar? = nil, facts: [(String, String)] = []) {
         self.init(icon: icon, title: title, sub: sub, onEdit: onEdit, editLabel: editLabel, bigCap: bigCap, big: big,
                   bigColor: bigColor, bar: bar, facts: facts, extra: { EmptyView() })
+    }
+}
+
+/// A card's installments still to be billed, as their own line beside "Owed this statement"
+/// (Fix28Quick 4; Accounts and Debts): "📆 Installments later" and the amount (600), 15pt, in a
+/// 46pt row (16pt corners, 14pt sides, a 6% fill and a 1pt edge), so the statement figure is
+/// the same on both pages.
+struct LaterInstallmentsLine: View {
+    var amount: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("📆").font(.system(size: 15)).accessibilityHidden(true)
+            Text("Installments later").font(.geist(15)).foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            Text(amount).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06))
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(Tok.stroke, lineWidth: 1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Installments later, \(amount), billed in the months ahead, not part of this statement")
     }
 }
 

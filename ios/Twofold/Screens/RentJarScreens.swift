@@ -357,7 +357,7 @@ struct RentJarView: View {
             if jar != nil || book != nil {
                 nextFirstCard(L, jar, book).rise(3)
             }
-            if let j = jar, let miss = j.firstMissed {
+            if let j = jar, let miss = j.toPut {
                 holdToAdd(L, miss).rise(4)
             } else {
                 studioLink.rise(4)
@@ -378,17 +378,17 @@ struct RentJarView: View {
     /// "Feb"
     private func month(_ ym: String) -> String { DateKit.monthName(ym, short: true) }
 
-    /// "On track", "1 month behind", "2 months behind".
-    private func status(_ j: RentJarState) -> String {
-        if j.behind == 0 { return "On track" }
-        return j.behind == 1 ? "1 month behind" : "\(j.behind) months behind"
-    }
+    /// "On track", "Due today" (on the 1st), "1 month behind" (from the 2nd), "2 months behind".
+    private func status(_ j: RentJarState) -> String { j.status }
+
+    /// Nothing behind and nothing due today.
+    private func onTrack(_ j: RentJarState) -> Bool { j.behind == 0 && j.dueToday == nil }
 
     // MARK: Left pane
 
     private func statusPill(_ j: RentJarState) -> some View {
-        Way25Pill(text: status(j), ok: j.behind == 0)
-            .animation(Motion.pick(reduce, Motion.tint), value: j.behind)
+        Way25Pill(text: status(j), ok: onTrack(j))
+            .animation(Motion.pick(reduce, Motion.tint), value: status(j))
     }
 
     /// The lease's cheques (".lease": 4 across, 10 apart, 62 tall): two cleared, the next with its
@@ -420,7 +420,7 @@ struct RentJarView: View {
     private func jarBlock(_ L: Ledger, _ j: RentJarState) -> some View {
         let height: CGFloat = wide ? 336 : 300
         let m = L.money
-        let state: String = j.behind == 0 ? "on track" : status(j)
+        let state: String = onTrack(j) ? "on track" : status(j).lowercased()
         let aria = "Rent jar, \(m.f(j.inJar)) of \(m.num(j.amt)) for the \(day(j.next)) cheque, \(state)"
         let jarMax: CGFloat = upright ? 330 : CGFloat.infinity
         let expected: Double? = j.behind > 0 ? j.expectedLevel : nil
@@ -439,7 +439,7 @@ struct RentJarView: View {
     }
 
     /// ".lv": one row per month (equal heights, 16 above), its circle (34) and the month (15pt
-    /// semibold) over "6,500 in", "missed" or "on the 1st" (12pt).
+    /// semibold) over "6,500 in", "due today", "missed" or "on the 1st" (12pt).
     private func monthsList(_ L: Ledger, _ j: RentJarState) -> some View {
         let rows: [RentMonth] = j.months.reversed()
         return VStack(alignment: .leading, spacing: 0) {
@@ -455,6 +455,7 @@ struct RentJarView: View {
     private func monthSub(_ m: Money, _ r: RentMonth) -> String {
         switch r.state {
         case .filled: return "\(m.num(r.put)) in"
+        case .due: return "due today"
         case .missed: return "missed"
         case .coming: return "on the 1st"
         }
@@ -634,7 +635,7 @@ struct RentJarView: View {
         .accessibilityElement(children: .ignore)
     }
 
-    /// Behind: hold to put the oldest missed month in.
+    /// Behind or due today: hold to put the oldest missed month (else today's) in.
     private func holdToAdd(_ L: Ledger, _ miss: RentMonth) -> some View {
         let m = L.money
         let amount: Double = miss.share
@@ -673,7 +674,8 @@ struct RentJarView: View {
 // MARK: Jar
 
 /// A month's circle (".lv i", 34): the tick on lime to cyan when its share went in, "!" in an
-/// orange ring when missed, "1" in a dashed ring while its 1st is still to come.
+/// orange ring when missed, "1" in an orange ring on its 1st (due today), "1" in a dashed ring
+/// while its 1st is still to come.
 private struct RentMonthDot: View {
     var state: RentMonthState
 
@@ -685,6 +687,10 @@ private struct RentMonthDot: View {
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(Way25Ink.tickGradient))
                     .background(Circle().fill(Way25Ink.ringGlow).blur(radius: 8))
+            case .due:
+                Text("1").font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                    .frame(width: 34, height: 34)
+                    .overlay(Circle().strokeBorder(Way25Ink.late, lineWidth: 2))
             case .missed:
                 Text("!").font(.geist(15, .semibold)).foregroundStyle(Tok.text)
                     .frame(width: 34, height: 34)

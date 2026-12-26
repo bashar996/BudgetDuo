@@ -480,8 +480,9 @@ struct DebtView: View {
             .accessibilityLabel(aria)
     }
 
-    /// ".card" (22): "Owed this statement" (13pt) over the amount (32pt semibold), what share of
-    /// the limit it uses (12pt, 4 below), then Statement due, Minimum, Interest and Limit left.
+    /// ".card" (22): "Owed this statement" (13pt) over the amount (32pt semibold), installments
+    /// still to bill as their own line (10 below, when there are any), what share of the limit
+    /// it uses (12pt, 4 below), then Statement due, Minimum, Interest and Limit left.
     private func owedCard(_ a: Account, _ cs: CardPlanState, _ L: Ledger) -> some View {
         let limit: Double = cs.limit ?? 0
         let used = Int(((cs.utilisation ?? 0) * 100).rounded())
@@ -500,6 +501,9 @@ struct DebtView: View {
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .contentTransition(.numericText())
                 .animation(Motion.pick(reduce), value: cs.owedOnCard)
+            if cs.planRemaining > 0.005 {
+                LaterInstallmentsLine(amount: L.money.f(cs.planRemaining)).padding(.top, 10).padding(.bottom, 6)
+            }
             Text(barNote).font(.geist(12)).foregroundStyle(Tok.sub)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 4)

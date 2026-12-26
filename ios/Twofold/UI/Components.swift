@@ -580,9 +580,13 @@ struct SyncIssueLine: View {
         var id: Int { self == .offline ? 0 : 1 }
     }
 
-    /// Budget's first page shows the pick-one itself.
+    /// Budget's first page (and a jar's or bill's own page over it) shows the pick-one itself.
     private var conflict: Bool {
-        !store.limitConflicts.isEmpty && !(router.tab == .budget && router.path.isEmpty)
+        let onBudget: Bool = router.tab == .budget && router.path.allSatisfy { r in
+            if case .budgetItem = r { return true }
+            return false
+        }
+        return !store.limitConflicts.isEmpty && !onBudget
     }
 
     var body: some View {
