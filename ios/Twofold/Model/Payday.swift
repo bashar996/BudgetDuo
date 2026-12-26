@@ -23,6 +23,13 @@ import Foundation
 //   calendar month (`StudioCheque.put`), kept in the record so it can be taken back exactly;
 // - the bank checklist ("Move to savings", "Move to rent") only ticks off the transfers you make
 //   in your bank yourself.
+//
+// Short (Fix28Pay): before anything is split, what came in is compared with the jars' total. When
+// the jars take more, nothing pours until it fits: a jar's − takes up to 100 off it, or "Take 320
+// from Other" takes the gap from the other spending jars (and the rest from the largest jar that
+// can be trimmed when they hold less). Bills, the rent jar, your parents' rent and the debts are
+// locked. A trim is for that month only: it's kept in the payday's record
+// (`PaydayRecord.trim`) and Budget's limits never change.
 
 /// One jar the pay is poured into, in Budget's order.
 enum PaydayJarKind: String, CaseIterable, Codable {
@@ -54,6 +61,17 @@ enum PaydayJarKind: String, CaseIterable, Codable {
         case .jars: return "🍿"
         }
     }
+
+    /// Bills, rents and debts stay whole: they can't be trimmed when the pay is short.
+    var locked: Bool {
+        switch self {
+        case .bills, .rent, .parents, .debts: return true
+        case .savings, .pocket, .weekly, .jars: return false
+        }
+    }
+
+    /// The name in "Take 200 from Other and 120 from Weekly".
+    var takeName: String { self == .jars ? "Other" : name }
 }
 
 /// One jar with what goes into it.
@@ -106,11 +124,14 @@ struct PaydayRecord: Codable, Equatable {
     var studioAdd: Double?
     /// The bank checklist: "savings", "rent", "studio" → ticked.
     var bank: [String: Bool]?
+    /// This month's trims when the pay was short: kind raw value → how much was taken off that
+    /// jar for this payday only (Budget's limits stay as they are).
+    var trim: [String: Double]?
 
     init(jars: [String: Bool]? = nil, left: String? = nil, leftAmt: Double? = nil, studioId: String? = nil,
-         studioYm: String? = nil, studioAdd: Double? = nil, bank: [String: Bool]? = nil) {
+         studioYm: String? = nil, studioAdd: Double? = nil, bank: [String: Bool]? = nil, trim: [String: Double]? = nil) {
         self.jars = jars; self.left = left; self.leftAmt = leftAmt; self.studioId = studioId
-        self.studioYm = studioYm; self.studioAdd = studioAdd; self.bank = bank
+        self.studioYm = studioYm; self.studioAdd = studioAdd; self.bank = bank; self.trim = trim
     }
 
     /// Lenient: a damaged record must never stop the household from loading.
@@ -123,6 +144,7 @@ struct PaydayRecord: Codable, Equatable {
         studioYm = try? c.decode(String.self, forKey: .studioYm)
         studioAdd = try? c.decode(Double.self, forKey: .studioAdd)
         bank = try? c.decode([String: Bool].self, forKey: .bank)
+        trim = try? c.decode([String: Double].self, forKey: .trim)
     }
 
     /// Where the left over went (kept when nothing was picked).
@@ -130,6 +152,22 @@ struct PaydayRecord: Codable, Equatable {
 
     /// A bank line is ticked.
     func ticked(_ line: String) -> Bool { bank?[line] ?? false }
+
+    /// Everything trimmed off the jars that can be trimmed (locked jars' entries don't count).
+    var trimTotal: Double {
+        var t: Double = 0
+        for (raw, v) in trim ?? [:] {
+            guard let k = PaydayJarKind(rawValue: raw), !k.locked else { continue }
+            t += max(0, v)
+        }
+        return t
+    }
+}
+
+/// What "Take 320 from Other" takes off one jar.
+struct PaydayTake: Equatable {
+    let kind: PaydayJarKind
+    let amount: Double
 }
 
 /// A slice of the ring around the coin: a jar (or the left over, id "over") from `from` to `to`
@@ -143,10 +181,21 @@ struct PaydayArc: Equatable {
 /// The month's pay split into Budget's jars.
 struct PaydayPlan: Equatable {
     let income: Double
-    /// The jars with something to pour (0.5 or more), in Budget's order.
+    /// The jars with something to pour (0.5 or more), in Budget's order. With a trim, each
+    /// jar's amount is what's left after it (`cuts` holds what was taken off).
     let jars: [PaydayJar]
+    /// This month's trims taken off the jars (`trimmed`), never more than a jar held.
+    let cuts: [PaydayJarKind: Double]
+
+    /// What one − on a jar takes off at most.
+    static let stepMax: Double = 100
+
+    private init(income: Double, jars: [PaydayJar], cuts: [PaydayJarKind: Double]) {
+        self.income = income; self.jars = jars; self.cuts = cuts
+    }
 
     init(_ i: PaydayInput) {
+        cuts = [:]
         income = max(0, i.income)
         let all: [PaydayJar] = [
             PaydayJar(kind: .bills, amount: i.bills),
@@ -192,6 +241,80 @@ struct PaydayPlan: Equatable {
     /// The jars still to pour, in order (what hold to split pours, one after another).
     func remaining(_ poured: Set<PaydayJarKind>) -> [PaydayJar] { jars.filter { !poured.contains($0.kind) } }
 
+    // MARK: Short
+
+    /// The plan with this month's trims (`PaydayRecord.trim`) taken off: locked jars stay whole,
+    /// no jar goes below 0, and a jar trimmed to 0 stays in the plan (shown as 0).
+    func trimmed(_ trim: [String: Double]?) -> PaydayPlan {
+        guard let trim, !trim.isEmpty else { return self }
+        var out: [PaydayJar] = []
+        var cut: [PaydayJarKind: Double] = cuts
+        for j in jars {
+            let asked: Double = j.kind.locked ? 0 : max(0, trim[j.kind.rawValue] ?? 0)
+            let take: Double = min(asked, j.amount)
+            if take > 0 { cut[j.kind] = (cut[j.kind] ?? 0) + take }
+            out.append(PaydayJar(kind: j.kind, amount: j.amount - take))
+        }
+        return PaydayPlan(income: income, jars: out, cuts: cut)
+    }
+
+    /// What was taken off a jar this month.
+    func cut(_ k: PaydayJarKind) -> Double { cuts[k] ?? 0 }
+
+    /// Everything taken off this month.
+    var cutTotal: Double { cuts.values.reduce(0.0, +) }
+
+    /// How much more the jars take than came in (0 when it fits).
+    var short: Double { max(0, planned - income) }
+
+    /// The jars take more than came in (by 0.5 or more): nothing splits until it fits.
+    var isShort: Bool { short >= 0.5 }
+
+    /// Every jar is poured and the pay covers them all: "All set".
+    func isAllSet(_ poured: Set<PaydayJarKind>) -> Bool { isDone(poured) && !isShort }
+
+    /// What tapping a jar's − takes off: up to 100, never more than the gap or what the jar
+    /// holds; 0 when it fits, for a locked jar and for one already empty.
+    func trimStep(_ k: PaydayJarKind) -> Double {
+        guard isShort, !k.locked else { return 0 }
+        let take: Double = min(PaydayPlan.stepMax, short, amount(k))
+        return take >= 0.5 ? take : 0
+    }
+
+    /// Everything the jars that can be trimmed still hold.
+    var trimmable: Double { jars.filter { !$0.kind.locked }.reduce(0.0) { $0 + $1.amount } }
+
+    /// Trimming can close the gap (the locked jars alone fit in the pay).
+    var canFit: Bool { !isShort || trimmable + 0.5 > short }
+
+    /// "Take 320 from Other": the gap, from the other spending jars first; when they hold less,
+    /// the rest from the largest jar that can be trimmed (then the next largest, if it takes
+    /// more than one). Empty when it fits or trimming can't close the gap.
+    func cover() -> [PaydayTake] {
+        guard isShort, canFit else { return [] }
+        var need: Double = short
+        var out: [PaydayTake] = []
+        let other: Double = amount(.jars)
+        if other >= 0.5 {
+            let take: Double = min(other, need)
+            out.append(PaydayTake(kind: .jars, amount: take))
+            need -= take
+        }
+        // Largest first; Budget's order breaks a tie.
+        let rest: [PaydayJar] = jars.enumerated()
+            .filter { !$0.element.kind.locked && $0.element.kind != .jars && $0.element.amount >= 0.5 }
+            .sorted { (a: (offset: Int, element: PaydayJar), b: (offset: Int, element: PaydayJar)) -> Bool in
+                a.element.amount != b.element.amount ? a.element.amount > b.element.amount : a.offset < b.offset
+            }
+            .map { $0.element }
+        for j in rest where need >= 0.005 {
+            let take: Double = min(j.amount, need)
+            out.append(PaydayTake(kind: j.kind, amount: take))
+            need -= take
+        }
+        return out
+    }
+
     /// The ring: each jar's share of the pay, then the left over (when there is some). When the
     /// jars take more than comes in, the slices share the whole turn by their amounts.
     func arcs() -> [PaydayArc] {
@@ -200,7 +323,7 @@ struct PaydayPlan: Equatable {
         guard whole > 0 else { return [] }
         var out: [PaydayArc] = []
         var at: Double = 0
-        for j in jars {
+        for j in jars where j.amount >= 0.5 {
             let w: Double = j.amount / whole
             out.append(PaydayArc(id: j.id, from: at, to: at + w))
             at += w
@@ -305,17 +428,44 @@ enum Payday {
     static func studioPut(existing: Double, add: Double) -> Double { max(0, existing) + max(0, add) }
     static func studioTakeBack(existing: Double, added: Double) -> Double { max(0, max(0, existing) - max(0, added)) }
 
-    /// The bank checklist's lines with their amounts: savings and rent when the month has them,
-    /// and the studio when the left over went there.
+    /// The bank checklist's lines with their amounts: savings and rent when the month has them
+    /// (savings as trimmed this month), and the studio when the left over went there.
     static func bankLines(_ plan: PaydayPlan, record: PaydayRecord) -> [(id: String, title: String, amount: Double)] {
         var out: [(id: String, title: String, amount: Double)] = []
-        if plan.has(.savings) { out.append((id: "savings", title: "Move to savings", amount: plan.amount(.savings))) }
+        if plan.has(.savings) && plan.amount(.savings) >= 0.5 { out.append((id: "savings", title: "Move to savings", amount: plan.amount(.savings))) }
         if plan.has(.rent) { out.append((id: "rent", title: "Move to rent", amount: plan.amount(.rent))) }
         let studio: Double = record.studioAdd ?? 0
         if record.leftChoice == .studio && studio >= 0.5 {
             out.append((id: "studio", title: "Move to the studio", amount: studio))
         }
         return out
+    }
+
+    /// "Take 320 from Other", "Take 200 from Other and 120 from Weekly" (`num` writes an amount).
+    static func takeLine(_ takes: [PaydayTake], num: (Double) -> String) -> String {
+        let parts: [String] = takes.map { (t: PaydayTake) -> String in "\(num(t.amount)) from \(t.kind.takeName)" }
+        guard let last = parts.last else { return "" }
+        if parts.count == 1 { return "Take \(last)" }
+        let head: String = parts.dropLast().joined(separator: ", ")
+        return "Take \(head) and \(last)"
+    }
+
+    /// The fields "Take …" writes: each jar's trim for the month, added to what it already had.
+    static func trimAfter(_ plan: PaydayPlan, takes: [PaydayTake]) -> [PaydayJarKind: Double] {
+        var out: [PaydayJarKind: Double] = [:]
+        for t in takes where !t.kind.locked && t.amount > 0 {
+            out[t.kind] = (out[t.kind] ?? plan.cut(t.kind)) + t.amount
+        }
+        return out
+    }
+
+    /// Split as Usual from the reminder: `short` is how short the plan was when the reminder was
+    /// scheduled (before any trim); it's still short unless that month's trims cover it. Without
+    /// the record (the household isn't known yet) a short plan stays short.
+    static func stillShort(short: Double, record: PaydayRecord?) -> Bool {
+        guard short >= 0.5 else { return false }
+        let trimmed: Double = record?.trimTotal ?? 0
+        return short - trimmed >= 0.5
     }
 
     /// Who is paid on the payday.
