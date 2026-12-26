@@ -116,7 +116,7 @@ struct SettingsView: View {
         let steps = L.setupSteps
         let done = steps.filter(\.done).count
         let partner: String = store.me == .b ? h.nameA : h.nameB
-        let note: String = store.partnerJoined ? "Shared with \(partner) · \(syncWord)" : "Waiting for \(partner) to join"
+        let note: String = store.partnerJoined ? "Shared with \(partner)" + syncWord : "Waiting for \(partner) to join"
         return VStack(alignment: .leading, spacing: 0) {
             MpOverviewCard(cap: "Signed in as", big: L.name(store.me), note: note, selected: !pushes && sel == nil) { pick(nil) }
                 .rise(0)
@@ -171,8 +171,10 @@ struct SettingsView: View {
         }
     }
 
+    /// " · offline" or " · syncing"; nothing once it's synced (no "synced" unless something's
+    /// wrong).
     private var syncWord: String {
-        store.offline ? "offline" : store.syncing ? "syncing" : "synced"
+        store.offline ? " · offline" : store.syncing ? " · syncing" : ""
     }
 
     // MARK: Details

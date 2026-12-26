@@ -9,9 +9,10 @@ import UniformTypeIdentifiers
 /// rule, pay, pocket money, the money date); Together (the invite code). The details: for the
 /// summary, what each of you paid and who paid for what; Settle up with hold to settle, Undo,
 /// the settle-up record and Full view (Settle up full width); the split rule's chips (with the
-/// custom share); each of your pay; each of your pocket money; the money-date checklist; the
-/// invite code with Copy and Share. Partner not joined yet (Duo5StatesJoining): the summary's
-/// details start with the invite and the setup steps. Open Duo: list left, details right (the
+/// custom share); each of your pay; each of your pocket money; the weekly money date (next
+/// date, Open it, Move it, the last five dates); the invite code with Copy and Share. Partner
+/// not joined yet (Duo5StatesJoining): the summary's details start with the invite and the
+/// setup steps. Open Duo: list left, details right (the
 /// summary until you pick; picking the picked card again returns to the summary). Folded and
 /// upright: the list alone; picking a card (the summary card too) opens its details as its own
 /// page (`Route.usItem`, "" for the summary), so there's one Back: the rail's when folded,
@@ -26,6 +27,8 @@ struct UsTwoView: View {
     @Environment(\.halfPane) private var halfPane
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var copied = false
+    /// Move it: the money date's day and time.
+    @State private var dateSheet = false
     /// Whose details show (nil: the summary).
     @State private var sel: UsItem?
 
@@ -129,14 +132,17 @@ struct UsTwoView: View {
         return "\(L.name(.a)) \(L.money.f(a)) · \(L.name(.b)) \(L.money.f(b))"
     }
 
+    /// "Sat Dec 27", or "Today" on the day.
     private func dateSub(_ L: Ledger) -> String {
-        let n = Catalog.moneyDateChecks.count
-        let done = checksDone(L)
-        return done == n ? "All \(n) done for \(L.monthName)" : "\(done) of \(n) done for \(L.monthName)"
+        let next: String = nextDate(L)
+        return next == L.todayIso ? "Today" : MoneyDate.shortDate(next)
     }
 
-    private func checksDone(_ L: Ledger) -> Int {
-        Catalog.moneyDateChecks.indices.filter { L.household.checks["\(L.ym):\($0)"] ?? false }.count
+    /// The coming money date: today on the day, else the next one.
+    private func nextDate(_ L: Ledger) -> String {
+        let h = L.household
+        if MoneyDate.isDay(L.todayIso, h) { return L.todayIso }
+        return MoneyDate.next(after: L.todayIso, weekday: MoneyDate.weekday(h))
     }
 
     private func partnerName(_ L: Ledger) -> String {
@@ -159,9 +165,11 @@ struct UsTwoView: View {
         }
     }
 
+    /// " · offline, …" or " · syncing"; nothing once it's synced (no "synced" unless
+    /// something's wrong).
     private var syncText: String {
-        if store.offline { return "offline, changes sync when you’re back" }
-        return store.syncing ? "syncing" : "synced"
+        if store.offline { return " · offline, changes sync when you’re back" }
+        return store.syncing ? " · syncing" : ""
     }
 
     @ViewBuilder
@@ -173,7 +181,7 @@ struct UsTwoView: View {
             setupCard(L).rise(0)
         }
         MpHeadCard(icon: "🤝", title: "Us two",
-                   sub: store.partnerJoined ? "\(h.nameA) and \(h.nameB) · \(syncText)" : "\(h.nameA) · \(syncText)",
+                   sub: store.partnerJoined ? "\(h.nameA) and \(h.nameB)" + syncText : h.nameA + syncText,
                    bigCap: "Shared this month", big: L.money.f(shared),
                    facts: [MpFact(label: "\(L.name(.a)) paid", value: L.money.f(s.paid[.a] ?? 0)),
                            MpFact(label: "\(L.name(.b)) paid", value: L.money.f(s.paid[.b] ?? 0))])
@@ -483,41 +491,65 @@ struct UsTwoView: View {
 
     // MARK: Money date
 
+    /// The weekly money date (Duo5SplitUstwo with Money date picked, Date25): the next date
+    /// large, how it repeats and when; Open it (the four steps, any day) and Move it (the day
+    /// and time for both of you, and this phone's reminder); what you look at, with this week's
+    /// numbers; the last five dates.
     @ViewBuilder
     private func dateDetail(_ L: Ledger) -> some View {
-        let checks = Catalog.moneyDateChecks
-        let done = checksDone(L)
-        MpHeadCard(icon: "☕", title: "Money date", sub: "A short look at the month together",
-                   bigCap: L.monthName, big: "\(done) of \(checks.count) done", bigColor: done == checks.count ? Tok.cap : Tok.text)
-            .rise(0)
+        let h = L.household
+        let wd: Int = MoneyDate.weekday(h)
+        let next: String = nextDate(L)
+        let time: String = MoneyDate.timeLabel(MoneyDate.minute(h))
+        MpHeadCard(icon: "☕", title: "Money date", sub: "A short look at the week together",
+                   bigCap: "Next", big: next == L.todayIso ? "Today" : MoneyDate.shortDate(next),
+                   facts: [MpFact(label: "Repeats", value: "Every \(MoneyDate.dayName(wd))"),
+                           MpFact(label: "Time", value: time)]) {
+            Button("Open it") { router.open(.moneyDate) }
+                .buttonStyle(FlowPillStyle(height: 38, fontSize: 13, hPad: 14))
+                .accessibilityHint("Opens the money date: jars, bills ahead, debts, then your coin")
+        }
+        .rise(0)
         MpRowsCard(title: "What you look at") {
-            ForEach(Array(checks.enumerated()), id: \.offset) { k, t in
-                checkRow(key: "\(L.ym):\(k)", text: t, on: L.household.checks["\(L.ym):\(k)"] ?? false, first: k == 0)
-            }
+            ListRow(title: "This week’s jars", sub: jarsLine(L), first: true, leading: { IconTile(icon: "🫙") })
+            ListRow(title: "Bills ahead", sub: billsLine(L), leading: { IconTile(icon: "📅") })
+            ListRow(title: "Debts stepping down", sub: debtsLine(L), leading: { IconTile(icon: "💳") })
         }
         .rise(1)
+        Button("Move it") { dateSheet = true }
+            .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+            .accessibilityHint("Changes the day and time for both of you, and this phone’s reminder")
+            .sheet(isPresented: $dateSheet) {
+                MoneyDateTimeSheet()
+                    .environment(store)
+                    .environment(router)
+            }
+            .rise(2)
+        MpRowsCard(title: "Your last dates") {
+            MoneyDateLastFive(L: L)
+                .padding(.top, 10).padding(.bottom, 6)
+        }
+        .rise(3)
     }
 
-    private func checkRow(key: String, text: String, on: Bool, first: Bool) -> some View {
-        Button { store.toggleCheck(key) } label: {
-            HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(on ? AnyShapeStyle(Tok.litGradient) : AnyShapeStyle(Color.clear))
-                    RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(on ? Color.clear : Tok.stroke, lineWidth: 1.5)
-                    if on { Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Tok.onLit) }
-                }
-                .frame(width: 24, height: 24)
-                Text(text).font(.geist(15)).foregroundStyle(on ? Tok.sub : Tok.text).strikethrough(on)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 7)
-            .frame(minHeight: 50)
-            .overlay(alignment: .top) { if !first { Hairline() } }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.press)
-        .accessibilityAddTraits(on ? .isSelected : [])
+    /// "AED 3,732 left in the jars"
+    private func jarsLine(_ L: Ledger) -> String {
+        "\(L.money.f(SpendingJars.left(L))) left in the jars"
+    }
+
+    /// "3 due in the next 7 days · 1 late", or "Nothing due in the next 7 days".
+    private func billsLine(_ L: Ledger) -> String {
+        let n: Int = MoneyDate.upcoming(L).count
+        let late: Int = MoneyDate.late(L).count
+        let due: String = n == 0 ? "Nothing due in the next 7 days" : "\(n) due in the next 7 days"
+        return late > 0 ? "\(due) · \(late) late" : due
+    }
+
+    /// "Down AED 3,060 since last month", "Up …", or "Month by month" with nothing to compare.
+    private func debtsLine(_ L: Ledger) -> String {
+        guard let down = MoneyDate.downSinceLastMonth(MoneyDate.debtMonths(L, count: 2)) else { return "Month by month" }
+        if abs(down) < 0.5 { return "Same as last month" }
+        return "\(down < 0 ? "Up" : "Down") \(L.money.f(abs(down))) since last month"
     }
 
     // MARK: Invite

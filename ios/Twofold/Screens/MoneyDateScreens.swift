@@ -18,7 +18,8 @@ import UIKit
 //
 // Open Duo: the title, the steps and the picture on the left up to the hinge; the cards and
 // Next on the right. Folded and upright: one column, Next stays at the bottom. Back: the rail's
-// (open, folded) or beside the title (upright); the caption "Today" is where it returns.
+// (open, folded) or beside the title (upright); the caption is where it returns ("Today", or
+// "Us two" when opened from Us two › Money date).
 // Reduce Motion: no falling water, growing bars, pulsing bubbles, swaying coins or confetti.
 
 // MARK: Look
@@ -215,7 +216,7 @@ struct MoneyDateView: View {
                 .accessibilityHint("Back to \(router.backTitle)")
             }
             VStack(alignment: .leading, spacing: 4) {
-                PageTitle(cap: "Today", title: "Money date")
+                PageTitle(cap: router.canGoBack ? router.backTitle : "Today", title: "Money date")
                 SyncIssueLine()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -938,18 +939,35 @@ private struct DateRoadShape: Shape {
     }
 }
 
-/// A small round face: a coloured dot with two eyes (the road's start, the steps' top).
+/// A small round face: a coloured dot with two eyes (the road's start); on the steps' top it
+/// smiles too (Date25DuoDebts: eyes 2pt up, `q5 5 10 0` 7pt under the middle, in a 54pt dot).
 private struct DateFaceDot: View {
     var color: Color
     var size: CGFloat
+    var smile: Bool = false
 
     var body: some View {
         Circle().fill(color)
             .overlay(Circle().stroke(Color.white, lineWidth: max(1, size / 21)))
             .overlay {
-                HStack(spacing: size * 0.26) {
+                // Smiling, the eyes sit closer, as drawn (15pt apart in the 54pt dot).
+                HStack(spacing: size * (smile ? 0.18 : 0.26)) {
                     Circle().fill(DateTok.markerInk).frame(width: size * 0.1, height: size * 0.1)
                     Circle().fill(DateTok.markerInk).frame(width: size * 0.1, height: size * 0.1)
+                }
+                .offset(y: smile ? -size * 0.037 : 0)
+            }
+            .overlay {
+                if smile {
+                    // The same Q curve as the big coins' smile (DateCoinFace), in 54ths.
+                    Canvas { ctx, sz in
+                        let k: CGFloat = sz.width / 54
+                        let c = CGPoint(x: sz.width / 2, y: sz.height / 2)
+                        var mouth = Path()
+                        mouth.move(to: CGPoint(x: c.x - 5 * k, y: c.y + 7 * k))
+                        mouth.addQuadCurve(to: CGPoint(x: c.x + 5 * k, y: c.y + 7 * k), control: CGPoint(x: c.x, y: c.y + 12 * k))
+                        ctx.stroke(mouth, with: .color(DateTok.markerInk), style: StrokeStyle(lineWidth: 2.4 * k, lineCap: .round))
+                    }
                 }
             }
             .frame(width: size, height: size)
@@ -1083,8 +1101,8 @@ private struct DebtStairs: View {
 
     private func pair(_ s: CGFloat, x: CGFloat, top: CGFloat) -> some View {
         HStack(spacing: -14 * s) {
-            DateFaceDot(color: DateTok.dotA, size: 54 * s)
-            DateFaceDot(color: DateTok.dotB, size: 54 * s)
+            DateFaceDot(color: DateTok.dotA, size: 54 * s, smile: true)
+            DateFaceDot(color: DateTok.dotB, size: 54 * s, smile: true)
         }
         .rotationEffect(.degrees(beat && !reduce ? 4 : (reduce ? 0 : -4)), anchor: .bottom)
         .position(x: x * s, y: (top - 27) * s)
@@ -1458,17 +1476,27 @@ private struct DateHistoryCard: View {
     var L: Ledger
 
     var body: some View {
-        let wd: Int = MoneyDate.weekday(L.household)
-        let dates: [String] = MoneyDate.recent(5, upTo: L.todayIso, weekday: wd)
         DateCard(insets: EdgeInsets(top: 16, leading: 18, bottom: 16, trailing: 18)) {
             Cap("Your last dates")
-            HStack(alignment: .top, spacing: 6) {
-                ForEach(dates, id: \.self) { (d: String) in
-                    entry(d)
-                        .frame(maxWidth: .infinity)
-                }
+            MoneyDateLastFive(L: L)
+                .padding(.top, 14)
+        }
+    }
+}
+
+/// The last five money dates in a row (also on Us two › Money date): a pair of coins for each
+/// one you both saw, dashed rings for the others; the last is "Today" when today is the date.
+struct MoneyDateLastFive: View {
+    var L: Ledger
+
+    var body: some View {
+        let wd: Int = MoneyDate.weekday(L.household)
+        let dates: [String] = MoneyDate.recent(5, upTo: L.todayIso, weekday: wd)
+        HStack(alignment: .top, spacing: 6) {
+            ForEach(dates, id: \.self) { (d: String) in
+                entry(d)
+                    .frame(maxWidth: .infinity)
             }
-            .padding(.top, 14)
         }
     }
 
