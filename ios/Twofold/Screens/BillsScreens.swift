@@ -363,10 +363,12 @@ struct BillsView: View {
         let weekday: String = DateKit.weekdays[max(0, min(6, wd))]
         let note: String? = sizes.hasWeeks ? nil : weekNote(d, days, L)
         // Fix 33f: the day's total under the date.
-        let sum: Double = list.reduce(0.0) { $0 + $1.amt }
-        let total: String? = list.isEmpty ? nil : L.money.num(sum)
+        // Skipped charges (fix 16) add nothing to the day.
+        let counted: [BillCharge] = list.filter { !$0.skipped }
+        let sum: Double = counted.reduce(0.0) { $0 + $1.amt }
+        let total: String? = counted.isEmpty ? nil : L.money.num(sum)
         var aria: String = dayAria(iso, L)
-        if !list.isEmpty { aria += ", " + L.money.f(sum) + " going out" }
+        if !counted.isEmpty { aria += ", " + L.money.f(sum) + " going out" }
         return CalendarDayStrip(weekday: weekday, day: d, aria: aria, items: items,
                                 empty: "Nothing due", note: note, total: total) { id in
             openCharge(id)
