@@ -85,6 +85,16 @@ enum Route: Hashable {
     case goalItem(String)
     /// Import a statement: a waiting line by its place in the list, or the statement (-1).
     case importItem(Int)
+    /// Round 28 (Fix28Bill, Fix28Jar), the same way: Bills › a bill (its id).
+    case billItem(String)
+    /// Subscriptions › a subscription (its bill id).
+    case subItem(String)
+    /// Budget › what was picked: "month", "week", "jar:<category id>", "bill:<bill id>", "debt".
+    case budgetItem(String)
+    /// Accounts › an account (its id), or "" for All accounts.
+    case accountItem(String)
+    /// Net worth › "cash", "save", "invest", "asset-<id>", "owe", or "" for the overview.
+    case worthItem(String)
 
     /// The page's title.
     var title: String {
@@ -124,6 +134,11 @@ enum Route: Hashable {
         case .usItem: return "Us two"
         case .goalItem: return "Goals"
         case .importItem: return "Import a statement"
+        case .billItem: return "Bills"
+        case .subItem: return "Subscriptions"
+        case .budgetItem: return "Budget"
+        case .accountItem: return "Accounts"
+        case .worthItem: return "Net worth"
         }
     }
 
@@ -137,6 +152,7 @@ enum Route: Hashable {
         case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .payday, .reminders, .justIn, .autoLog: return nil
         case .waitList: return nil
         case .settingsItem, .activityItem, .usItem, .goalItem, .importItem: return nil
+        case .billItem, .subItem, .budgetItem, .accountItem, .worthItem: return nil
         }
     }
 
