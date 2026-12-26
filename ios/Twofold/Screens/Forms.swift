@@ -147,6 +147,7 @@ struct FormHost: View {
         case .planned(let p): PlannedForm(editing: p)
         case .trip(let t): TripForm(editing: t)
         case .newCard: AccountForm(editing: nil, preset: .card)
+        case .newCardEnding(let d): AccountForm(editing: nil, preset: .card, digits: d)
         case .newInvestment: AccountForm(editing: nil, preset: .invest)
         case .asset(let a): AssetForm(editing: a)
         case .tripSpend(let t): TripSpendSheet(trip: t)
@@ -601,6 +602,8 @@ struct AccountForm: View {
     var editing: Account?
     /// The type a new account starts as.
     var preset: AccountType? = nil
+    /// Fix28Card: a new card's last four digits, filled in (Just in's "New card").
+    var digits: String? = nil
     @Environment(HouseholdStore.self) private var store
     @State private var name = ""
     @State private var type: AccountType = .current
@@ -688,6 +691,7 @@ struct AccountForm: View {
 
     private func load() {
         if editing == nil, let preset { type = preset }
+        if editing == nil, let digits { last4 = digits }
         guard let a = editing, let L = store.ledger() else { return }
         name = a.name; type = a.type; who = a.who; bank = a.bank ?? ""; last4 = a.last4 ?? ""
         let b = L.balance(a)

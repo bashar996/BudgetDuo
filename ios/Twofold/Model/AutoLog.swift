@@ -17,6 +17,12 @@ import Foundation
 //   one payment, counted once (they can be split later). Two from the same source never join.
 // - A place not seen before asks for its category once; the answer is kept household-wide
 //   (`Household.autoCats`, by `merchantKey`).
+// - Round 28 (Fix28Card): the card's last four digits (from the text, or from the card's name a
+//   shortcut passes to "Log Card Payment") pick the account: an account with those digits, else
+//   the one this household picked for them (`Household.autoCards`). New digits log on the main
+//   account and ask "Which card is this?" once (`Tx.ask` "card:2210"); no digits, as before.
+// - Round 28 (Fix28Set): what each automation last brought is kept on this phone for Settings
+//   (`AutoHeard`, parsed fields only), and only once the text or tap has been read.
 
 /// Where an automatic entry came from.
 enum AutoSource: String, Codable, Equatable, CaseIterable {
@@ -298,9 +304,21 @@ enum BankText {
         return capture("^([A-Za-z][A-Za-z&. ]{0,24}?\\bbank)\\b", in: t)
     }
 
-    /// The card's last four digits ("card ending 1234", "Card XXXX1234", "**1234").
+    /// The card's last four digits ("card ending 1234", "Card XXXX1234", "**1234", "card ··1234",
+    /// "Credit Card 1234").
     static func card(in t: String) -> String? {
-        capture("(?:ending(?:\\s+(?:with|in))?|[x*]{2,}|card\\s+no\\.?|card\\s+number)\\s*[:\\-]?\\s*[x*]*\\s*(\\d{4})\\b", in: t)
+        capture("(?:ending(?:\\s+(?:with|in))?|[x*]{2,}|[•·]{2,}|card\\s+no\\.?|card\\s+number|card(?=\\s+[x*•·]*\\s*\\d{4}\\b))\\s*[:\\-]?\\s*[x*•·]*\\s*(\\d{4})\\b", in: t)
+    }
+
+    /// A spending text with no amount in it (Fix28Set's "Heard it, no amount"): the place, the
+    /// bank and the card it names, so Log spending can start with the place filled in. The
+    /// amount is 0. Nil for anything else (a payment with an amount, a code, money in …).
+    static func readWithoutAmount(_ raw: String) -> BankRead? {
+        guard case .skip(.noAmount) = read(raw) else { return nil }
+        let t: String = normalize(raw)
+        let kind: AutoKind = matches(t.lowercased(), refund) ? .refund : .spend
+        return BankRead(kind: kind, amount: 0, currency: nil, merchant: merchant(in: t, kind: kind), bank: bank(in: t),
+                        card: card(in: t), amounts: [])
     }
 
     // MARK: Regex helpers
@@ -633,7 +651,8 @@ enum AutoLog {
     }
 
     /// The entry for an automatic payment. A refund is income on the account (never an expense);
-    /// `ask` is "jar" when the place is new (Just in asks for its category once).
+    /// `ask` is "jar" when the place is new (Just in asks for its category once), or
+    /// `cardAsk(digits)` when the card is new (a refund keeps only that one).
     static func entry(kind: AutoKind, amount: Double, merchant: String?, cat: String, who: Who, acct: String,
                       date: String, via: String, ask: String?, at: Date) -> Tx {
         let place: String = merchant.map(displayName) ?? ""
@@ -642,7 +661,7 @@ enum AutoLog {
         return Tx(id: "", date: date, name: name, cat: refund ? "income" : cat, amt: (amount * 100).rounded() / 100,
                   who: who, type: refund ? .income : .expense, note: refund ? "Refund" : nil, billId: nil, acct: acct,
                   to: nil, pot: nil, potDir: nil, createdAt: at, debtId: nil, debtPart: nil, importId: nil,
-                  source: "auto", via: via, ask: refund ? nil : ask)
+                  source: "auto", via: via, ask: refund && ask == "jar" ? nil : ask)
     }
 
     /// The category a new place is filed in until someone picks: the guess, else Shopping, else
@@ -652,5 +671,202 @@ enum AutoLog {
         if let g = guess(merchant), cats.contains(where: { $0.id == g }) { return g }
         if cats.contains(where: { $0.id == "shopping" }) { return "shopping" }
         return (cats.first(where: { $0.variable }) ?? cats.first)?.id ?? "shopping"
+    }
+}
+
+// MARK: - The right card (Fix28Card)
+
+/// Which account an automatic payment's card is.
+enum AutoCardMatch: Equatable {
+    /// No digits in the text or the card's name: the main account, as before.
+    case none
+    /// The account with those last four digits, or the one this household picked for them.
+    case found(String)
+    /// Digits no account has yet (these): logged on the main account, "Not sure yet", and Just in
+    /// asks "Which card is this?" once.
+    case unknown(String)
+}
+
+extension AutoLog {
+    /// `Tx.ask` for "Which card is this?": "card:" and the card's last four digits.
+    static let cardAskPrefix = "card:"
+
+    static func cardAsk(_ digits: String) -> String { cardAskPrefix + digits }
+
+    /// The digits an entry asks about ("card:2210" → "2210"), or nil.
+    static func askedCard(_ ask: String?) -> String? {
+        guard let ask, ask.hasPrefix(cardAskPrefix) else { return nil }
+        return lastFour(String(ask.dropFirst(cardAskPrefix.count)))
+    }
+
+    /// Four digits as accounts keep them: "··0937", "0937", "1234 5678 9012 0937" → "0937".
+    /// Nil with fewer than four digits.
+    static func lastFour(_ s: String?) -> String? {
+        guard let s else { return nil }
+        let digits: String = BankText.normalize(s).filter { $0.isASCII && $0.isNumber }
+        guard digits.count >= 4 else { return nil }
+        return String(digits.suffix(4))
+    }
+
+    /// The last four digits in the card's name as Shortcuts passes it ("Palmera Visa ••0937",
+    /// "Mastercard 0937"): the last run of four or more digits. Nil when it has none.
+    static func cardDigits(fromName name: String?) -> String? {
+        guard let name else { return nil }
+        var runs: [String] = []
+        var run: String = ""
+        for ch in BankText.normalize(name) {
+            if ch.isASCII && ch.isNumber {
+                run.append(ch)
+            } else if !run.isEmpty {
+                runs.append(run)
+                run = ""
+            }
+        }
+        if !run.isEmpty { runs.append(run) }
+        guard let last = runs.last(where: { $0.count >= 4 }) else { return nil }
+        return String(last.suffix(4))
+    }
+
+    /// The account a card's digits belong to: an account with those last four digits (the first
+    /// one, in the order given), else the account this household picked for them (`memory`,
+    /// `Household.autoCards`, while that account still exists). Investments never.
+    static func matchCard(_ digits: String?, accounts: [Account], memory: [String: String]?) -> AutoCardMatch {
+        guard let d = lastFour(digits) else { return .none }
+        let usable: [Account] = accounts.filter { $0.type != .invest }
+        if let a = usable.first(where: { lastFour($0.last4) == d }) { return .found(a.id) }
+        if let id = memory?[d], usable.contains(where: { $0.id == id }) { return .found(id) }
+        return .unknown(d)
+    }
+
+    /// "Which card is this?": the cards it could be (credit cards and current accounts), the ones
+    /// whose digits aren't known yet first; "New card" comes after them.
+    static func cardChoices(accounts: [Account]) -> [Account] {
+        let cards: [Account] = accounts.filter { $0.type == .card || $0.type == .current }
+        let unknown: [Account] = cards.filter { lastFour($0.last4) == nil }
+        let known: [Account] = cards.filter { lastFour($0.last4) != nil }
+        return unknown + known
+    }
+
+    /// Where an automatic entry goes and what Just in asks: the card's account when its digits
+    /// are known (the jar question as before); with new digits the main account and "Which card
+    /// is this?" (the jar is asked after it); no digits, as before.
+    static func placement(card: String?, main: String, accounts: [Account], memory: [String: String]?,
+                          jarAsk: String?) -> (acct: String, ask: String?) {
+        switch matchCard(card, accounts: accounts, memory: memory) {
+        case .none: return (main, jarAsk)
+        case .found(let id): return (id, jarAsk)
+        case .unknown(let d): return (main, cardAsk(d))
+        }
+    }
+
+    /// An entry still asking "Which card is this?" whose digits now have an account (picked on
+    /// the other phone, or a new card added with them): that account. Nil otherwise.
+    static func answeredCard(_ t: Tx, accounts: [Account], memory: [String: String]?) -> String? {
+        guard let d = askedCard(t.ask) else { return nil }
+        if case .found(let id) = matchCard(d, accounts: accounts, memory: memory) { return id }
+        return nil
+    }
+
+    /// What an edited entry still asks: "Which jar?" until its jar is changed, "Which card is
+    /// this?" until its account is changed (picking either by hand answers it).
+    static func askAfterEdit(_ existing: Tx?, cat: String, acct: String) -> String? {
+        guard let e = existing, let ask = e.ask else { return nil }
+        if askedCard(ask) != nil { return e.acct == acct ? ask : nil }
+        return e.cat == cat ? ask : nil
+    }
+
+    /// What Just in asks once the card is answered: the jar, when the place is still new
+    /// (spending only); else nothing.
+    static func askAfterCard(_ t: Tx, places: [String: String]?) -> String? {
+        guard t.type == .expense else { return nil }
+        return category(for: t.name, memory: places) == nil ? "jar" : nil
+    }
+}
+
+// MARK: - What this phone last heard (Fix28Set)
+
+/// What one automation last brought to this phone, for Settings › Automatic logging: the parsed
+/// fields only, never the text. Kept on this phone (the App Group's defaults).
+struct AutoHeard: Codable, Equatable {
+    enum Outcome: String, Codable, Equatable {
+        /// An entry was written (or is written when the app opens): `txId`.
+        case logged
+        /// Spending with no amount in the text: nothing was logged.
+        case noAmount
+        /// A card tap with no amount, waiting for its bank text (`itemId`); then Just in asks.
+        case waiting
+        /// A one-time code, a declined payment, money coming in …: nothing logged (`skip`).
+        case ignored
+    }
+
+    var outcome: Outcome
+    /// When it was read.
+    var at: Date
+    var kind: AutoKind?
+    var amount: Double?
+    var currency: String?
+    var merchant: String?
+    var bank: String?
+    var card: String?
+    var txId: String?
+    var itemId: String?
+    /// Why it was ignored (`AutoSkip`'s raw value).
+    var skip: String?
+}
+
+/// Settings' three states: 👂 Listening, ✅ Heard it, logged, 🤔 Heard it, no amount.
+enum AutoHeardState: Equatable {
+    case listening, logged, noAmount
+
+    /// Nothing heard yet, or only something ignored: still listening. A tap waiting for its
+    /// amount counts as no amount until its text (or an answer) logs it.
+    static func of(_ h: AutoHeard?) -> AutoHeardState {
+        switch h?.outcome {
+        case .logged?: return .logged
+        case .noAmount?, .waiting?: return .noAmount
+        case .ignored?, nil: return .listening
+        }
+    }
+}
+
+/// One piece of "the parts read": a plain word, or a marked amount, place, card or the gap
+/// where the amount should be.
+struct AutoReadPart: Equatable {
+    enum Mark: Equatable { case plain, amount, place, card, missing }
+    var text: String
+    var mark: Mark
+}
+
+extension AutoLog {
+    /// The parts read, rebuilt from the parsed fields (the text itself was never kept):
+    /// "Palmera Bank: AED 64.00 at Karak House with card ··0937", or with no amount
+    /// "Palmera Bank: Your card was used at Karak House · no amount". Plain words come one by
+    /// one so the line can wrap.
+    static func readParts(bank: String?, currency: String?, amount: Double?, merchant: String?, card: String?) -> [AutoReadPart] {
+        var out: [AutoReadPart] = []
+        func words(_ s: String) {
+            for w in s.split(separator: " ") { out.append(AutoReadPart(text: String(w), mark: .plain)) }
+        }
+        let place: String? = merchant.map(displayName).flatMap { $0.isEmpty ? nil : $0 }
+        let digits: String? = lastFour(card)
+        words("\(bank ?? "Your bank"):")
+        if let amount, amount >= 0.005 {
+            let money: String = String(format: "%.2f", amount)
+            let cur: String = currency.map { $0.uppercased() + " " } ?? ""
+            out.append(AutoReadPart(text: cur + money, mark: .amount))
+            if let place {
+                words("at")
+                out.append(AutoReadPart(text: place, mark: .place))
+            }
+        } else {
+            words(place == nil ? "Your card was used" : "Your card was used at")
+            if let place { out.append(AutoReadPart(text: place, mark: .place)) }
+            out.append(AutoReadPart(text: "no amount", mark: .missing))
+        }
+        if let digits {
+            words("with card")
+            out.append(AutoReadPart(text: "··" + digits, mark: .card))
+        }
+        return out
     }
 }

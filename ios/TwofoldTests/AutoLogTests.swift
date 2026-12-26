@@ -344,4 +344,138 @@ final class AutoLogTests: XCTestCase {
         XCTAssertEqual(AutoLog.last(for: "LULU", in: history) ?? 0, 40, accuracy: 0.001)
         XCTAssertEqual(AutoLog.usual(for: "Nowhere", in: history), [])
     }
+
+    // MARK: The right card (Fix28Card)
+
+    private let shared = Account(id: "shared", name: "Shared card", type: .card, who: .joint, last4: "0937", opening: 0)
+    private let joint = Account(id: "joint", name: "Joint", type: .current, who: .joint, last4: "··4821", opening: 0)
+    private let emans = Account(id: "emans", name: "Eman’s", type: .card, who: .b, last4: nil, opening: 0)
+    private let savings = Account(id: "sav", name: "Savings", type: .save, who: .joint, last4: "7777", opening: 0)
+    private let shares = Account(id: "inv", name: "Shares", type: .invest, who: .a, last4: "1111", opening: 0)
+    private var accounts: [Account] { [joint, shared, emans, savings, shares] }
+
+    func testTheCardsDigitsInMoreShapes() {
+        XCTAssertEqual(read("Palmera Bank: Purchase of AED 18.00 at KARAK HOUSE with card ··0937.")?.card, "0937")
+        XCTAssertEqual(read("Purchase of AED 18.00 at KARAK HOUSE with Credit Card 5678")?.card, "5678")
+        XCTAssertEqual(read("Card •• 2210 was used for AED 64.00 at LULU")?.card, "2210")
+        // As before.
+        XCTAssertEqual(read("Your Debit Card XXXX1234 was used for AED 64.50 at CARREFOUR")?.card, "1234")
+        XCTAssertNil(read("Card purchase of AED 1234.00 at IKEA")?.card)
+    }
+
+    func testTheCardsDigitsInWalletsCardName() {
+        XCTAssertEqual(AutoLog.cardDigits(fromName: "Palmera Visa ••0937"), "0937")
+        XCTAssertEqual(AutoLog.cardDigits(fromName: "Mastercard 0937"), "0937")
+        XCTAssertEqual(AutoLog.cardDigits(fromName: "1234 5678 9012 2210"), "2210")
+        XCTAssertNil(AutoLog.cardDigits(fromName: "Joint card"))
+        XCTAssertNil(AutoLog.cardDigits(fromName: "Card 12"))
+        XCTAssertNil(AutoLog.cardDigits(fromName: nil))
+        XCTAssertEqual(AutoLog.lastFour("··0937"), "0937")
+        XCTAssertNil(AutoLog.lastFour("937"))
+    }
+
+    func testAKnownCardFindsItsAccount() {
+        XCTAssertEqual(AutoLog.matchCard("0937", accounts: accounts, memory: nil), .found("shared"))
+        // The account keeps "··4821"; the digits still match.
+        XCTAssertEqual(AutoLog.matchCard("4821", accounts: accounts, memory: nil), .found("joint"))
+        XCTAssertEqual(AutoLog.matchCard("2210", accounts: accounts, memory: nil), .unknown("2210"))
+        XCTAssertEqual(AutoLog.matchCard(nil, accounts: accounts, memory: nil), AutoCardMatch.none)
+        // Investments never take a payment.
+        XCTAssertEqual(AutoLog.matchCard("1111", accounts: accounts, memory: nil), .unknown("1111"))
+    }
+
+    func testAnAnsweredCardIsRememberedForBothPhones() {
+        XCTAssertEqual(AutoLog.matchCard("2210", accounts: accounts, memory: ["2210": "emans"]), .found("emans"))
+        // An account's own digits win over a remembered answer.
+        XCTAssertEqual(AutoLog.matchCard("0937", accounts: accounts, memory: ["0937": "emans"]), .found("shared"))
+        // A remembered account that's gone asks again.
+        XCTAssertEqual(AutoLog.matchCard("2210", accounts: accounts, memory: ["2210": "gone"]), .unknown("2210"))
+    }
+
+    func testWhereAnAutomaticEntryGoes() {
+        let found = AutoLog.placement(card: "0937", main: "joint", accounts: accounts, memory: nil, jarAsk: "jar")
+        XCTAssertEqual(found.acct, "shared")
+        XCTAssertEqual(found.ask, "jar")
+        let unknown = AutoLog.placement(card: "2210", main: "joint", accounts: accounts, memory: nil, jarAsk: "jar")
+        XCTAssertEqual(unknown.acct, "joint")
+        XCTAssertEqual(unknown.ask, "card:2210")
+        let none = AutoLog.placement(card: nil, main: "joint", accounts: accounts, memory: nil, jarAsk: nil)
+        XCTAssertEqual(none.acct, "joint")
+        XCTAssertNil(none.ask)
+        XCTAssertEqual(AutoLog.askedCard("card:2210"), "2210")
+        XCTAssertNil(AutoLog.askedCard("jar"))
+        XCTAssertNil(AutoLog.askedCard(nil))
+    }
+
+    func testWhichCardIsThisOffersTheCardsItCouldBe() {
+        // Cards and current accounts, the ones with no digits yet first; never savings or shares.
+        XCTAssertEqual(AutoLog.cardChoices(accounts: accounts).map(\.id), ["emans", "joint", "shared"])
+    }
+
+    func testAnAnswerFromTheOtherPhoneOrANewCardMovesTheEntry() {
+        let t = Tx(id: "auto-1", date: "2026-12-12", name: "Karak House", cat: "dining", amt: 18, who: .a, type: .expense,
+                   acct: "joint", ask: "card:2210")
+        XCTAssertNil(AutoLog.answeredCard(t, accounts: accounts, memory: nil))
+        XCTAssertEqual(AutoLog.answeredCard(t, accounts: accounts, memory: ["2210": "emans"]), "emans")
+        let newCard = Account(id: "new", name: "New card", type: .card, who: .a, last4: "2210", opening: 0)
+        XCTAssertEqual(AutoLog.answeredCard(t, accounts: accounts + [newCard], memory: nil), "new")
+        // Then the jar, if the place is still new.
+        XCTAssertEqual(AutoLog.askAfterCard(t, places: nil), "jar")
+        XCTAssertNil(AutoLog.askAfterCard(t, places: ["KARAK HOUSE": "dining"]))
+        var refund = t
+        refund.type = .income
+        XCTAssertNil(AutoLog.askAfterCard(refund, places: nil))
+    }
+
+    func testARefundOnANewCardStillAsksWhichCard() {
+        let refund = AutoLog.entry(kind: .refund, amount: 40, merchant: "NOON", cat: "shopping", who: .a, acct: "joint",
+                                   date: "2026-12-12", via: "text", ask: "card:2210", at: t0)
+        XCTAssertEqual(refund.ask, "card:2210")
+        let noJar = AutoLog.entry(kind: .refund, amount: 40, merchant: "NOON", cat: "shopping", who: .a, acct: "joint",
+                                  date: "2026-12-12", via: "text", ask: "jar", at: t0)
+        XCTAssertNil(noJar.ask)
+    }
+
+    func testPickingByHandAnswersWhatsAsked() {
+        let t = Tx(id: "auto-1", date: "2026-12-12", name: "Karak House", cat: "dining", amt: 18, who: .a, type: .expense,
+                   acct: "joint", ask: "card:2210")
+        XCTAssertEqual(AutoLog.askAfterEdit(t, cat: "groceries", acct: "joint"), "card:2210")
+        XCTAssertNil(AutoLog.askAfterEdit(t, cat: "dining", acct: "shared"))
+        var jar = t
+        jar.ask = "jar"
+        XCTAssertEqual(AutoLog.askAfterEdit(jar, cat: "dining", acct: "shared"), "jar")
+        XCTAssertNil(AutoLog.askAfterEdit(jar, cat: "groceries", acct: "joint"))
+        XCTAssertNil(AutoLog.askAfterEdit(nil, cat: "dining", acct: "joint"))
+    }
+
+    // MARK: What Settings heard (Fix28Set)
+
+    func testASpendingTextWithNoAmountStillGivesThePlace() {
+        let r = BankText.readWithoutAmount("Palmera Bank: Your card ending 2210 was used at KARAK HOUSE.")
+        XCTAssertEqual(r?.merchant, "KARAK HOUSE")
+        XCTAssertEqual(r?.bank, "Palmera Bank")
+        XCTAssertEqual(r?.card, "2210")
+        XCTAssertEqual(r?.amount, 0)
+        // Only for spending with no amount.
+        XCTAssertNil(BankText.readWithoutAmount("Purchase of AED 45.00 at CARREFOUR"))
+        XCTAssertNil(BankText.readWithoutAmount("Your OTP is 123456"))
+    }
+
+    func testTheThreeStates() {
+        func heard(_ o: AutoHeard.Outcome) -> AutoHeard { AutoHeard(outcome: o, at: t0) }
+        XCTAssertEqual(AutoHeardState.of(nil), .listening)
+        XCTAssertEqual(AutoHeardState.of(heard(.ignored)), .listening)
+        XCTAssertEqual(AutoHeardState.of(heard(.logged)), .logged)
+        XCTAssertEqual(AutoHeardState.of(heard(.noAmount)), .noAmount)
+        XCTAssertEqual(AutoHeardState.of(heard(.waiting)), .noAmount)
+    }
+
+    func testThePartsRead() {
+        let logged = AutoLog.readParts(bank: "Palmera Bank", currency: "AED", amount: 64, merchant: "KARAK HOUSE", card: "0937")
+        XCTAssertEqual(logged.map(\.text).joined(separator: " "), "Palmera Bank: AED 64.00 at Karak House with card ··0937")
+        XCTAssertEqual(logged.filter { $0.mark != .plain }.map(\.mark), [.amount, .place, .card])
+        let missing = AutoLog.readParts(bank: nil, currency: nil, amount: nil, merchant: "KARAK HOUSE", card: nil)
+        XCTAssertEqual(missing.map(\.text).joined(separator: " "), "Your bank: Your card was used at Karak House no amount")
+        XCTAssertEqual(missing.filter { $0.mark != .plain }.map(\.mark), [.place, .missing])
+    }
 }

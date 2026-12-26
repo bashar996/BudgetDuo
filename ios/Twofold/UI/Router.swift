@@ -241,6 +241,9 @@ enum FormSheet: Identifiable {
     case newCategory, debt(Debt?), planned(Planned?), trip(Trip?)
     /// The account form for a new credit card.
     case newCard
+    /// Fix28Card: Just in's "New card": the account form for a new card, its last four digits
+    /// filled in (the payments asking about them move to it once it's saved).
+    case newCardEnding(String)
     /// The account form for a new investment (Net worth → + Add investment).
     case newInvestment
     /// A home, car, gold … on Net worth.
@@ -262,6 +265,7 @@ enum FormSheet: Identifiable {
         case .planned(let p): return "planned-\(p?.id ?? "new")"
         case .trip(let t): return "trip-\(t?.id ?? "new")"
         case .newCard: return "new-card"
+        case .newCardEnding(let d): return "new-card-\(d)"
         case .newInvestment: return "new-investment"
         case .asset(let a): return "asset-\(a?.id ?? "new")"
         case .tripSpend(let t): return "trip-spend-\(t.id)"
