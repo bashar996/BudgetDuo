@@ -303,11 +303,26 @@ struct ImportPage: View {
         if last.left.isEmpty {
             doneCard(L, last).rise(0)
             statementCard(L, last, opens: false).rise(1)
+            // What the statement page showed before the done card: lines found, sorted on its own.
+            statementFacts(last).rise(1)
         } else {
             statementHead(L, last).rise(0)
         }
         switchesCard.rise(2)
         statementButtons(last).rise(3)
+    }
+
+    /// "83 entries found · 79 sorted on their own" (12pt soft, under the statement card).
+    private func statementFacts(_ last: ImportRecap.Last) -> some View {
+        let sorted: Int = last.takenBack ? 0 : last.added
+        let found: String = "\(last.rows) \(last.rows == 1 ? "entry" : "entries") found"
+        let own: String = "\(sorted) sorted on \(sorted == 1 ? "its" : "their") own"
+        return Text(found + " · " + own)
+            .font(.geist(12))
+            .foregroundStyle(Tok.sub)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 18)
+            .padding(.top, -4)
     }
 
     /// While lines wait for a category: the statement, "2 to check" and what was sorted.
