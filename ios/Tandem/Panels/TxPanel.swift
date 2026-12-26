@@ -375,7 +375,8 @@ struct TxPanel: View {
                    note: n.isEmpty ? nil : n, billId: billId, acct: acct, to: isX ? to : nil, pot: isX ? pot : nil,
                    potDir: isX ? potDir : nil, createdAt: existing?.createdAt,
                    debtId: linked ? debtId : nil, debtPart: linked ? (debtPart ?? "installment") : nil,
-                   importId: existing?.importId, source: existing?.source)
+                   importId: existing?.importId, source: existing?.source, via: existing?.via,
+                   ask: existing?.cat == catId ? existing?.ask : nil)
         store.save(t)
         router.close()
     }

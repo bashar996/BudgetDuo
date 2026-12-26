@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Settings as the list-and-details page (Duo5SplitSettings, Fold5Split, Up5Split). The list:
 /// who's signed in, then Looks (look and accent, budget style), Money (month start, split,
 /// currency, cash cushion), Together (invite code, names, first-time setup) and This phone
-/// (sign out, leave this budget). The details: for the summary, who and the currency with the
+/// (Automatic logging, sign out, leave this budget). The details: for the summary, who and the currency with the
 /// Roll over and Coach tips switches; for each item its value and the chips, stepper, editor or
 /// buttons that change it. Look and accent are this phone's; the rest is shared. Shown as a
 /// sheet (`showBack == false`) it lays out in one column with no sibling chips, and links close
@@ -99,6 +99,10 @@ struct SettingsView: View {
             item(.names, "👥", "Names", "\(h.nameA) and \(h.nameB)", 5)
             item(.setup, "🧭", "First-time setup", "\(done) of \(steps.count) done", 5)
             MpGroupHead(title: "This phone")
+            // Auto26 / Set26: its own page (Back returns here), not a detail.
+            MpItemCard(icon: "⚡", title: "Automatic logging", sub: "Step by step, for bank texts and Apple Pay") { openAutoLog() }
+                .accessibilityHint("Opens the steps to log payments from bank texts and Apple Pay")
+                .rise(5)
             item(.signOut, "🚪", "Sign out", "Your budget stays as it is", 5)
             item(.leave, "👋", "Leave this budget", "Asks first. Nothing is deleted.", 5)
             Text("The same settings show on iPad and on Tandem for desktop.")
@@ -434,6 +438,17 @@ struct SettingsView: View {
             return "\(a)/\(100 - a)"
         }
         return rule
+    }
+
+    /// Settings › Automatic logging (Set26*). As a sheet: closes it first, then opens the page
+    /// under More › Settings.
+    private func openAutoLog() {
+        if showBack {
+            router.open(.autoLog)
+        } else {
+            dismiss()
+            router.openAutoLog()
+        }
     }
 
     /// Us two holds the split and the invite code with Copy and Share.

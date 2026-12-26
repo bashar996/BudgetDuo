@@ -56,6 +56,12 @@ enum Route: Hashable {
     /// Today › Money date (Date25*): this week's jars, the bills and debt payments ahead, the
     /// debts stepping down, then each of you taps your own coin. Opened from Today on the day.
     case moneyDate
+    /// Today › Just in (Auto26*): what logged itself (a bank text, a tapped card), with "Which
+    /// jar?" for a new place, the missing amount and "Counted once". Back returns to Today.
+    case justIn
+    /// Settings › Automatic logging (Set26*): the Shortcuts automations, step by step, for the
+    /// iPhone's iOS version. Back returns to Settings.
+    case autoLog
 
     /// The page's title.
     var title: String {
@@ -81,6 +87,8 @@ enum Route: Hashable {
         case .matchBank: return "Match your bank"
         case .renewal: return "Renewal check"
         case .moneyDate: return "Money date"
+        case .justIn: return "Just in"
+        case .autoLog: return "Automatic logging"
         case .loan: return "Loan"
         case .pots: return "Goals"
         case .worth: return "Net worth"
@@ -94,7 +102,7 @@ enum Route: Hashable {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
-        case .rentJar, .studio, .matchBank, .renewal, .moneyDate: return nil
+        case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .justIn, .autoLog: return nil
         }
     }
 
@@ -292,6 +300,18 @@ final class Router {
     func openRenewal(_ billId: String) {
         tab = .more
         paths[.more] = [.subs, .renewal(billId)]
+    }
+
+    /// Settings › Automatic logging (Set26*), under More, so Back returns to Settings.
+    func openAutoLog() {
+        tab = .more
+        paths[.more] = [.settings, .autoLog]
+    }
+
+    /// Today › Just in (Auto26*), from its reminder or the Today card, so Back returns to Today.
+    func openJustIn() {
+        tab = .today
+        paths[.today] = [.justIn]
     }
 
     /// Debts › Payoff timeline, starting from the saved plan.

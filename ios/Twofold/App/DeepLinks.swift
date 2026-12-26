@@ -8,6 +8,7 @@ import UserNotifications
 /// - twofold://today, budget, plan, savings, more open that tab (at its first page)
 /// - twofold://bills, subs, debts, activity, accounts, reports, us, settings open that page
 ///   under More, and twofold://pots, worth under Savings
+/// - twofold://just-in opens Today › Just in, twofold://auto-logging Settings › Automatic logging
 /// Anything else just opens the app.
 enum TwofoldLink: Equatable {
     case log
@@ -21,6 +22,10 @@ enum TwofoldLink: Equatable {
     /// check (twofold://match, twofold://renewal/<bill id>).
     case matchBank
     case renewal(String)
+    /// Automatic logging (Auto26, Set26): Today › Just in (twofold://just-in, the missing-amount
+    /// reminder) and Settings › Automatic logging (twofold://auto-logging).
+    case justIn
+    case autoLog
 
     static let scheme = "twofold"
 
@@ -49,6 +54,8 @@ enum TwofoldLink: Equatable {
         case "worth": self = .page(.savings, .worth)
         case "match": self = .matchBank
         case "money-date", "moneydate": self = .page(.today, .moneyDate)
+        case "just-in", "justin": self = .justIn
+        case "auto-logging", "autolog": self = .autoLog
         case "renewal":
             // twofold://renewal/<id>: the id is the first path part after the host.
             let parts: [String] = url.pathComponents.filter { $0 != "/" }
@@ -115,6 +122,10 @@ final class DeepLinks {
             router.openMatchBank()
         case .renewal(let id):
             router.openRenewal(id)
+        case .justIn:
+            router.openJustIn()
+        case .autoLog:
+            router.openAutoLog()
         }
     }
 }

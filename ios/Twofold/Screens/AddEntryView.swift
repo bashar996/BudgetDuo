@@ -783,7 +783,9 @@ struct AddEntryView: View {
                    note: d.note, billId: d.billId, acct: d.acct, to: isX ? d.to : nil, pot: isX ? d.pot : nil,
                    potDir: isX ? d.potDir : nil, createdAt: existing?.createdAt,
                    debtId: d.type == .expense ? d.debtId : nil, debtPart: d.type == .expense ? d.debtPart : nil,
-                   importId: existing?.importId, source: existing?.source)
+                   importId: existing?.importId, source: existing?.source, via: existing?.via,
+                   // Auto26: a new place's "Which jar?" stays until its category is changed.
+                   ask: existing?.cat == cat ? existing?.ask : nil)
         // Ask25: a new spend at a payee paid about the same a month ago, not a bill yet, asks
         // "Is this a subscription?" once the keypad has closed (the card floats with the toasts).
         // Worked out before saving, so the history doesn't hold the new entry yet.
