@@ -4,15 +4,9 @@ import Foundation
 /// `WidgetSnapshot`. Foundation only, so the model tests can check it.
 ///
 /// Safe to spend today = what the weekly jar held when today started ÷ the days left in its week
-/// (today included), minus what's been spent today. The weekly jar is Budget's "Weekly spending":
-/// the categories whose jar is "wk" (`Catalog.jar`), this week's share as Budget plans it
-/// (`Blend.plan` in Screens/BudgetScreens.swift, in the phone's spread / next mode). With no
-/// weekly jar (or no limit on it), the whole month's jars stand in: what's safe to spend this
-/// budget month (`Ledger.safeToSpend`, bills set aside) ÷ the days left in it.
-///
-/// NOTE: Today's own "Safe to spend" card (Safe25) is being built separately with the same rule.
-/// When it lands, both should read one shared function (this one, or Today's) so the widget and
-/// Today always agree.
+/// (today included), minus what's been spent today. It is Today's own sum (`SafeToday`,
+/// `WeekJar`): Budget's weekly jar ("wk") in the phone's spread / next mode, or, with nothing in
+/// the weekly jar, the month's spending jars (`SpendingJars`). So the widget and Today agree.
 enum WidgetNumbers {
     /// The weekly jar's id in `Catalog.jars`.
     static let weeklyJar = "wk"
@@ -39,74 +33,29 @@ enum WidgetNumbers {
         var spentToday: Double
     }
 
-    /// The categories in the weekly jar (as Budget's weekly jar: not pocket money, not
-    /// Subscriptions).
-    static func weeklyRows(_ L: Ledger) -> [BudgetRow] {
-        L.rows.filter { (r: BudgetRow) -> Bool in
-            guard r.group != .personal, r.id != subsCat else { return false }
-            return Catalog.jar(r.id, group: r.group, variable: r.variable, L.household) == weeklyJar
-        }
-    }
-
+    /// The same jar and sum as Today's Safe to spend card (`SafeToday`): this week of the weekly
+    /// jar (`WeekJar.plan`), or, with nothing in the weekly jar, the month's spending jars.
     static func pool(_ L: Ledger, weekMode: String) -> Pool {
-        let rows = weeklyRows(L)
-        let total: Double = rows.reduce(0) { $0 + $1.avail }
-        if !rows.isEmpty && total > 0, let week = thisWeek(L, ids: Set(rows.map(\.id)), total: total, next: weekMode == "next") {
-            return week
-        }
-        return month(L)
-    }
-
-    /// This week of the weekly jar: its share and spending as Budget plans them (`Blend.plan`).
-    static func thisWeek(_ L: Ledger, ids: Set<String>, total WK: Double, next: Bool) -> Pool? {
-        let p = L.period
-        // Monday to Sunday weeks, cut to the budget month.
-        var segs: [(from: String, to: String, days: Int)] = []
-        var s = p.from
-        while s <= p.to && segs.count < 7 {
-            // Weekday 1 is Sunday: the week runs to the next Sunday.
-            let wd = DateKit.cal.component(.weekday, from: DateKit.date(s))
-            var e = Period.addDays(s, (8 - wd) % 7)
-            if e > p.to { e = p.to }
-            segs.append((from: s, to: e, days: Period.daysBetween(s, e) + 1))
-            s = Period.addDays(e, 1)
-        }
-        guard !segs.isEmpty else { return nil }
-        let today = L.todayIso
-        guard let now = segs.firstIndex(where: { today >= $0.from && today <= $0.to }) else { return nil }
-        let inJar: [Tx] = L.monthExpenses.filter { ids.contains($0.cat) }
-        let spent: [Double] = segs.map { (seg: (from: String, to: String, days: Int)) -> Double in
-            inJar.filter { $0.date >= seg.from && $0.date <= seg.to }.reduce(0) { $0 + $1.amt }
-        }
-        let monthDays = Double(max(1, p.days))
-        var allot = [Double](repeating: 0, count: segs.count)
-        var before = 0.0
-        for i in 0...now {
-            if next {
-                let base = r10(WK * Double(segs[i].days) / monthDays)
-                allot[i] = i == 0 ? base : max(0, base + allot[i - 1] - spent[i - 1])
-            } else {
-                let daysLeft = Double(Period.daysBetween(segs[i].from, p.to) + 1)
-                allot[i] = r10(max(0, WK - before) * Double(segs[i].days) / max(1, daysLeft))
+        let carry: WeekCarry = WeekCarry(rawValue: weekMode) ?? .spread
+        let today: String = L.todayIso
+        let weekCats: [BudgetRow] = WeekJar.categories(L)
+        let wkTotal: Double = weekCats.reduce(0) { $0 + $1.avail }
+        if wkTotal > 0 {
+            let ids: Set<String> = Set(weekCats.map(\.id))
+            let p = WeekJar.plan(L, ids: ids, total: wkTotal, carry: carry)
+            if p.weeks.indices.contains(p.now) {
+                let w: JarWeek = p.weeks[p.now]
+                let spentNow: Double = SafeToday.spent(L, ids: ids, on: today)
+                return Pool(weekly: true, from: w.from, to: w.to, limit: w.allot,
+                            leftAtDayStart: w.allot - (w.spent - spentNow), spentToday: spentNow)
             }
-            before += spent[i]
         }
-        let spentToday: Double = inJar.filter { $0.date == today }.reduce(0) { $0 + $1.amt }
-        let start = allot[now] - (spent[now] - spentToday)
-        return Pool(weekly: true, from: segs[now].from, to: segs[now].to, limit: allot[now],
-                    leftAtDayStart: start, spentToday: spentToday)
+        let jarRows: [BudgetRow] = SpendingJars.rows(L)
+        let ids: Set<String> = Set(jarRows.map(\.id))
+        let spentNow: Double = SafeToday.spent(L, ids: ids, on: today)
+        return Pool(weekly: false, from: L.period.from, to: L.period.to, limit: SpendingJars.total(L),
+                    leftAtDayStart: SpendingJars.left(L) + spentNow, spentToday: spentNow)
     }
-
-    /// The whole budget month: what's safe to spend (every jar, bills set aside) when today
-    /// started. Only everyday spending counts as today's (a bill paid today was already set aside).
-    static func month(_ L: Ledger) -> Pool {
-        let today = L.todayIso
-        let spentToday: Double = L.monthExpenses.filter { $0.date == today && Ledger.isEveryday($0) }.reduce(0) { $0 + $1.amt }
-        return Pool(weekly: false, from: L.period.from, to: L.period.to, limit: L.totalAvail,
-                    leftAtDayStart: L.safeToSpend + spentToday, spentToday: spentToday)
-    }
-
-    static func r10(_ x: Double) -> Double { (x / 10).rounded() * 10 }
 
     // MARK: Next bill
 
