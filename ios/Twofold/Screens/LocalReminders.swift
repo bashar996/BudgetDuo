@@ -539,7 +539,9 @@ enum LocalReminders {
     private static func logTyped(_ text: String?) async {
         let typed: TypedSpend? = TypedSpend.read(text)
         guard let typed else {
-            await openLog(nil, why: "Couldn’t read “\(String((text ?? "").prefix(40)))”. Tap to log it.")
+            let said: String = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let why: String = said.isEmpty ? "Tap to log it." : "Couldn’t read “\(String(said.prefix(40)))”. Tap to log it."
+            await openLog(nil, why: why)
             return
         }
         guard let ctx = await AutoLogEngine.context() else {

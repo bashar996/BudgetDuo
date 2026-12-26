@@ -338,7 +338,9 @@ struct BillsView: View {
         let skippedNames: [String] = list.filter { $0.skipped }.map { $0.bill.name }
         if !skippedNames.isEmpty { aria += ", skipped: " + skippedNames.joined(separator: ", ") }
         if payday { aria += ", payday" }
-        return BillCalendar.Day(iso: iso, day: d, monthMark: mark, count: list.count, paidAmt: paidAmt, dueAmt: dueAmt,
+        // The badge counts what's paid or due; a day of only skipped ones shows one faded coin.
+        let count: Int = live.isEmpty ? min(list.count, 1) : live.count
+        return BillCalendar.Day(iso: iso, day: d, monthMark: mark, count: count, paidAmt: paidAmt, dueAmt: dueAmt,
                                 look: look, square: square, emoji: top?.icon ?? "", today: today,
                                 past: iso < L.todayIso, payday: payday, aria: aria)
     }
@@ -1108,6 +1110,9 @@ struct BillsView: View {
         let month: String = DateKit.monthName(ym)
         if typing == c.id { typing = nil }
         withAnimation(Motion.pick(reduce, Motion.quick)) {
+            // Open Duo: stay on it (the next to pay would otherwise take the pane), so its
+            // "Skipped in December · Undo" shows.
+            if wide { selected = c.id }
             store.setBillSkipped(id, ym: ym, true)
         }
         router.offerUndo(text: skipUndoText(c), hint: "Brings \(name) back for \(month)") {
