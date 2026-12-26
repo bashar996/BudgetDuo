@@ -170,4 +170,63 @@ final class ReminderPlanTests: XCTestCase {
         XCTAssertEqual(usual.first?.who, "A")
         XCTAssertEqual(usual.first?.acct, "cur")
     }
+
+    // MARK: Asked again from a button (Note26All)
+
+    func testSnoozedToLaterTheSameDayIsNotASecondReminder() {
+        // Payday came at 9 (the day is used); "Tonight" asks again at 8 PM the same day.
+        var tonight = oneOff(.payday, "tonight", day: 12, hour: 20)
+        tonight.snoozedFrom = "2026-12-12"
+        let fires = plan([tonight], usedDay: "2026-12-12", days: 1)
+        XCTAssertEqual(fires.map(\.at), [at(12, 20)])
+        XCTAssertEqual(fires.first?.limited, false)
+        // Without the snooze mark it waits for the next free day.
+        let plain = oneOff(.payday, "tonight", day: 12, hour: 20)
+        XCTAssertEqual(plan([plain], usedDay: "2026-12-12", days: 2).map(\.at), [at(13, 20)])
+    }
+
+    func testSnoozedToAnotherDayStillCounts() {
+        var later = oneOff(.moneyDate, "later", day: 13, hour: 20)
+        later.snoozedFrom = "2026-12-12"
+        let pay = oneOff(.payday, "dec", day: 13, hour: 9)
+        let fires = plan([later, pay], days: 3)
+        XCTAssertEqual(fires.map(\.want), ["reminder.payday.dec", "reminder.moneyDate.later"])
+        XCTAssertEqual(fires.map(\.at), [at(13, 9), at(14, 20)])
+    }
+
+    func testThePlaceQuestionComesEvenThoughSomethingIsLogged() {
+        let c = DateComponents(year: 2026, month: 12, day: 12, hour: 21, minute: 0)
+        let place = ReminderWant(id: ReminderKind.placeId, kind: ReminderKind.nudge.rawValue,
+                                 title: "Which Jar for Karak House?", body: "One new place logged itself today.",
+                                 link: "twofold://just-in", when: c, repeats: false, addedAt: at(12, 9),
+                                 info: ["txs": "auto-1", "key": "karak house"])
+        let fires = plan([nudge(), place], logged: true, days: 1)
+        XCTAssertEqual(fires.map(\.want), [ReminderKind.placeId])
+        XCTAssertEqual(fires.first?.at, at(12, 21))
+    }
+
+    func testInfoIsPartOfTheSameReminder() {
+        let a = oneOff(.payday, "0", day: 13, hour: 9)
+        var b = a
+        b.info = ["payKey": "2026-12", "jars": "bills,weekly", "rent": "0.0"]
+        XCTAssertFalse(a.same(as: b))
+        XCTAssertTrue(b.same(as: b))
+    }
+
+    func testSnoozeTimes() {
+        // Saturday Dec 12, 10:00.
+        XCTAssertEqual(ReminderSnooze.tonight(now: now, cal), at(12, 20))
+        XCTAssertEqual(ReminderSnooze.tonight(now: at(12, 19, 30), cal), at(12, 20, 30))
+        XCTAssertEqual(ReminderSnooze.inAnHour(now: now), at(12, 11))
+        XCTAssertEqual(ReminderSnooze.tomorrow(now: now, sameTimeAs: at(12, 9), cal), at(13, 9))
+        // Next Weekend: from a Saturday or Sunday, the Saturday after; from a weekday, the coming one.
+        XCTAssertEqual(ReminderSnooze.nextWeekend(now: now, sameTimeAs: at(12, 10), cal), at(19, 10))
+        XCTAssertEqual(ReminderSnooze.nextWeekend(now: at(13, 10), sameTimeAs: at(13, 10), cal), at(19, 10))
+        XCTAssertEqual(ReminderSnooze.nextWeekend(now: at(14, 10), sameTimeAs: at(14, 10), cal), at(19, 10))
+        XCTAssertEqual(ReminderSnooze.nextWeekend(now: at(18, 10), sameTimeAs: at(18, 10), cal), at(19, 10))
+        // Wait 2 More Days: from today, or from its day when that's still ahead.
+        XCTAssertEqual(ReminderSnooze.waitMore(due: "2026-12-12", today: "2026-12-12"), "2026-12-14")
+        XCTAssertEqual(ReminderSnooze.waitMore(due: "2026-12-10", today: "2026-12-12"), "2026-12-14")
+        XCTAssertEqual(ReminderSnooze.waitMore(due: "2026-12-20", today: "2026-12-12"), "2026-12-22")
+    }
 }

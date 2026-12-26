@@ -171,6 +171,19 @@ final class NotificationLinks: NSObject, UNUserNotificationCenterDelegate {
             }
             return
         }
+        // Every other reminder's buttons (Note26All: Split as Usual, Wait 2 More Days, Keep It,
+        // Type Amount…): `ReminderActions` does it (writing straight to Firestore when the app
+        // isn't open), then the system is told it's done.
+        if ReminderActions.handles(action) {
+            let content: UNNotificationContent = response.notification.request.content
+            let delivered: Date = response.notification.date
+            let typed: String? = (response as? UNTextInputNotificationResponse)?.userText
+            Task { @MainActor in
+                await ReminderActions.perform(action, note: content, delivered: delivered, text: typed)
+                completionHandler()
+            }
+            return
+        }
         let link: String? = response.notification.request.content.userInfo["link"] as? String
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier, let link, let url = URL(string: link) {
             Task { @MainActor in

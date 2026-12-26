@@ -70,6 +70,11 @@ enum ReminderKind: String, CaseIterable, Codable {
     /// Falls in quiet time: waits until it ends (the nudge is dropped instead).
     var waitsOutQuiet: Bool { self != .nudge }
 
+    /// The evening nudge's other form (Note26All "Which Jar for Karak House?"): a place that
+    /// logged itself needs its jar. Kind `.nudge`, but it still comes on a day something is
+    /// logged (the place's own entry is a log).
+    static let placeId = "reminder.nudge.place"
+
     /// The kind a reminder id belongs to ("reminder.renewal.abc" → .renewal).
     static func of(id: String) -> ReminderKind? {
         allCases.first { (k: ReminderKind) -> Bool in
@@ -152,9 +157,15 @@ struct ReminderWant: Codable, Equatable {
     var minute: Int?
     var repeats: Bool
     var addedAt: Date
+    /// What the notification's buttons need (the payday's jars, a wait-list item, a bill…),
+    /// handed to them in the notification's userInfo. Strings only.
+    var info: [String: String]?
+    /// Asked for again from one of its own buttons ("Tonight", "In an Hour") on this day
+    /// ("yyyy-MM-dd"): coming again that same day isn't a second reminder for the day.
+    var snoozedFrom: String?
 
     init(id: String, kind: String, title: String, body: String, link: String?, when: DateComponents,
-         repeats: Bool, addedAt: Date) {
+         repeats: Bool, addedAt: Date, info: [String: String]? = nil, snoozedFrom: String? = nil) {
         self.id = id
         self.kind = kind
         self.title = title
@@ -168,6 +179,8 @@ struct ReminderWant: Codable, Equatable {
         self.minute = when.minute
         self.repeats = repeats
         self.addedAt = addedAt
+        self.info = info
+        self.snoozedFrom = snoozedFrom
     }
 
     var when: DateComponents {
@@ -187,12 +200,19 @@ struct ReminderWant: Codable, Equatable {
     var limited: Bool { kindValue?.limited ?? true }
     var carries: Bool { kindValue?.carries ?? true }
     var waitsOutQuiet: Bool { kindValue?.waitsOutQuiet ?? true }
+    /// The place question (`ReminderKind.placeId`), not skipped on a day something is logged.
+    var asksPlace: Bool { id == ReminderKind.placeId }
+
+    /// Counts towards one a day when it comes on `day` (not when it was snoozed to later that
+    /// same day).
+    func counted(on day: String) -> Bool { limited && snoozedFrom != day }
 
     /// The same reminder with the same words, link and time (asking again changes nothing).
     func same(as o: ReminderWant) -> Bool {
         id == o.id && kind == o.kind && title == o.title && body == o.body && link == o.link
             && year == o.year && month == o.month && day == o.day && weekday == o.weekday
-            && hour == o.hour && minute == o.minute && repeats == o.repeats
+            && hour == o.hour && minute == o.minute && repeats == o.repeats && info == o.info
+            && snoozedFrom == o.snoozedFrom
     }
 }
 
@@ -218,6 +238,54 @@ struct ReminderPlan: Equatable {
     /// One-offs that will never come (their time was past when asked for, or more than two
     /// days ago): forget them.
     var expired: [String]
+}
+
+/// When a reminder comes again from one of its buttons (Note26All). Times are in `cal`.
+enum ReminderSnooze {
+    /// "Tonight" (payday): 8 PM, or an hour from now once 7 PM has passed.
+    static let tonightHour = 20
+
+    static func tonight(now: Date, _ cal: Calendar) -> Date {
+        let eight: Date = cal.date(bySettingHour: tonightHour, minute: 0, second: 0, of: now) ?? now
+        return now < eight.addingTimeInterval(-3600) ? eight : now.addingTimeInterval(3600)
+    }
+
+    /// "In an Hour".
+    static func inAnHour(now: Date) -> Date { now.addingTimeInterval(3600) }
+
+    /// "Tomorrow", "Ask Me Tomorrow", "Ask Tomorrow": tomorrow, at the time of day it came.
+    static func tomorrow(now: Date, sameTimeAs at: Date, _ cal: Calendar) -> Date {
+        let day: Date = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: now)) ?? now
+        return sameTime(as: at, on: day, cal)
+    }
+
+    /// "Next Weekend" (Match your bank): the coming Saturday, or the one after when it's already
+    /// the weekend, at the time of day it came.
+    static func nextWeekend(now: Date, sameTimeAs at: Date, _ cal: Calendar) -> Date {
+        let day0: Date = cal.startOfDay(for: now)
+        let wd: Int = cal.component(.weekday, from: day0)
+        // Sunday 1 … Saturday 7: days until Saturday; 0 on Saturday and 6 on Sunday become a week on.
+        var ahead: Int = (7 - wd + 7) % 7
+        if wd == 7 { ahead = 7 } else if wd == 1 { ahead = 6 }
+        let day: Date = cal.date(byAdding: .day, value: ahead, to: day0) ?? day0
+        return sameTime(as: at, on: day, cal)
+    }
+
+    /// "Wait 2 More Days": two days from today, or from its day when that's still ahead
+    /// ("yyyy-MM-dd").
+    static func waitMore(due: String, today: String, days: Int = 2) -> String {
+        Period.addDays(max(today, due), days)
+    }
+
+    /// The date as components for `LocalReminders.schedule` (year to minute).
+    static func components(_ d: Date, _ cal: Calendar) -> DateComponents {
+        cal.dateComponents([.year, .month, .day, .hour, .minute], from: d)
+    }
+
+    private static func sameTime(as at: Date, on day: Date, _ cal: Calendar) -> Date {
+        let c = cal.dateComponents([.hour, .minute], from: at)
+        return cal.date(bySettingHour: c.hour ?? 9, minute: c.minute ?? 0, second: 0, of: day) ?? day
+    }
 }
 
 /// A spend this phone's person logs often, with its usual amount: offered on the evening
@@ -290,9 +358,11 @@ enum ReminderPlanner {
         return x.want.id < y.want.id
     }
 
+    private static func counted(_ c: Cand, _ cal: Calendar) -> Bool { c.want.counted(on: dayKey(c.at, cal)) }
+
     private static func fire(_ c: Cand, _ cal: Calendar) -> ReminderFire {
         ReminderFire(request: requestId(c.want, at: c.at, cal), want: c.want.id, kind: c.want.kind, at: c.at,
-                     version: c.want.addedAt, limited: c.want.limited, oneOff: !c.want.repeats)
+                     version: c.want.addedAt, limited: counted(c, cal), oneOff: !c.want.repeats)
     }
 
     /// The same time of day on another day.
@@ -329,17 +399,17 @@ enum ReminderPlanner {
                     guard w.waitsOutQuiet else { continue }
                     t = quiet.ends(after: t, cal)
                 }
-                if w.kindValue == .nudge && loggedToday && dayKey(t, cal) == todayKey { continue }
+                if w.kindValue == .nudge && !w.asksPlace && loggedToday && dayKey(t, cal) == todayKey { continue }
                 guard t < end else { continue }
                 cands.append(Cand(want: w, at: t))
             }
         }
 
         var fires: [ReminderFire] = []
-        for c in cands where !c.want.limited { fires.append(fire(c, cal)) }
+        for c in cands where !counted(c, cal) { fires.append(fire(c, cal)) }
 
         var byDay: [String: [Cand]] = [:]
-        for c in cands where c.want.limited { byDay[dayKey(c.at, cal), default: []].append(c) }
+        for c in cands where counted(c, cal) { byDay[dayKey(c.at, cal), default: []].append(c) }
         var carried: [Cand] = []
         for i in 0..<max(0, days) {
             guard let day0 = cal.date(byAdding: .day, value: i, to: today0) else { continue }

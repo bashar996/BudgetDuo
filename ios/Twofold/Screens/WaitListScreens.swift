@@ -1282,8 +1282,9 @@ enum WaitReminders {
         let stale: [String] = pending.map(\.identifier).filter { $0.hasPrefix(prefix) && !keep.contains($0) }
         if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: stale) }
         for p in plans {
-            LocalReminders.schedule(.stillWant, id: p.id, title: "Still want it?", body: body(p.item, L),
-                                    when: p.when, repeats: false, link: linkPrefix + p.item.id)
+            LocalReminders.schedule(.stillWant, id: p.id, title: title(p.item), body: body(p.item),
+                                    when: p.when, repeats: false, link: linkPrefix + p.item.id,
+                                    info: ["item": p.item.id, "due": p.item.due])
         }
     }
 
@@ -1299,15 +1300,26 @@ enum WaitReminders {
         return when
     }
 
-    /// "Headphones has waited 2 days. Do you still want it for AED 299?"
-    static func body(_ it: WaitItem, _ L: Ledger) -> String {
-        let price: String = L.money.f(it.amt)
-        if it.length == .payday {
-            return "It’s payday. Do you still want \(it.name) for \(price)?"
-        }
+    /// Note26All: "Still Want the Headphones?" (no "the" before a name that has its own: "a",
+    /// "an", "the", "my", "our").
+    static func title(_ it: WaitItem) -> String {
+        let name: String = it.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let first: String = name.split(separator: " ").first.map { $0.lowercased() } ?? ""
+        let own: Bool = ["a", "an", "the", "my", "our"].contains(first)
+        return own ? "Still Want \(name)?" : "Still Want the \(name)?"
+    }
+
+    /// Note26All: "Two days are up.", "A week is up.", "It’s payday."; after Wait 2 More Days
+    /// the days so far ("4 days are up.").
+    static func body(_ it: WaitItem) -> String {
+        if it.length == .payday { return "It’s payday." }
         let n: Int = max(1, Period.daysBetween(it.from, it.due))
-        let days: String = n == 1 ? "1 day" : "\(n) days"
-        return "\(it.name) has waited \(days). Do you still want it for \(price)?"
+        switch n {
+        case 1: return "A day is up."
+        case 2: return "Two days are up."
+        case 7: return "A week is up."
+        default: return "\(n) days are up."
+        }
     }
 }
 

@@ -15,7 +15,7 @@ import SwiftUI
 //
 // Pouring: tap the coin to fill the next jar, tap a jar to fill it (or take it back out), drag
 // the coin onto a jar, or hold to fill the rest one after another (all at once with Reduce
-// Motion). Nothing moves money: it records the month's plan (see Model/Payday.swift). The rent
+// Motion). While it waits the coin floats 6 pt up and back every 4.5 s (not with Reduce Motion). Nothing moves money: it records the month's plan (see Model/Payday.swift). The rent
 // jar's pour is the rent jar's 1st set-aside for the month (`rentIn`), and the left over going to
 // the studio puts it away for the next studio cheque.
 // Not on the boards: a short line under the left over choices saying what each one does, a
@@ -233,6 +233,24 @@ struct PayCoin: View {
     }
 }
 
+/// The waiting coin's float (Pay26 ".pc": 6 pt up and back over 4.5 s, ease in and out). Off
+/// with Reduce Motion, while dragging and once every jar is full.
+private struct PayFloat: ViewModifier {
+    var on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            content.phaseAnimator([false, true]) { v, up in
+                v.offset(y: up ? -6 : 0)
+            } animation: { _ in
+                .easeInOut(duration: 2.25)
+            }
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: A jar
 
 /// A jar (".pj .pb"): a 9pt neck 12 in from the sides, the glass body (18 / 26 corners, 2pt
@@ -336,8 +354,8 @@ struct PaydayView: View {
         Group {
             if let L = store.ledger() {
                 page(L)
-                    .task(id: "\(Payday.day(L.household))-\(Payday.hasPay(L.household))") {
-                        await PaydayReminder.refresh(L.household)
+                    .task(id: "\(Payday.day(L.household))-\(Payday.hasPay(L.household))-\(PaydayReminder.stamp(L))") {
+                        await PaydayReminder.refresh(L)
                     }
             } else {
                 Color.clear
@@ -455,6 +473,8 @@ struct PaydayView: View {
                     Color.clear.preference(key: PayCoinFrame.self, value: g.frame(in: PayGeo.space))
                 }
             }
+            // Floats while it waits (after the frame is measured, so drops aren't thrown off).
+            .modifier(PayFloat(on: !reduce && !n.done && drag == nil))
             .contentShape(Circle())
             .onTapGesture { pourNext(L, n) }
             .highPriorityGesture(dragGesture(L, n), including: n.done ? .subviews : .all)
@@ -977,14 +997,33 @@ struct BudgetPaydayChip: View {
 /// The payday reminder (Note26All: "It’s Payday" · "Your jars are ready to fill.", 9:00 AM),
 /// opening Budget › Payday. The next two paydays are scheduled, each once (a short month moves
 /// the payday to its last day), and refreshed whenever Today or Payday shows. Never asks for
-/// permission here.
+/// permission here. Its buttons (`ReminderActions`): Split as Usual fills every jar still empty
+/// without opening the app, so each reminder carries that payday's jars and the rent jar's
+/// amount as they are now; Tonight asks again at 8 PM.
 @MainActor
 enum PaydayReminder {
     static let ids: [String] = ["\(LocalReminders.Kind.payday.rawValue).0", "\(LocalReminders.Kind.payday.rawValue).1"]
 
-    static func refresh(_ h: Household) async {
+    /// Changes when what Split as Usual would write changes (the jars, the rent jar's amount),
+    /// so the reminders are scheduled again.
+    static func stamp(_ L: Ledger) -> String {
+        let plan = PaydayPlan(BudgetPayday.input(L))
+        return plan.jars.map { (j: PaydayJar) -> String in j.kind.rawValue }.joined(separator: ",") + "|\(Int(plan.amount(.rent)))"
+    }
+
+    static func refresh(_ L: Ledger) async {
+        let h: Household = L.household
         guard LocalReminders.isOn(.payday) else { return }
         guard await LocalReminders.allowed() else { return }
+        let plan = PaydayPlan(BudgetPayday.input(L))
+        // Every jar is full: "Tonight" has nothing left to ask.
+        let todayKey: String = Payday.key(L.todayIso, h)
+        if Payday.isDay(L.todayIso, h),
+           plan.isDone(Payday.poured(plan, record: Payday.record(h, key: todayKey), rentPut: Payday.rentPut(h, key: todayKey))) {
+            LocalReminders.cancel(ReminderActions.payTonightId)
+        }
+        let jars: String = plan.jars.map { (j: PaydayJar) -> String in j.kind.rawValue }.joined(separator: ",")
+        let rent: String = String(plan.amount(.rent))
         guard Payday.hasPay(h) else {
             for id in ids { LocalReminders.cancel(id) }
             return
@@ -1008,8 +1047,9 @@ enum PaydayReminder {
             when.day = p[2]
             when.hour = Payday.reminderHour
             when.minute = 0
+            let info: [String: String] = ["payKey": Payday.key(dates[i], h), "jars": jars, "rent": rent]
             LocalReminders.schedule(.payday, id: id, title: "It’s Payday", body: "Your jars are ready to fill.",
-                                    when: when, repeats: false, link: "twofold://payday")
+                                    when: when, repeats: false, link: "twofold://payday", info: info)
         }
     }
 }

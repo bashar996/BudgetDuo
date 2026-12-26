@@ -77,8 +77,8 @@ enum MoneyDateReminder {
         when.weekday = max(1, min(7, weekday))
         when.hour = minute / 60
         when.minute = minute % 60
-        LocalReminders.schedule(.moneyDate, id: id, title: "Money date",
-                                body: "Ten minutes together: this week’s jars, the bills ahead and your debts.",
+        // Note26All's words; its buttons are In an Hour and Tomorrow (`ReminderActions`).
+        LocalReminders.schedule(.moneyDate, id: id, title: "Money Date", body: "Two minutes, the two of you.",
                                 when: when, repeats: true, link: "twofold://money-date")
     }
 

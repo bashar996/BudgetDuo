@@ -37,6 +37,9 @@ enum RemLook {
     static let noteGlass = Color(hex: 0xF5F8FC, opacity: 0.24)
     static let noteEdge = Color.white.opacity(0.34)
     static let noteRule = Color.white.opacity(0.2)
+    /// The page's lilac light at the top (".zapp": rgba(70,60,120,.42) at night, rgba(205,195,240,.5)
+    /// on Paper).
+    static let pageGlow = Color.dyn(0x463C78, 0xCDC3F0, night: 0.42, paper: 0.5)
 
     static var onGradient: LinearGradient {
         LinearGradient(colors: [lime, cyan], startPoint: .leading, endPoint: .trailing)
@@ -149,6 +152,8 @@ struct RemindersView: View {
         } detail: {
             detailPart
         }
+        // The boards' lilac light at the top, drawn by SplitPage's own background.
+        .environment(\.pageGlow, PageGlow(color: RemLook.pageGlow, fade: 0.72, height: 1.1, x: 0.38))
         .sensoryFeedback(.selection, trigger: flips)
         .onAppear { load() }
         .task { await checkAllowed() }

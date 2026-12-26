@@ -30,8 +30,8 @@ struct TodayView: View {
                     await MoneyDateReminder.refresh(L.household)
                 }
                 // The payday reminder follows the household's payday (Pay26), the same way.
-                .task(id: "payday-\(Payday.day(L.household))-\(Payday.hasPay(L.household))") {
-                    await PaydayReminder.refresh(L.household)
+                .task(id: "payday-\(Payday.day(L.household))-\(Payday.hasPay(L.household))-\(PaydayReminder.stamp(L))") {
+                    await PaydayReminder.refresh(L)
                 }
         }
     }

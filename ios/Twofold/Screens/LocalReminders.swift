@@ -84,16 +84,45 @@ enum LocalReminders {
     /// The reminder goes into this phone's book and the next 14 days are planned again, so it
     /// may come later than asked (another reminder has that day, or it's quiet time) or, for a
     /// repeating one, skip a time. Asking again for the same reminder unchanged does nothing.
+    /// `info` goes into the notification's userInfo for its buttons (`ReminderActions`);
+    /// `snoozedFrom` marks one asked for again from its own button that day.
     static func schedule(_ kind: Kind, id: String, title: String, body: String, when: DateComponents,
-                         repeats: Bool, link: String? = nil) {
+                         repeats: Bool, link: String? = nil, info: [String: String]? = nil,
+                         snoozedFrom: String? = nil) {
         guard isOn(kind) else { return }
         let want = ReminderWant(id: id, kind: kind.rawValue, title: title, body: body, link: link, when: when,
-                                repeats: repeats, addedAt: Date())
+                                repeats: repeats, addedAt: Date(), info: info, snoozedFrom: snoozedFrom)
         var book = ReminderBook.load()
         if let old = book.wants[id], old.same(as: want) { return }
         book.wants[id] = want
         book.save()
         replanSoon()
+    }
+
+    /// Whether this phone's book has the reminder (asked for and not yet come).
+    static func has(_ id: String) -> Bool { ReminderBook.load().wants[id] != nil }
+
+    /// The same notification again at `at` (one of its buttons: "Tonight", "In an Hour",
+    /// "Tomorrow", "Next Weekend"…), with its words, link and info unless given. Coming again the
+    /// same day doesn't count as that day's second reminder.
+    static func snooze(_ kind: Kind, id: String, from c: UNNotificationContent, at: Date, title: String? = nil,
+                       body: String? = nil, info: [String: String]? = nil) {
+        let cal: Calendar = DateKit.cal
+        let today: String = ReminderPlanner.dayKey(Date(), cal)
+        let same: Bool = ReminderPlanner.dayKey(at, cal) == today
+        schedule(kind, id: id, title: title ?? c.title, body: body ?? c.body, when: ReminderSnooze.components(at, cal),
+                 repeats: false, link: c.userInfo["link"] as? String, info: info ?? infoOf(c),
+                 snoozedFrom: same ? today : nil)
+    }
+
+    /// A notification's info (`ReminderWant.info`) back from its userInfo.
+    static func infoOf(_ c: UNNotificationContent) -> [String: String]? {
+        var out: [String: String] = [:]
+        for (k, v) in c.userInfo {
+            guard let key = k as? String, key != "link", let value = v as? String else { continue }
+            out[key] = value
+        }
+        return out.isEmpty ? nil : out
     }
 
     static func cancel(_ id: String) {
@@ -184,7 +213,7 @@ enum LocalReminders {
             LocalReminders.storeChanged(store)
         }
         syncNudge()
-        registerCategory(usualSpends())
+        registerCategories()
         let nc = NotificationCenter.default
         let names: [Notification.Name] = [UIApplication.didBecomeActiveNotification, .NSCalendarDayChanged,
                                           UIApplication.significantTimeChangeNotification, .NSSystemTimeZoneDidChange]
@@ -222,6 +251,8 @@ enum LocalReminders {
             replan = true
         }
         updateUsual(store)
+        updatePlaceAsk(store)
+        drainLater(store)
         if replan { replanSoon() }
     }
 
@@ -330,8 +361,18 @@ enum LocalReminders {
         c.body = w.body
         c.sound = .default
         c.threadIdentifier = w.kind
-        if let link = w.link { c.userInfo = ["link": link] }
-        if w.kindValue == .nudge { c.categoryIdentifier = nudgeCategory }
+        var user: [String: String] = w.info ?? [:]
+        if let link = w.link { user["link"] = link }
+        if !user.isEmpty { c.userInfo = user }
+        // Every reminder has its buttons (Note26All): the nudge's usual spends, the place's
+        // jars, and each other kind's own two.
+        if w.asksPlace {
+            c.categoryIdentifier = placeCategory
+        } else if w.kindValue == .nudge {
+            c.categoryIdentifier = nudgeCategory
+        } else if let k = w.kindValue {
+            c.categoryIdentifier = k.rawValue
+        }
         return c
     }
 
@@ -370,6 +411,7 @@ enum LocalReminders {
     private static let usualKey = "reminders.usual"
     private static let queueKey = "reminders.quickLogs"
     private static var categorySpends: [UsualSpend]?
+    private static var categoryJars: [PlaceJar]?
 
     /// The usual spends the nudge's buttons offer right now (`UsualSpend`), for this household.
     private struct UsualSet: Codable, Equatable {
@@ -405,13 +447,17 @@ enum LocalReminders {
         if loadUsual() != set, let d = try? JSONEncoder().encode(set) {
             UserDefaults.standard.set(d, forKey: usualKey)
         }
-        if categorySpends != spends { registerCategory(spends) }
+        if categorySpends != spends { registerCategories() }
     }
 
-    /// The nudge's buttons: up to two usual spends ("Coffee 18", logged without opening the
-    /// app), Type It (opens Log spending) and Nothing Today. Other features' categories stay.
-    private static func registerCategory(_ spends: [UsualSpend]) {
+    /// Every reminder's buttons (Note26All), set together: the nudge's usual spends ("Coffee 18",
+    /// logged without opening the app), Type It (opens Log spending) and Nothing Today; the place
+    /// question's likely jars and Ask Tomorrow; each other kind's own (`ReminderActions`).
+    private static func registerCategories() {
+        let spends: [UsualSpend] = usualSpends()
         categorySpends = spends
+        let jars: [PlaceJar] = loadPlaceJars()
+        categoryJars = jars
         var actions: [UNNotificationAction] = []
         for (i, s) in spends.prefix(2).enumerated() {
             actions.append(UNNotificationAction(identifier: "\(usualAction)\(i)", title: s.label, options: [],
@@ -421,16 +467,11 @@ enum LocalReminders {
                                             icon: UNNotificationActionIcon(systemImageName: "keyboard")))
         actions.append(UNNotificationAction(identifier: nothingAction, title: "Nothing Today", options: [],
                                             icon: UNNotificationActionIcon(systemImageName: "moon")))
-        let category = UNNotificationCategory(identifier: nudgeCategory, actions: actions, intentIdentifiers: [], options: [])
-        Task { @MainActor in
-            let center = UNUserNotificationCenter.current()
-            let existing: Set<UNNotificationCategory> = await center.notificationCategories()
-            var all: Set<UNNotificationCategory> = existing.filter { (c: UNNotificationCategory) -> Bool in
-                c.identifier != LocalReminders.nudgeCategory
-            }
-            all.insert(category)
-            center.setNotificationCategories(all)
-        }
+        var all: Set<UNNotificationCategory> = []
+        all.insert(UNNotificationCategory(identifier: nudgeCategory, actions: actions, intentIdentifiers: [], options: []))
+        all.insert(ReminderActions.placeCategory(placeCategory, jars: jars))
+        for c in ReminderActions.categories() { all.insert(c) }
+        UNUserNotificationCenter.current().setNotificationCategories(all)
     }
 
     /// A button on one of our notifications was tapped (handed over by `NotificationLinks`).
@@ -491,6 +532,180 @@ enum LocalReminders {
         }
         saveQueue(keep)
     }
+}
+
+// MARK: The place question (Note26All: "Which Jar for Karak House?")
+
+/// A jar the place question offers.
+struct PlaceJar: Codable, Equatable {
+    var id: String
+    var name: String
+}
+
+extension LocalReminders {
+    static let placeCategory = "reminder.nudge.place"
+    private static let placeJarsKey = "reminders.placeJars"
+    private static let placeLaterKey = "reminders.placeLater"
+    private static let laterKey = "reminders.laterWrites"
+
+    static func loadPlaceJars() -> [PlaceJar] {
+        guard let d = UserDefaults.standard.data(forKey: placeJarsKey),
+              let j = try? JSONDecoder().decode([PlaceJar].self, from: d) else { return [] }
+        return j
+    }
+
+    /// Entries whose place question was put off ("Ask Tomorrow"): entry id → the day to ask.
+    static func placeLater() -> [String: String] {
+        UserDefaults.standard.dictionary(forKey: placeLaterKey) as? [String: String] ?? [:]
+    }
+
+    static func setPlaceLater(_ m: [String: String]) {
+        if m.isEmpty { UserDefaults.standard.removeObject(forKey: placeLaterKey) }
+        else { UserDefaults.standard.set(m, forKey: placeLaterKey) }
+    }
+
+    /// The evening nudge's other form: at 9 PM on a day a new place logged itself (Auto26) and
+    /// still has no jar, "Which Jar for Karak House?" with its two likeliest jars and Ask Tomorrow.
+    /// It comes even though something is logged (that entry); one a day like any reminder.
+    fileprivate static func updatePlaceAsk(_ store: HouseholdStore) {
+        guard let L = store.ledger() else { return }
+        let today: String = store.today
+        let asking: [Tx] = store.tx.filter { (t: Tx) -> Bool in t.ask == "jar" && t.via != nil }
+        var later: [String: String] = placeLater()
+        let ids: Set<String> = Set(asking.map(\.id))
+        let kept: [String: String] = later.filter { (e: (key: String, value: String)) -> Bool in
+            ids.contains(e.key) && e.value >= today
+        }
+        if kept != later {
+            later = kept
+            setPlaceLater(later)
+        }
+        var dated: [(day: String, tx: Tx)] = []
+        for t in asking {
+            if let d = later[t.id] {
+                dated.append((day: d, tx: t))
+            } else if t.date == today {
+                dated.append((day: today, tx: t))
+            }
+        }
+        guard isOn(.nudge), let day = dated.map(\.day).min() else {
+            if has(ReminderKind.placeId) { cancel(ReminderKind.placeId) }
+            return
+        }
+        let group: [Tx] = dated.filter { $0.day == day }.map(\.tx).sorted { (a: Tx, b: Tx) -> Bool in
+            (a.createdAt ?? .distantPast) > (b.createdAt ?? .distantPast)
+        }
+        guard let lead = group.first else { return }
+        let key: String = AutoLog.merchantKey(lead.name)
+        let same: [Tx] = asking.filter { (o: Tx) -> Bool in
+            o.id == lead.id || (!key.isEmpty && AutoLog.merchantKey(o.name) == key)
+        }
+        let places: Int = Set(group.map { (t: Tx) -> String in
+            let k: String = AutoLog.merchantKey(t.name)
+            return k.isEmpty ? t.id : k
+        }).count
+        let body: String
+        if lead.date == day {
+            body = places == 1 ? "One new place logged itself today." : "\(places) new places logged themselves today."
+        } else if lead.date == Period.addDays(day, -1) {
+            body = "It logged itself yesterday."
+        } else {
+            body = "It logged itself on \(RenewalCheck.short(lead.date))."
+        }
+        let jars: [PlaceJar] = likelyJars(L, lead)
+        if jars != categoryJars {
+            if let d = try? JSONEncoder().encode(jars) { UserDefaults.standard.set(d, forKey: placeJarsKey) }
+            registerCategories()
+        }
+        let (y, m) = DateKit.parts(String(day.prefix(7)))
+        var when = DateComponents()
+        when.year = y
+        when.month = m
+        when.day = Int(day.suffix(2)) ?? 1
+        when.hour = nudgeHour
+        when.minute = 0
+        let info: [String: String] = ["txs": same.map(\.id).joined(separator: ","), "key": key,
+                                      "jars": jars.map(\.id).joined(separator: ",")]
+        schedule(.nudge, id: ReminderKind.placeId, title: "Which Jar for \(lead.name)?", body: body, when: when,
+                 repeats: false, link: "twofold://just-in", info: info)
+    }
+
+    /// The place's two likeliest jars: the well-known guess, the one it was filed under for now,
+    /// then the everyday ones (shared jars only, as on Just in).
+    static func likelyJars(_ L: Ledger, _ t: Tx) -> [PlaceJar] {
+        let usable: Set<String> = Set(L.rows.filter { $0.group != .personal }.map(\.id))
+        var order: [String] = []
+        if let g = AutoLog.guess(t.name) { order.append(g) }
+        order += [t.cat, "dining", "groceries", "transport", "shopping", "fun", "health"]
+        var seen: Set<String> = []
+        var out: [PlaceJar] = []
+        for id in order where usable.contains(id) && !seen.contains(id) && out.count < 2 {
+            seen.insert(id)
+            out.append(PlaceJar(id: id, name: L.categoryName(id)))
+        }
+        return out
+    }
+
+    // MARK: Writes a button couldn't make (not signed in yet on this launch)
+
+    /// Saves them through the store once the household is open (each one once).
+    static func queueLater(_ w: ReminderLaterWrite) {
+        var q: [ReminderLaterWrite] = loadLater()
+        q.append(w)
+        if let d = try? JSONEncoder().encode(q) { UserDefaults.standard.set(d, forKey: laterKey) }
+    }
+
+    private static func loadLater() -> [ReminderLaterWrite] {
+        guard let d = UserDefaults.standard.data(forKey: laterKey),
+              let q = try? JSONDecoder().decode([ReminderLaterWrite].self, from: d) else { return [] }
+        return q
+    }
+
+    fileprivate static func drainLater(_ store: HouseholdStore) {
+        let q: [ReminderLaterWrite] = loadLater()
+        guard !q.isEmpty else { return }
+        UserDefaults.standard.removeObject(forKey: laterKey)
+        for w in q {
+            guard Date().timeIntervalSince(w.at) < 2 * 86_400 else { continue }
+            if let h = w.household, h != store.householdId { continue }
+            var set: [AnyHashable: Any] = [:]
+            var gone: [String] = []
+            for (k, v) in w.fields {
+                switch v {
+                case .bool(let b): set[k] = b
+                case .number(let n): set[k] = n
+                case .text(let t): set[k] = t
+                case .remove: gone.append(k)
+                }
+            }
+            if !set.isEmpty { store.updateHousehold(set) }
+            if !gone.isEmpty { store.removeHouseholdFields(gone) }
+            for (id, cat) in w.jars ?? [:] {
+                guard var t = store.tx.first(where: { $0.id == id }) else { continue }
+                t.cat = cat
+                t.ask = nil
+                store.save(t)
+            }
+        }
+    }
+}
+
+/// A household change from a reminder's button, kept until the household opens on this phone.
+struct ReminderLaterWrite: Codable {
+    enum Value: Codable, Equatable {
+        case bool(Bool)
+        case number(Double)
+        case text(String)
+        case remove
+    }
+
+    /// The household it was meant for, when known.
+    var household: String?
+    /// Household fields ("waitList.<id>.due" → value).
+    var fields: [String: Value]
+    /// Entries to file under a jar (entry id → category id).
+    var jars: [String: String]?
+    var at: Date
 }
 
 /// This phone's reminders (UserDefaults JSON): what features asked for and what the last plan

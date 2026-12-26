@@ -119,6 +119,9 @@ enum AutoLogEngine {
         }
     }
 
+    /// The household this phone last opened (nil when signed out).
+    static var rememberedHousehold: String? { defaults.string(forKey: householdKey) }
+
     /// Signed out, or no household: the actions stop writing and the queue is emptied.
     static func forget() {
         let d = defaults
@@ -320,7 +323,7 @@ enum AutoLogEngine {
     /// Waits for a Firestore write to reach the server, for at most 4 seconds: offline, the write
     /// stays in the local cache and is sent later, so there's no point waiting longer (and the
     /// system only gives a background action a short while).
-    private static func settle(_ start: (@escaping () -> Void) -> Void) async {
+    static func settle(_ start: (@escaping () -> Void) -> Void) async {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             let once = AutoOnce()
             start { once.run { c.resume() } }
@@ -334,20 +337,51 @@ enum AutoLogEngine {
 
     /// The missing-amount reminder (off unless turned on, `LocalReminders`): 2 minutes after the
     /// card tap (when its bank text hasn't filled it in), or straight away for a charge in another
-    /// currency. Opens Just in.
+    /// currency. Opens Just in; its buttons (Note26All, Note26Lock) are Type Amount (typed on the
+    /// Lock Screen) and Not a Spend.
     static func scheduleAsk(_ i: AutoItem) {
-        let place: String = i.merchant.map(AutoLog.displayName) ?? "your card"
+        let title: String = i.merchant.map { "How Much Was It at \(AutoLog.displayName($0))?" } ?? "How Much Was It?"
         let delay: TimeInterval = i.foreign != nil ? 5 : AutoLog.amountWait
         let when = Date(timeInterval: delay, since: i.at)
         let comps: DateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: when)
         let body: String
         if let f = i.foreign {
-            body = "Charged \(i.currency ?? "") \(fmt(f)). Tap to add what it cost you."
+            body = "Charged \(i.currency ?? "") \(fmt(f)). What did it cost you?"
         } else {
-            body = "Your card was tapped at \(timeLabel(i.at)) with no amount. Tap to add it."
+            body = "Your card was tapped, but no amount came through."
         }
-        LocalReminders.schedule(.missingAmount, id: askId(i), title: "How much at \(place)?", body: body,
-                                when: comps, repeats: false, link: "twofold://just-in")
+        LocalReminders.schedule(.missingAmount, id: askId(i), title: title, body: body,
+                                when: comps, repeats: false, link: "twofold://just-in", info: ["item": i.id])
+    }
+
+    /// Type Amount, typed on the notification: logs it as Just in would, straight to Firestore
+    /// (or when the app opens, `flush`, when this launch can't write yet). False when the item
+    /// is gone or already answered.
+    @discardableResult
+    static func fillFromReminder(itemId: String, amount: Double) async -> Bool {
+        let inbox = AutoInbox.shared
+        inbox.load()
+        guard var item = inbox.item(itemId), item.state == .needsAmount, amount >= 0.005 else { return false }
+        let ctx: Context? = await context()
+        item.amount = (amount * 100).rounded() / 100
+        item.foreign = nil
+        // In the household's currency; unknown until it can write (then `flush` keeps it as typed).
+        item.currency = ctx?.household.currency.uppercased()
+        let via: String = item.twinId != nil ? "text+pay" : AutoLog.via([item.source])
+        let written: AutoItem = await write(item, via: via, ctx: ctx)
+        inbox.put(written)
+        cancelAsk(item)
+        return true
+    }
+
+    /// Not a Spend: the card tap is dropped, as on Just in.
+    static func dismissFromReminder(itemId: String) {
+        let inbox = AutoInbox.shared
+        inbox.load()
+        guard var item = inbox.item(itemId), item.state == .needsAmount else { return }
+        item.state = .dismissed
+        inbox.put(item)
+        cancelAsk(item)
     }
 
     static func cancelAsk(_ i: AutoItem) {

@@ -124,8 +124,9 @@ enum ReminderSync {
         when.day = 1
         when.hour = hour
         when.minute = 0
-        LocalReminders.schedule(.matchBank, id: LocalReminders.Kind.matchBank.rawValue, title: "Match your bank",
-                                body: "Type what each bank says and see if Twofold agrees. It takes a minute.",
+        // Note26All's words; its buttons are Type Balance (opens this page) and Next Weekend.
+        LocalReminders.schedule(.matchBank, id: LocalReminders.Kind.matchBank.rawValue, title: "A New Month",
+                                body: "Does your bank balance match Twofold?",
                                 when: when, repeats: true, link: ReminderLink.match)
     }
 
@@ -140,10 +141,12 @@ enum ReminderSync {
         let stale: [String] = pending.map(\.identifier).filter { $0.hasPrefix(prefix) && !want.contains($0) }
         if !stale.isEmpty { center.removePendingNotificationRequests(withIdentifiers: stale) }
         for p in plans {
-            let price: String = L.money.f(SubPlan.price(p.bill))
-            let body = "\(p.bill.name) renews \(RenewalCheck.dayLabel(p.renewal)) for \(price). Still using it?"
-            LocalReminders.schedule(.renewal, id: p.id, title: "Renewal check", body: body, when: p.when,
-                                    repeats: false, link: ReminderLink.renewalPrefix + p.bill.id)
+            // Note26All: "Phone Insurance Renews January 9" · "Still using it?", with Keep It and
+            // Ask Me Tomorrow (`ReminderActions`).
+            let day: String = "\(DateKit.monthName(String(p.renewal.prefix(7)))) \(Int(p.renewal.suffix(2)) ?? 1)"
+            LocalReminders.schedule(.renewal, id: p.id, title: "\(p.bill.name) Renews \(day)", body: "Still using it?",
+                                    when: p.when, repeats: false, link: ReminderLink.renewalPrefix + p.bill.id,
+                                    info: ["bill": p.bill.id, "renewal": p.renewal])
         }
     }
 
