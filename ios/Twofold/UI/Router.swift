@@ -35,6 +35,9 @@ enum Route: Hashable {
     /// Payoff timeline › Buyout test (Buyout10*): one new loan in place of the picked debts.
     /// It never changes the real debts.
     case buyout
+    /// Today › Money date (Date25*): this week's jars, the bills and debt payments ahead, the
+    /// debts stepping down, then each of you taps your own coin. Opened from Today on the day.
+    case moneyDate
 
     /// The page's title.
     var title: String {
@@ -54,6 +57,7 @@ enum Route: Hashable {
         case .payoff: return "Payoff timeline"
         case .payoffDebt: return "Debt"
         case .buyout: return "Buyout test"
+        case .moneyDate: return "Money date"
         case .loan: return "Loan"
         case .pots: return "Savings pots"
         case .worth: return "Net worth"
@@ -66,7 +70,7 @@ enum Route: Hashable {
         switch self {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
-        case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout: return nil
+        case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .moneyDate: return nil
         }
     }
 

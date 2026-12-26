@@ -4,9 +4,10 @@ import UIKit
 /// Today. Open Duo (Duo5Home): the coins, numbers and Log spending are the still scene on the
 /// left half (OverviewScene, below); this view is the right half's cards, scrolling on their
 /// own: settle up (hold to settle), Spent today, Coming up (hold to pay), This month and
-/// Insights, with Start here and the invite on top until they're done. Folded and ordinary
-/// iPhones (Cover5, the slim rail on the right) and upright: the room with the coins, Safe to
-/// spend / Spent and Log spending, the next bill (hold to pay), then the same cards in one column.
+/// Insights, with Start here and the invite on top until they're done, and on the money date
+/// its card first (Date25). Folded and ordinary iPhones (Cover5, the slim rail on the right) and
+/// upright: the room with the coins, Safe today (Safe25) and Log spending, the next bill (hold to
+/// pay), then the same cards in one column.
 @MainActor
 struct TodayView: View {
     @Environment(HouseholdStore.self) private var store
@@ -20,7 +21,14 @@ struct TodayView: View {
     @State private var settled: SettleRecord?
 
     var body: some View {
-        if let L = store.ledger() { page(L) }
+        if let L = store.ledger() {
+            page(L)
+                // The money date reminder follows the household's day and time on this phone
+                // (only once notifications are allowed; it never asks here).
+                .task(id: "\(MoneyDate.weekday(L.household))-\(MoneyDate.minute(L.household))") {
+                    await MoneyDateReminder.refresh(L.household)
+                }
+        }
     }
 
     private var other: Who { store.me == .a ? .b : .a }
@@ -128,8 +136,11 @@ struct TodayView: View {
     }
 
     /// The board's order: settle up, Spent today, Coming up, Insights. This month (a summary
-    /// the board has no card for) sits before Insights, which talk about the same month.
+    /// the board has no card for) sits before Insights, which talk about the same month. On
+    /// the money date the money date's card comes first.
     @ViewBuilder private func cards(_ L: Ledger, folded: Bool) -> some View {
+        // The money date (Date25), on the day: first, with Start.
+        if MoneyDate.isDay(L.todayIso, L.household) { TodayMoneyDateCard(L: L).rise(0) }
         if L.settleUp.split { settleCard(L).rise(1) }
         spentToday(L).rise(2)
         comingUp(L, skipFirst: folded).rise(3)
@@ -396,8 +407,6 @@ struct TodayView: View {
 
 /// Colours from the board with no token.
 private enum TodayTok {
-    /// Safe to spend's figure (k18 / cover k19).
-    static let safe = Color.dyn(0xE8FFF4, 0x16201B)
     /// Body text in the settle card (k23).
     static let body = Color.dyn(0xBAC3BE, 0x46504A)
     /// An entry's amount beside its bar (k35).
@@ -701,13 +710,13 @@ private struct TodayStartHere: View {
 
 // MARK: - Folded: the cover
 
-/// The top of folded Today (Cover5, 466 wide; positions scaled by `sx` across and `sy` down):
-/// the two-ring mark, "Twofold" 20 semibold, "Today · 19 days left", the streak in a glass
-/// pill; the coins on their pedestal; Safe to spend and Spent at 330; Log spending at 410. 482
-/// tall: the next bill's card follows. The room itself is drawn behind the scroll content
-/// (TodayBackdrop). With the rail the room is 400 of the 466 (coins centred at 200), the
-/// numbers and Log spending are centred in the 394 left of the rail and the header ends 84 from
-/// the right; without it (upright) everything is centred in the page.
+/// The top of folded Today (Cover5 with Safe25Fold / Safe25Up; positions scaled by `sx` across
+/// and `sy` down): the two-ring mark, "Today" 20 semibold, "Saturday, Dec 12 · 19 days left",
+/// the streak in a glass pill; the coins on their pedestal; Safe today (`SafeTodaySlot`) from
+/// 312; Log spending 16 under it, then 20 before the next bill's card. The room itself is drawn
+/// behind the scroll content (TodayBackdrop). With the rail the room is 400 of the 466 (coins
+/// centred at 200), Safe today and Log spending are centred in the 394 left of the rail and the
+/// header ends 84 from the right; without it (upright) everything is centred in the page.
 @MainActor
 private struct TodayCover: View {
     var L: Ledger
@@ -725,39 +734,47 @@ private struct TodayCover: View {
         // Where the coins stand, and the band the numbers and Log spending centre in.
         let coinX: CGFloat = rail ? 200 * sx : w / 2
         let band: CGFloat = rail ? 394 * sx : w
-        ZStack(alignment: .topLeading) {
-            TodayCoinGlow()
-                .frame(width: 192 * k, height: 58 * k)
-                .position(x: coinX, y: 289 * sy)
-            TodayCoinShadow()
-                .frame(width: 134 * k, height: 13 * k)
-                .position(x: coinX, y: 300.5 * sy)
-            CoinPair(width: 230 * k)
-                .position(x: coinX, y: 250.5 * sy)
-            header
-                .padding(.leading, 22)
-                .padding(.trailing, rail ? 12 : 22)
-                .padding(.top, 20)
-                .frame(width: w, alignment: .leading)
-            numbers
+        // Safe25Fold: the block runs 20 in from the left to 16 before the band's end; Safe25Up:
+        // a centred column about 486 wide.
+        let safeWidth: CGFloat = rail ? max(0, band - 36) : max(0, min(w - 40, 486))
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                TodayCoinGlow()
+                    .frame(width: 192 * k, height: 58 * k)
+                    .position(x: coinX, y: 289 * sy)
+                TodayCoinShadow()
+                    .frame(width: 134 * k, height: 13 * k)
+                    .position(x: coinX, y: 300.5 * sy)
+                CoinPair(width: 230 * k)
+                    .position(x: coinX, y: 250.5 * sy)
+                header
+                    .padding(.leading, 22)
+                    .padding(.trailing, rail ? 12 : 22)
+                    .padding(.top, 20)
+                    .frame(width: w, alignment: .leading)
+            }
+            .frame(width: w, height: 312 * sy, alignment: .topLeading)
+            // Safe today (Safe25), then Log spending 16 under it; the next bill's card follows.
+            SafeTodaySlot(L: L)
+                .frame(width: safeWidth)
                 .frame(width: band)
-                .padding(.top, 330 * sy)
             TodayLogButton(L: L, large: false)
                 .frame(width: band)
-                .padding(.top, 410 * sy)
+                .padding(.top, 16)
         }
-        .frame(width: w, height: 482 * sy, alignment: .topLeading)
+        .padding(.bottom, 20)
+        .frame(width: w, alignment: .topLeading)
     }
 
     private var header: some View {
         // Sync shows only when something is wrong (SyncIssueLine), never "syncing".
-        let line: String = "Today · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left"
+        let line: String = "\(SafeToday.dayTitle(L.todayIso)) · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left"
         let n = ShellActions.streak(L)
         return HStack(spacing: 10) {
             TwofoldMark(width: 28)
-            // "Twofold" 20/600 on a 20pt line, the note 3pt under it.
+            // "Today" 20/600 on a 20pt line (Safe25Fold), the date 3pt under it.
             VStack(alignment: .leading, spacing: 3) {
-                Text("Twofold").font(.geist(20, .semibold)).foregroundStyle(Tok.text)
+                Text("Today").font(.geist(20, .semibold)).foregroundStyle(Tok.text)
                     .lineBox(1, size: 20)
                     .accessibilityAddTraits(.isHeader)
                 Text(line).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(2)
@@ -773,56 +790,14 @@ private struct TodayCover: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// Two columns, each centred: caption, then the figure 32 regular.
-    @ViewBuilder private var numbers: some View {
-        if L.totalAvail > 0 || L.totalSpent > 0 {
-            let safe = L.safeToSpend
-            HStack(alignment: .top, spacing: 0) {
-                stat("Safe to spend", L.money.num(safe), full: L.money.f(safe), color: safe < 0 ? Tok.hot : TodayTok.safe)
-                stat("Spent", L.money.num(L.totalSpent), full: L.money.f(L.totalSpent), color: Tok.text)
-            }
-            .frame(maxWidth: .infinity)
-        } else {
-            // Nothing budgeted yet: what Safe to spend needs (two short lines, so Log spending
-            // keeps its place).
-            VStack(spacing: 8) {
-                Cap("Safe to spend")
-                Button { router.select(.budget) } label: {
-                    HStack(spacing: 4) {
-                        Text("Set this month’s budget to see it").font(.geist(15, .medium))
-                        TodayChevron().stroke(style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
-                            .frame(width: 12, height: 12)
-                    }
-                    .foregroundStyle(Tok.cap)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.press)
-                .padding(.vertical, -10)
-            }
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    private func stat(_ label: String, _ value: String, full: String, color: Color) -> some View {
-        VStack(spacing: 8) {
-            Cap(label)
-            Text(value).font(.geist(32)).foregroundStyle(color)
-                .lineLimit(1).minimumScaleFactor(0.5)
-                .contentTransition(.numericText())
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label): \(full)")
-    }
 }
 
 // MARK: - The open Duo's left half
 
 /// The still scene on the left half of the open Duo, behind all five tabs (Duo5Home's
-/// "Overview" section, the same on every tab board): the mark, "Twofold", "December · 19 days
-/// left"; the coins on their pedestal; Safe to spend / Spent / Biggest and the note under them;
-/// Log spending 30pt from the bottom. It doesn't scroll and stays put while you switch tabs.
+/// "Overview" section with Safe25Duo): the mark, "Today", "Saturday, Dec 12 · 19 days left" and
+/// Biggest on the right; the coins on their pedestal; Safe today with the week's jars and
+/// Week · Month · Spent (`SafeTodaySlot`); Log spending 30pt from the bottom. It doesn't scroll and stays put while you switch tabs.
 /// Positions follow the board (445×626), stretched to the half's size.
 @MainActor
 struct OverviewScene: View {
@@ -854,9 +829,12 @@ struct OverviewScene: View {
                 header(L)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 24)
+                    .padding(.trailing, 22)
                     .padding(.top, 20)
-                stats(L, width: w)
-                    .padding(.top, 412 * sy)
+                // Safe25Duo: Safe today from 388, 24 in from each side.
+                SafeTodaySlot(L: L)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 388 * sy)
                 TodayLogButton(L: L, large: true)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, 30)
@@ -867,70 +845,34 @@ struct OverviewScene: View {
         .background(TodayBackdrop().ignoresSafeArea())
     }
 
+    /// Safe25Duo: the mark, "Today" 24 semibold, "Saturday, Dec 12 · 19 days left"; Biggest on
+    /// the right.
     private func header(_ L: Ledger) -> some View {
-        let cap: String = "\(L.monthName) · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left"
-        return HStack(alignment: .center, spacing: 10) {
-            TwofoldMark()
-            // "Twofold" 24/600 on a 24pt line (Duo5Home), the note 4pt under it.
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Twofold").font(.geist(24, .semibold)).tracking(em: -0.02, size: 24).foregroundStyle(Tok.text)
-                    .lineBox(1, size: 24)
-                    .accessibilityAddTraits(.isHeader)
-                Text(cap).font(.geist(12)).foregroundStyle(Tok.sub)
-                SyncIssueLine()
-            }
-        }
-    }
-
-    /// Safe to spend / Spent / Biggest in columns 1.15 : 1 : 0.9 (22 in from the sides), the
-    /// note 13 under them. Nothing budgeted yet: what Safe to spend needs.
-    @ViewBuilder private func stats(_ L: Ledger, width w: CGFloat) -> some View {
-        if L.totalAvail > 0 || L.totalSpent > 0 {
-            let safe = L.safeToSpend
-            let cw: CGFloat = max(0, w - 44) / 3.05
-            let used: Int = Int((L.totalSpent / max(L.totalAvail, 1) * 100).rounded())
-            VStack(spacing: 13) {
-                HStack(alignment: .top, spacing: 0) {
-                    stat("Safe to spend", L.money.num(safe), full: L.money.f(safe), color: safe < 0 ? Tok.hot : TodayTok.safe)
-                        .frame(width: cw * 1.15)
-                    stat("Spent", L.money.num(L.totalSpent), full: L.money.f(L.totalSpent), color: Tok.text)
-                        .frame(width: cw)
-                    biggest(L)
-                        .frame(width: cw * 0.9)
+        let cap: String = "\(SafeToday.dayTitle(L.todayIso)) · \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s") left"
+        return HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                TwofoldMark()
+                // "Today" 24/600 on a 24pt line, the note 4pt under it.
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Today").font(.geist(24, .semibold)).tracking(em: -0.02, size: 24).foregroundStyle(Tok.text)
+                        .lineBox(1, size: 24)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(cap).font(.geist(12)).foregroundStyle(Tok.sub)
+                        .lineLimit(2)
+                    SyncIssueLine()
                 }
-                Text("\(L.money.currency) · \(used)% of the month’s budget used")
-                    .font(.geist(12)).foregroundStyle(Tok.sub)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 22)
             }
-        } else {
-            VStack(spacing: 8) {
-                Cap("Safe to spend")
-                Text("Set this month’s budget to see it").font(.geist(18, .semibold)).foregroundStyle(Tok.text)
-                    .multilineTextAlignment(.center)
-                GlowButton("Set your budget", compact: true) { router.select(.budget) }
-            }
-            .padding(.horizontal, 22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            biggest(L)
         }
-    }
-
-    private func stat(_ label: String, _ value: String, full: String, color: Color) -> some View {
-        VStack(spacing: 8) {
-            Cap(label)
-            Text(value).font(.geist(32)).tracking(em: -0.02, size: 32).foregroundStyle(color)
-                .lineLimit(1).minimumScaleFactor(0.5)
-                .contentTransition(.numericText())
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label): \(full)")
     }
 
     /// The three categories with the most spending this month: 34pt tiles (11 corner), each
-    /// 8pt over the last and ringed in the page colour.
+    /// 8pt over the last and ringed in the page colour, under "Biggest" (right-aligned).
     private func biggest(_ L: Ledger) -> some View {
         let top: [BudgetRow] = Array(L.rows.filter { $0.spent > 0 }.sorted { $0.spent > $1.spent }.prefix(3))
         let names: String = top.map(\.name).joined(separator: ", ")
-        return VStack(spacing: 8) {
+        return VStack(alignment: .trailing, spacing: 8) {
             Cap("Biggest")
             HStack(spacing: -8) {
                 ForEach(top) { r in
@@ -940,7 +882,7 @@ struct OverviewScene: View {
                         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Tok.bg, lineWidth: 2))
                 }
                 if top.isEmpty {
-                    Text("—").font(.geist(32)).foregroundStyle(Tok.dim)
+                    Text("—").font(.geist(20)).foregroundStyle(Tok.dim)
                 }
             }
             .frame(minHeight: 34)

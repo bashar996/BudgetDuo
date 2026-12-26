@@ -93,6 +93,13 @@ struct Household: Codable, Equatable {
     /// Day of the month the budget month starts, 1–28 (missing = 1: calendar months).
     /// See `Period` for how budget months are keyed and named.
     var cycleStart: Int?
+    // MARK: Money date (Date25)
+    /// The money date's weekday, 1 Sunday … 7 Saturday (missing = 7, Saturday).
+    var moneyDateDay: Int?
+    /// The money date's time, minutes after midnight (missing = 1200, 8:00 PM).
+    var moneyDateMinute: Int?
+    /// Who has tapped their coin for each money date: "yyyy-MM-dd:A" / "yyyy-MM-dd:B" → true.
+    var moneyDateSeen: [String: Bool]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]
