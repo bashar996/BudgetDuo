@@ -8,7 +8,8 @@ import UserNotifications
 /// - twofold://today, budget, plan, savings, more open that tab (at its first page)
 /// - twofold://bills, subs, debts, activity, accounts, reports, us, settings open that page
 ///   under More, and twofold://pots, worth under Savings
-/// - twofold://wait opens Plan ahead › Wait list; twofold://wait/<id> opens it on that item
+/// - twofold://wait opens Plan ahead › Want to buy (Round 28; the Wait list before);
+///   twofold://wait/<id> opens that thing, wherever it now is on the list
 /// - twofold://payday opens Budget › Payday (the payday reminder)
 /// - twofold://just-in opens Today › Just in, twofold://auto-logging Settings › Automatic logging
 /// Anything else just opens the app.
@@ -24,7 +25,7 @@ enum TwofoldLink: Equatable {
     /// check (twofold://match, twofold://renewal/<bill id>).
     case matchBank
     case renewal(String)
-    /// Plan ahead › Wait list, on an item when it names one (twofold://wait/<id>, Wait26).
+    /// Plan ahead › Want to buy, on a thing when it names one (twofold://wait/<id>, Wait26).
     case wait(String?)
     /// Automatic logging (Auto26, Set26): Today › Just in (twofold://just-in, the missing-amount
     /// reminder) and Settings › Automatic logging (twofold://auto-logging).

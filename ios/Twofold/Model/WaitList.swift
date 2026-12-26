@@ -1,7 +1,8 @@
 import Foundation
 
 // Wait list (Wait26): things you'd like but haven't bought yet, parked for a while before you
-// buy them. It sits on Plan ahead beside the planned buys (`Household.waitList`).
+// buy them (`Household.waitList`). Round 28: it's the ❄️ Waiting part of Want to buy (`WantList`),
+// which also has the planned buys (Saving up) and what was bought.
 //
 // - Parking something takes its name, picture, price and category, and how long to wait:
 //   2 days, 1 week, or until payday (the household's payday: the day of the biggest pay,
@@ -129,8 +130,13 @@ enum WaitList {
 
     /// What's waiting (not let go), the soonest to ask first.
     static func waiting(_ h: Household) -> [WaitItem] {
-        items(h).filter { !$0.isGone && $0.due.count >= 10 }.sorted(by: before)
+        items(h).filter { !$0.isGone && isReal($0) }.sorted(by: before)
     }
+
+    /// A whole record: parked on a day and asking on a day. (Round 28: a Lock Screen button tapped
+    /// after its thing was moved or removed could write `waitList.<id>.due` alone, which reads as
+    /// a nameless item with no parked day; such a record is never shown or counted.)
+    static func isReal(_ i: WaitItem) -> Bool { i.from.count >= 10 && i.due.count >= 10 }
 
     private static func before(_ a: WaitItem, _ b: WaitItem) -> Bool {
         if a.due != b.due { return a.due < b.due }
@@ -140,7 +146,7 @@ enum WaitList {
 
     /// Let go in a calendar month ("yyyy-MM"), in the order they went.
     static func letGo(_ h: Household, ym: String) -> [WaitItem] {
-        let gone: [WaitItem] = items(h).filter { (i: WaitItem) -> Bool in i.isGone && (i.gone ?? "").hasPrefix(ym) }
+        let gone: [WaitItem] = items(h).filter { (i: WaitItem) -> Bool in i.isGone && isReal(i) && (i.gone ?? "").hasPrefix(ym) }
         return gone.sorted { (a: WaitItem, b: WaitItem) -> Bool in
             let x: String = a.gone ?? ""
             let y: String = b.gone ?? ""
@@ -153,10 +159,14 @@ enum WaitList {
         letGo(h, ym: ym).reduce(0.0) { $0 + max(0, $1.amt) }
     }
 
-    /// Let-go records from before last month (the page tidies them away).
+    /// Let-go records from before last month, and records that aren't whole (`isReal`): the page
+    /// tidies them away.
     static func stale(_ h: Household, today: String) -> [String] {
         let keepFrom: String = DateKit.addMonths(String(today.prefix(7)), -1)
-        return items(h).filter { $0.isGone && String(($0.gone ?? "").prefix(7)) < keepFrom }.map(\.id).sorted()
+        let old: [WaitItem] = items(h).filter { (i: WaitItem) -> Bool in
+            !isReal(i) || (i.isGone && String((i.gone ?? "").prefix(7)) < keepFrom)
+        }
+        return old.map(\.id).sorted()
     }
 
     // MARK: Timing

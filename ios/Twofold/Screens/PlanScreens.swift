@@ -19,14 +19,11 @@ import UIKit
 ///   tiles: Bills (a coin per bill this month, what's still to go) and Subscriptions (each
 ///   one's share of the monthly total), each opening its page.
 /// - Cash, goals and buys: goals and trips as picture cards (Add 500 with the burst, Log
-///   spending), then Planned buys: the month bar (bills, budget, each buy's set-aside and
-///   what's left), a row per buy (icon, NEED or WANT,
-///   saved so far, the monthly set-aside and its month) and Plan a buy. A buy opens its sheet.
-///   Under them: the Wait list (Wait26, things not bought yet, waiting a few days) and Studio
-///   cheques, each a link card opening its page.
+///   spending), then Want to buy (Round 28: one list in place of Planned buys and the Wait
+///   list: ❄️ Waiting, 🫙 Saving up, ✅ Bought) and Studio cheques, each a link card opening its
+///   page.
 /// Open Duo: two columns, the left one ending on the hinge, each scrolling on its own (the
-/// shell gives this tab the whole width); the buy sheet slides in over the right column.
-/// Folded and upright: one column in the same order; the buy sheet is a bottom sheet.
+/// shell gives this tab the whole width). Folded and upright: one column in the same order.
 @MainActor
 struct PlanAheadView: View {
     @Environment(HouseholdStore.self) private var store
@@ -36,8 +33,6 @@ struct PlanAheadView: View {
     @Environment(\.railShown) private var railShown
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var range: PlanRange = .three
-    /// The buy sheet on the open Duo (folded and upright use `router.form`).
-    @State private var buySheet: PlanBuyTarget?
 
     private var wide: Bool { router.isWide && !halfPane }
 
@@ -50,8 +45,6 @@ struct PlanAheadView: View {
         .pageBackground()
         .foregroundStyle(Tok.text)
         .toolbar(.hidden, for: .navigationBar)
-        // Folding the phone (or a half pane) drops the side sheet; the bottom sheet takes over.
-        .onChange(of: wide) { _, now in if !now { buySheet = nil } }
     }
 
     // MARK: Layouts
@@ -74,7 +67,6 @@ struct PlanAheadView: View {
                 .frame(width: left)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Coming up")
-                .accessibilityHidden(buySheet != nil)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) { lookingColumn(L, fc, header: true) }
                         .padding(.top, 18).padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 24)
@@ -84,44 +76,9 @@ struct PlanAheadView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Cash, goals and buys")
-                .accessibilityHidden(buySheet != nil)
-            }
-            .overlay(alignment: .trailing) { buyPanel(width: g.size.width - left) }
-            .animation(Motion.pick(reduce, Motion.settle), value: buySheet?.id)
-        }
-    }
-
-    /// ".sheetbg.duo": the page dimmed and the sheet down the right half, full height, its
-    /// left corners rounded 28. Tap the dimmed page to close.
-    @ViewBuilder
-    private func buyPanel(width: CGFloat) -> some View {
-        if let t = buySheet {
-            ZStack(alignment: .trailing) {
-                PlanInk.scrim
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture { closeBuy() }
-                    .accessibilityHidden(true)
-                    .transition(.opacity)
-                PlanBuyPanel(editing: t.buy, close: closeBuy)
-                    .frame(width: max(320, width))
-                    .frame(maxHeight: .infinity)
-                    .id(t.id)
-                    .transition(reduce ? .opacity : .move(edge: .trailing))
             }
         }
     }
-
-    /// A buy, or a new one (nil): the side sheet on the open Duo, else the bottom sheet.
-    private func openBuy(_ p: Planned?) {
-        if wide {
-            buySheet = PlanBuyTarget(buy: p)
-        } else {
-            router.form = .planned(p)
-        }
-    }
-
-    private func closeBuy() { buySheet = nil }
 
     /// Plan7Fold (16 left, the rail on the right) and Plan7Up / ordinary iPhones (18 each side,
     /// the bottom bar under it): one column, Coming up first, then goals, cash and buys.
@@ -291,30 +248,40 @@ struct PlanAheadView: View {
             PlanForecastCard(L: L, fc: fc).rise(0)
         }
         forYouTwo(L)
-        PlanBuysCard(L: L, open: openBuy).padding(.top, 12).rise(4)
-        waitLine(L).padding(.top, 12).rise(5)
-        studioLine(L).padding(.top, 12).rise(6)
+        wantLine(L).padding(.top, 12).rise(4)
+        studioLine(L).padding(.top, 12).rise(5)
     }
 
-    /// Wait list (Wait26), beside the planned buys: how many things are waiting, the one ready
-    /// to ask (or asking next) and how many are ready; opens the Wait list page.
-    private func waitLine(_ L: Ledger) -> some View {
+    /// Want to buy (Round 28), in place of Planned buys and the Wait list: how many things wait
+    /// and are saved up for, the one ready to ask (or asking next), or what's put away; opens
+    /// the Want to buy page.
+    private func wantLine(_ L: Ledger) -> some View {
         let today = L.todayIso
-        let list: [WaitItem] = WaitList.waiting(L.household)
-        let ready: [WaitItem] = list.filter { WaitList.isReady($0, today: today) }
-        let title: String = list.isEmpty ? "Wait list" : "Wait list · \(list.count) waiting"
+        let m = L.money
+        let waiting: [WaitItem] = WantList.waiting(L.household)
+        let saving: [Planned] = WantList.saving(L.planned)
+        let ready: [WaitItem] = waiting.filter { WaitList.isReady($0, today: today) }
+        var counts: [String] = []
+        if !waiting.isEmpty { counts.append("\(waiting.count) waiting") }
+        if !saving.isEmpty { counts.append("\(saving.count) saving up") }
+        let title: String = counts.isEmpty ? "Want to buy" : "Want to buy · " + counts.joined(separator: ", ")
+        let put: Double = WantList.savedTotal(saving)
         let sub: String
         if let r = ready.first {
             sub = "Ready: \(r.name). Still want it?"
-        } else if let n = list.first {
+        } else if !saving.isEmpty && put >= 0.5 {
+            sub = "\(m.f(put)) put away"
+        } else if let n = waiting.first {
             sub = "\(n.name) asks \(WaitList.dayWord(n.due, today: today))"
+        } else if !saving.isEmpty {
+            sub = "Hold to set aside a coin a month"
         } else {
-            sub = "Want something? Park it for a few days before you buy it"
+            sub = "Something you'd like? Wait first, save up, or buy now"
         }
         let label: String? = ready.isEmpty ? nil : "\(ready.count) ready"
         let readyWord: String = label.map { ". \($0)" } ?? ""
-        return PlanLinkCard(icon: "❄️", title: title, sub: sub, label: label, aria: "\(title). \(sub)\(readyWord)",
-                            hint: "Opens the wait list") { router.open(.waitList(nil)) }
+        return PlanLinkCard(icon: "🛍️", title: title, sub: sub, label: label, aria: "\(title). \(sub)\(readyWord)",
+                            hint: "Opens Want to buy") { router.open(.wants) }
     }
 
     /// Studio cheques (Chq25), beside the planned buys: the next cheque's date and amount, what
@@ -1784,12 +1751,6 @@ private struct PlanSliceBar: View {
 
 // MARK: Planned buys
 
-/// What the side sheet on the open Duo shows: a buy, or a new one (nil).
-private struct PlanBuyTarget: Identifiable {
-    let buy: Planned?
-    var id: String { buy?.id ?? "new" }
-}
-
 /// The numbers behind each buy, from the ledger (also read by Studio cheques).
 enum PlanBuys {
     /// The rows' colours in turn: --k13, #8FE3F0, --k11, #D7C6FF, --k10.
@@ -1874,13 +1835,6 @@ enum PlanBuys {
     }
 }
 
-/// A buy's slice of the month.
-private struct PlanBuyPart: Identifiable {
-    let id: String
-    let amount: Double
-    let color: Color
-}
-
 /// A month of money for the bar: what comes in, the bills, the budget, the buys' set-asides,
 /// the studio cheques' part this month and what's left (as Budget plans the month: income −
 /// bills − savings − pocket money − spending jars − the rent jar is its buffer; the buys and the
@@ -1941,108 +1895,6 @@ struct PlanMonth {
     }
 }
 
-/// The month bar (16 tall, 10 under the heading): bills, budget, each buy in its colour and
-/// what's left; the key under it (11pt, 8 under, 9pt swatches).
-@MainActor
-private struct PlanMonthBar: View {
-    var L: Ledger
-    var month: PlanMonth
-    var buys: [PlanBuyPart]
-
-    var body: some View {
-        let over = month.left < 0
-        let leftText: String = over ? "Over \(L.money.f(-month.left))" : "Left \(L.money.f(month.left))"
-        VStack(alignment: .leading, spacing: 0) {
-            PlanSliceBar(slices: slices, height: 16).padding(.top, 10)
-            FlowRow(spacing: 12) {
-                key("Bills", AnyShapeStyle(PlanInk.billSlice))
-                key("Budget", AnyShapeStyle(PlanInk.budgetSlice))
-                key("Buys", AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xF3E56B), Color(hex: 0xF5A0A4)],
-                                                         startPoint: .leading, endPoint: .trailing)))
-                if month.cheques >= 0.5 {
-                    key("Cheques", AnyShapeStyle(PlanInk.chequeSlice))
-                }
-                key(leftText, AnyShapeStyle(PlanInk.left), color: over ? Tok.hot : Tok.sub)
-            }
-            .padding(.top, 8)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(aria)
-    }
-
-    private var slices: [PlanSlice] {
-        var out: [PlanSlice] = [
-            PlanSlice(id: "bills", value: month.bills, fill: AnyShapeStyle(PlanInk.billSlice)),
-            PlanSlice(id: "budget", value: month.budget, fill: AnyShapeStyle(PlanInk.budgetSlice)),
-        ]
-        for b in buys {
-            out.append(PlanSlice(id: "buy-" + b.id, value: b.amount, fill: AnyShapeStyle(b.color)))
-        }
-        if month.cheques >= 0.5 {
-            out.append(PlanSlice(id: "cheques", value: month.cheques, fill: AnyShapeStyle(PlanInk.chequeSlice)))
-        }
-        out.append(PlanSlice(id: "left", value: max(0, month.left), fill: AnyShapeStyle(PlanInk.left)))
-        return out
-    }
-
-    /// "Each month: bills AED 17,987, budget AED 7,000, planned buys AED 2,750, left AED 3,763
-    /// of AED 31,500 coming in"
-    private var aria: String {
-        let m = L.money
-        let rest: String = month.left < 0 ? "over by \(m.f(-month.left))" : "left \(m.f(month.left))"
-        let cheques: String = month.cheques >= 0.5 ? ", studio cheques \(m.f(month.cheques))" : ""
-        let parts: String = "bills \(m.f(month.bills)), budget \(m.f(month.budget)), planned buys \(m.f(month.buys))\(cheques)"
-        return "Each month: " + parts + ", " + rest + " of \(m.f(month.income)) coming in"
-    }
-
-    private func key(_ text: String, _ swatch: AnyShapeStyle, color: Color = Tok.sub) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 3, style: .circular).fill(swatch).frame(width: 9, height: 9)
-            Text(text).font(.geist(11)).foregroundStyle(color).lineLimit(1)
-        }
-    }
-}
-
-/// "Planned buys" (15, grey) with what they take a month (13) at its end, the month bar, a
-/// row per buy and "+ Plan a buy" (48 tall, 10 above).
-@MainActor
-private struct PlanBuysCard: View {
-    var L: Ledger
-    var open: (Planned?) -> Void
-
-    var body: some View {
-        let buys = PlanBuys.sorted(L)
-        let parts: [PlanBuyPart] = buys.enumerated().map { pair -> PlanBuyPart in
-            let amount: Double = PlanBuys.perMonth(pair.element, L) ?? 0
-            return PlanBuyPart(id: pair.element.id, amount: amount, color: PlanBuys.color(pair.offset))
-        }
-        let total: Double = parts.reduce(0.0) { $0 + $1.amount }
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Planned buys").font(.geist(15)).foregroundStyle(Tok.sub2)
-                    .accessibilityLabel("Planned buys, \(L.money.f(total)) a month to set aside")
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                Text("\(L.money.f(total))/mo").font(.geist(13)).foregroundStyle(Tok.sub)
-                    .lineLimit(1)
-                    .contentTransition(.numericText())
-                    .accessibilityHidden(true)
-            }
-            PlanMonthBar(L: L, month: PlanMonth(L, buys: total), buys: parts)
-            ForEach(Array(buys.enumerated()), id: \.element.id) { k, p in
-                PlanBuyRow(item: p, ledger: L, color: PlanBuys.color(k), first: k == 0) { open(p) }
-            }
-            if buys.isEmpty {
-                PlanSoftNote("Nothing planned yet. Plan a buy to see what to set aside each month.").padding(.top, 8)
-            }
-            GlowButton("Plan a buy", icon: "plus", kind: .glass, full: true, height: 48, fontSize: 15) { open(nil) }
-                .padding(.top, 10)
-                .accessibilityHint("Opens a new planned buy")
-        }
-        .glassCard(padding: 22, radius: 34)
-    }
-}
-
 /// A buy's tile (".pbi": 30% corners, the buy's colour, a 2pt light ring inside).
 private struct PlanBuyIcon: View {
     var icon: String
@@ -2055,145 +1907,6 @@ private struct PlanBuyIcon: View {
             .frame(width: size, height: size)
             .background(shape.fill(color))
             .overlay(shape.strokeBorder(PlanInk.iconRing, lineWidth: 2))
-    }
-}
-
-/// NEED or WANT (".nw": 10/700, .04em, 2 × 7, mint or lavender).
-private struct PlanKindBadge: View {
-    var kind: String
-
-    var body: some View {
-        let need = kind == "need"
-        Text(need ? "NEED" : "WANT").font(.geist(10, .semibold)).tracking(em: 0.04, size: 10)
-            .foregroundStyle(PlanInk.badgeText)
-            .padding(.vertical, 2).padding(.horizontal, 7)
-            .background(Capsule().fill(need ? PlanInk.need : PlanInk.want))
-            .fixedSize()
-            .accessibilityHidden(true)
-    }
-}
-
-/// Saved so far (".pbt": 6 tall, --b8 track, the buy's colour).
-private struct PlanSavedTrack: View {
-    var ratio: Double
-    var color: Color
-
-    var body: some View {
-        Capsule().fill(PlanInk.b8)
-            .frame(height: 6)
-            .overlay(alignment: .leading) {
-                GeometryReader { g in
-                    Capsule().fill(color).frame(width: g.size.width * CGFloat(Money.pct(ratio)))
-                }
-            }
-            .clipShape(Capsule())
-    }
-}
-
-/// A buy (".pb", 10 above and below, at least 56, the line above all but the first): its
-/// icon (42), the name (15/500) with NEED or WANT, saved so far under it (7 down), and on the
-/// right the set-aside (15/600) over "/mo ·" and its month (11, grey), as the board stacks
-/// them. Tap to open its sheet. Touch and hold for whether it fits, both votes, Mark bought
-/// (once you've both said yes) and Edit; VoiceOver has the vote and Mark bought as actions.
-@MainActor
-private struct PlanBuyRow: View {
-    var item: Planned
-    var ledger: Ledger
-    var color: Color
-    var first: Bool
-    var open: () -> Void
-    @Environment(HouseholdStore.self) private var store
-    @State private var confirmBuy = false
-
-    var body: some View {
-        let L = ledger
-        let p = item
-        let a = L.household.nameA
-        let b = L.household.nameB
-        let both = p.A && p.B
-        let me = store.me
-        let mine: Bool = me == .a ? p.A : p.B
-        Button(action: open) { content(L) }
-            .buttonStyle(.press)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(aria(L))
-            .accessibilityHint("Opens it to change the cost, month or note")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityActions {
-                if me != .joint {
-                    Button(mine ? "Take back your yes" : "Say yes") { store.vote(p, who: me) }
-                }
-                if both {
-                    Button("Mark bought") { confirmBuy = true }
-                }
-            }
-            .contextMenu {
-                Section(L.verdict(p)) {
-                    Button { store.vote(p, who: .a) } label: {
-                        Label(p.A ? "\(a) takes back yes" : "\(a) says yes", systemImage: p.A ? "xmark" : "checkmark")
-                    }
-                    Button { store.vote(p, who: .b) } label: {
-                        Label(p.B ? "\(b) takes back yes" : "\(b) says yes", systemImage: p.B ? "xmark" : "checkmark")
-                    }
-                    if both {
-                        Button { confirmBuy = true } label: { Label("Mark bought", systemImage: "bag") }
-                    }
-                    Button(action: open) { Label("Edit", systemImage: "pencil") }
-                }
-            }
-            .confirmationDialog("Mark \(p.name) bought?", isPresented: $confirmBuy, titleVisibility: .visible) {
-                Button("Mark bought") { store.buyPlanned(p, account: L.mainAccountId ?? "") }
-            } message: {
-                Text("Logs \(L.money.f(p.cost)) as a Shopping expense today and takes it off the plan.")
-            }
-    }
-
-    private func content(_ L: Ledger) -> some View {
-        let p = item
-        let ratio: Double = p.cost > 0 ? PlanBuys.saved(p) / p.cost : 0
-        let per: Double? = PlanBuys.perMonth(p, L)
-        let amount: String = per.map { L.money.num($0) } ?? "—"
-        let when: String = PlanBuys.month(p).map { DateKit.monthName($0, short: true) } ?? "no month"
-        return HStack(spacing: 12) {
-            PlanBuyIcon(icon: PlanBuys.icon(p), color: color, size: 42)
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Text(p.name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
-                    if let k = p.kind, k == "need" || k == "want" { PlanKindBadge(kind: k) }
-                }
-                PlanSavedTrack(ratio: ratio, color: color)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(amount).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
-                    .lineBox(1.15, size: 15)
-                Text("/mo ·").font(.geist(11)).foregroundStyle(Tok.sub)
-                    .lineBox(1.15, size: 11)
-                    .padding(.top, 2)
-                Text(when).font(.geist(11)).foregroundStyle(Tok.sub)
-                    .lineBox(1.15, size: 11)
-            }
-            .fixedSize()
-        }
-        .padding(.vertical, 10)
-        .frame(minHeight: 56)
-        .contentShape(Rectangle())
-        .overlay(alignment: .top) {
-            if !first { Rectangle().fill(PlanInk.upLine).frame(height: 1) }
-        }
-    }
-
-    /// "Stand mixer, want, AED 1,600 by January, AED 1,200 saved, set aside AED 400 a month,
-    /// waiting on Bashar"
-    private func aria(_ L: Ledger) -> String {
-        let p = item
-        let m = L.money
-        let kind: String = p.kind == "need" ? ", need" : (p.kind == "want" ? ", want" : "")
-        let cost: String = p.cost > 0 ? m.f(p.cost) : "no cost yet"
-        let by: String = PlanBuys.month(p).map { " by " + DateKit.monthName($0) } ?? ", no month yet"
-        let per: String = PlanBuys.perMonth(p, L).map { ", set aside \(m.f($0)) a month" } ?? ""
-        let votes: String = ", " + PlanBuys.voteNote(L, p, both: "both said yes")
-        return p.name + kind + ", " + cost + by + ", \(m.f(PlanBuys.saved(p))) saved" + per + votes
     }
 }
 
@@ -2656,45 +2369,5 @@ struct PlanBuySheet: View {
     private func buy(_ L: Ledger) {
         if let p = latest(L) { store.buyPlanned(p, account: L.mainAccountId ?? "") }
         close()
-    }
-}
-
-/// The open Duo's side sheet (".sheetbg.duo .sheet8"): down the right half, full height, its
-/// left corners rounded 28, the grab on top (40 × 5, 10 under), 10 × 18 × 24 in, frosted.
-@MainActor
-private struct PlanBuyPanel: View {
-    var editing: Planned?
-    var close: () -> Void
-
-    var body: some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 28, bottomLeadingRadius: 28, bottomTrailingRadius: 0,
-                                           topTrailingRadius: 0, style: .circular)
-        ScrollView {
-            VStack(spacing: 0) {
-                Capsule().fill(PlanInk.b8).frame(width: 40, height: 5)
-                    .padding(.bottom, 10)
-                    .accessibilityHidden(true)
-                PlanBuySheet(editing: editing, close: close)
-            }
-            .padding(.top, 10).padding(.horizontal, 18).padding(.bottom, 24)
-        }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollDismissesKeyboard(.interactively)
-        .background {
-            ZStack(alignment: .top) {
-                Rectangle().fill(.ultraThinMaterial)
-                PlanInk.sheet
-                // inset 0 1px 0 rgba(255,255,255,.12)
-                Rectangle().fill(PlanInk.sheetEdge).frame(height: 1)
-            }
-            .clipShape(shape)
-            .shadow(color: PlanInk.sheetShadow, radius: 20, x: 0, y: -10)
-            .ignoresSafeArea()
-        }
-        .keyboardDoneBar()
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { close() }
     }
 }

@@ -60,9 +60,16 @@ enum Route: Hashable {
     /// Today › Money date (Date25*): this week's jars, the bills and debt payments ahead, the
     /// debts stepping down, then each of you taps your own coin. Opened from Today on the day.
     case moneyDate
-    /// Plan ahead › Wait list (Wait26*): things not bought yet, frozen for 2 days, a week or until
-    /// payday, then "Still want it?". The id picks an item (its reminder opens it); nil: the first.
-    case waitList(String?)
+    /// Plan ahead › Want to buy (Round 28: Fix28Want, with Fix28Wait and Fix28Buy as its pages): one
+    /// list in place of the Wait list and Planned buys: ❄️ Waiting, 🫙 Saving up, ✅ Bought.
+    case wants
+    /// Folded and upright: one thing from Want to buy on its own page, by id, whatever part of the
+    /// list it's in (the open Duo shows it beside the list instead). Its reminder and
+    /// twofold://wait/<id> open it.
+    case wantItem(String)
+    /// Want to buy › Add (Fix28WantAdd): the price on the keypad, a name and a picture, and one
+    /// question: Wait first, Save up or Buy now. It closes (×) back to the list.
+    case wantAdd
     /// Budget › Payday (Pay26*): the month's pay as a coin poured into Budget's jars, then where
     /// the left over goes and the bank checklist. Opened from the Budget header, from Today on
     /// payday (Back returns to Today) and from the payday reminder.
@@ -125,7 +132,7 @@ enum Route: Hashable {
         case .matchBank: return "Match your bank"
         case .renewal: return "Renewal check"
         case .moneyDate: return "Money date"
-        case .waitList: return "Wait list"
+        case .wants, .wantItem, .wantAdd: return "Want to buy"
         case .payday: return "Payday"
         case .reminders: return "Reminders"
         case .justIn: return "Just in"
@@ -156,7 +163,7 @@ enum Route: Hashable {
         case .monthJar: return nil
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
         case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .payday, .reminders, .justIn, .autoLog: return nil
-        case .waitList: return nil
+        case .wants, .wantItem, .wantAdd: return nil
         case .settingsItem, .activityItem, .usItem, .goalItem, .importItem: return nil
         case .billItem, .subItem, .budgetItem, .accountItem, .worthItem: return nil
         }
@@ -164,6 +171,9 @@ enum Route: Hashable {
 
     /// The chip's name (shorter than the title).
     var chip: String { title }
+
+    /// A page that closes (×) rather than going back: the rail's Back shows × on it.
+    var closes: Bool { self == .wantAdd }
 }
 
 enum RouteGroup {
@@ -216,8 +226,9 @@ struct EntryDraft: Identifiable, Equatable {
     /// Loan payments keep their loan link when edited.
     var debtId: String?
     var debtPart: String?
-    /// Wait26: logging a wait-list item; saving the new entry takes it off the list.
-    var waitId: String?
+    /// Round 28 (Want to buy): what's being bought from the list (waiting, saved up for, or new
+    /// from Add); saving the new entry puts it on the Bought list (Wait26's `waitId` before).
+    var want: WantBuy?
     /// Round 28: jar, who and paid from picked by hand (or given by the page that opened the
     /// keypad), so a place typed later never changes them (`PlaceMatch.apply`).
     var picks: PlacePicks = []
@@ -376,10 +387,16 @@ final class Router {
         go(.plan, .studio)
     }
 
-    /// The wait list lives under Plan ahead (Way26Map), so Back returns there; from its reminder
-    /// it opens on that item.
+    /// Want to buy lives under Plan ahead (Way26Map), so Back returns there. With an id (a "Still
+    /// want it?" reminder, twofold://wait/<id>): that thing, on its own page over the list
+    /// (folded and upright) or picked beside it (open Duo).
     func openWait(_ id: String? = nil) {
-        go(.plan, .waitList(id))
+        tab = .plan
+        guard let id, !id.isEmpty else {
+            paths[.plan] = [.wants]
+            return
+        }
+        paths[.plan] = isWide ? [.wantItem(id)] : [.wants, .wantItem(id)]
     }
 
     /// Match your bank, from its reminder: under More › Accounts, so Back returns to Accounts.
