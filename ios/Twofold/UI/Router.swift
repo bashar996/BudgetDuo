@@ -19,7 +19,10 @@ enum Route: Hashable {
     case bills, debt
     /// One loan or card plan, by id (on the wide layout Debt shows it beside the list instead).
     case loan(String)
-    case pots, worth
+    /// Savings › Goals (Goal25*): the pots as pictures that fill up (`GoalsView`). It took the
+    /// place of the old Savings pots page, so it keeps its route.
+    case pots
+    case worth
     /// Subscriptions (Sub8*): weekly, monthly and yearly charges, paid from one jar in Budget.
     case subs
     /// Export for planning (Exp9*): one Markdown file of debts, budget, bills, subscriptions
@@ -55,7 +58,7 @@ enum Route: Hashable {
         case .payoffDebt: return "Debt"
         case .buyout: return "Buyout test"
         case .loan: return "Loan"
-        case .pots: return "Savings pots"
+        case .pots: return "Goals"
         case .worth: return "Net worth"
         }
     }

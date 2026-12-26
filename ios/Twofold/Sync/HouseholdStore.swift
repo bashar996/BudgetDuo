@@ -20,6 +20,8 @@ final class HouseholdStore {
     private(set) var trips: [Trip] = []
     /// Homes, cars, gold … (a missing collection is just empty).
     private(set) var assets: [Asset] = []
+    /// Your own goal photos (Goal25), by goal id (a missing collection is just empty).
+    private(set) var goalPhotos: [GoalPhoto] = []
     /// True while something saved on this phone hasn't reached the server yet.
     private(set) var syncing = false
     /// The household is being read from this phone's copy because the server can't be
@@ -89,6 +91,7 @@ final class HouseholdStore {
         watch("planned", into: \.planned, sort: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) })
         watch("events", into: \.trips, sort: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) })
         watch("assets", into: \.assets, sort: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) })
+        watch("goalPhotos", into: \.goalPhotos, sort: { $0.id < $1.id })
     }
 
     private func watch<T: Decodable>(_ name: String, into path: ReferenceWritableKeyPath<HouseholdStore, [T]>, sort: @escaping (T, T) -> Bool) {
@@ -426,11 +429,62 @@ final class HouseholdStore {
         return ref.documentID
     }
 
-    func deleteGoal(_ id: String) { col("goals").document(id).delete(completion: report) }
+    /// Deletes a pot, and its photo if it has one.
+    func deleteGoal(_ id: String) {
+        col("goals").document(id).delete(completion: report)
+        col("goalPhotos").document(id).delete(completion: report)
+    }
 
     /// Auto-save each payday on or off for one pot.
     func setGoalAuto(_ id: String, _ on: Bool) {
         col("goals").document(id).updateData(["auto": on], completion: report)
+    }
+
+    // MARK: Goal pictures (Goal25)
+
+    /// The goal's picture: "beach", "house", "school", "light" or "photo".
+    func setGoalPicture(_ id: String, _ pic: String) {
+        col("goals").document(id).updateData(["pic": pic], completion: report)
+    }
+
+    /// Your own photo for a goal, ready made small (`GoalArt.photoMaxSide`, JPEG): saved in
+    /// `goalPhotos/{goal id}`, apart from the goal, and the goal switched to it. Refused when
+    /// it is too big for one document.
+    func saveGoalPhoto(_ goalId: String, jpeg: Data) {
+        guard !jpeg.isEmpty, jpeg.count <= GoalArt.photoMaxBytes else {
+            error = "That photo is too big to share. Try another one."
+            return
+        }
+        let batch = db.batch()
+        let p = GoalPhoto(id: goalId, jpeg: jpeg, at: Date(), by: me.rawValue)
+        write { try batch.setData(from: p, forDocument: col("goalPhotos").document(goalId)) }
+        batch.updateData(["pic": GoalPicture.photo.rawValue], forDocument: col("goals").document(goalId))
+        batch.commit(completion: report)
+    }
+
+    /// Removes a goal's photo and puts a drawn picture (`fallback`) back.
+    func removeGoalPhoto(_ goalId: String, fallback: String) {
+        let batch = db.batch()
+        batch.deleteDocument(col("goalPhotos").document(goalId))
+        batch.updateData(["pic": fallback], forDocument: col("goals").document(goalId))
+        batch.commit(completion: report)
+    }
+
+    /// A goal's photo, once it has arrived.
+    func goalPhoto(_ goalId: String) -> GoalPhoto? {
+        goalPhotos.first { $0.id == goalId }
+    }
+
+    /// Goal25's "Hold to add": moves `amount` into the pot now, from `account` into the pot's
+    /// account (the same entry Add entry makes for a deposit). Returns it, for Undo.
+    @discardableResult
+    func depositToGoal(_ g: Goal, amount: Double, from account: String, today: String) -> Tx? {
+        guard amount > 0 else { return nil }
+        let ref = col("tx").document()
+        let t = Tx(id: ref.documentID, date: today, name: "Deposit · \(g.name)", cat: "transfer", amt: amount, who: me,
+                   type: .transfer, note: nil, billId: nil, acct: account, to: g.acct, pot: g.id, potDir: .into, createdAt: Date())
+        write { try ref.setData(from: t, completion: report) }
+        return t
     }
 
     // MARK: Assets (home, car, gold …): valued by hand, never moved by entries

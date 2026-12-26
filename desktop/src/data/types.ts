@@ -112,6 +112,8 @@ export interface Goal {
   due?: string | null
   auto?: boolean
   createdAt?: Date | null
+  /** The iPhone's goal picture: 'beach' | 'house' | 'school' | 'light' | 'photo' (the photo is in goalPhotos/{id}). Kept as is on save. */
+  pic?: string | null
 }
 
 /** households/{code}/debts/{id}: a loan. Its fields and maths live in loans.ts. */
