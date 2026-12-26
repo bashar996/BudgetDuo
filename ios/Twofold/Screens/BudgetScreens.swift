@@ -584,14 +584,12 @@ fileprivate struct Blend {
         return BudGauge(limit: w.allot, spent: w.spent, frac: frac, daysLeft: max(1, w.days - gone + 1))
     }
 
-    /// What every jar can spend this month together (the weekly jar's categories are in their
-    /// own jars, so it isn't counted twice).
-    var allAvail: Double { jars.reduce(0) { $0 + $1.avail } }
-
-    /// Every jar together, for the month.
-    var total: BudGauge {
-        let spent: Double = jars.reduce(0) { $0 + $1.spent }
-        return BudGauge(limit: allAvail, spent: spent, frac: monthFrac, daysLeft: monthDaysLeft)
+    /// Fix 13: the spending jars together for the month, from `SpendingJars` (no pocket money;
+    /// the Subscriptions jar counted by its category's own spending), so Budget's top card, the
+    /// month's Spent card, Safe today's Month and Spent and Today's month card show the same
+    /// three numbers: left + spent = what the jars hold.
+    func total(_ L: Ledger) -> BudGauge {
+        BudGauge(limit: SpendingJars.total(L), spent: SpendingJars.spent(L), frac: monthFrac, daysLeft: monthDaysLeft)
     }
 
     /// The weekly jar's weeks. Spread: each week up to this one gets what's left of the jar
@@ -1027,7 +1025,7 @@ struct BudgetView: View {
     /// month's one daily amount; each jar keeps its own).
     private func headCard(_ L: Ledger, _ B: Blend) -> some View {
         let m = L.money
-        let g = B.total
+        let g = B.total(L)
         let over: Bool = g.left < -0.5
         let big: String = over ? m.num(-g.left) : m.num(g.left)
         let cap: String = over ? "Over budget" : "Left to spend"
@@ -2002,7 +2000,7 @@ struct BudgetView: View {
               let f = o.cats.filter({ $0.limit >= step }).max(by: { $0.left < $1.left })?.id else { return }
         store.moveBudget(from: f, to: t, amount: step)
         withAnimation(Motion.quick) {
-            moveNote = "Moved \(L.money.f(step)) from \(o.name) to \(j.name). The month total stays \(L.money.f(B.allAvail))."
+            moveNote = "Moved \(L.money.f(step)) from \(o.name) to \(j.name). The month total stays \(L.money.f(SpendingJars.total(L)))."
         }
     }
 
@@ -2156,7 +2154,7 @@ struct BudgetView: View {
             let short: Bool = covered + 0.5 < need
             let note: String = short
                 ? "The other jars have \(m.f(covered)) to spare right now. Edit limit can add the rest."
-                : "It moves limits only, once. The month total stays \(m.f(B.allAvail))."
+                : "It moves limits only, once. The month total stays \(m.f(SpendingJars.total(L)))."
             card {
                 Cap("Fund the jar")
                 Text("Your subscriptions take \(m.f(s.target)) a month. The jar holds \(m.f(j.limit)), so it's \(m.f(need)) short.")
@@ -2219,7 +2217,7 @@ struct BudgetView: View {
         for p in plan { store.moveBudget(from: p.id, to: Blend.subsId, amount: p.amount) }
         let parts: [String] = plan.map { L.money.f($0.amount) + " from " + $0.name }
         withAnimation(Motion.quick) {
-            moveNote = "Moved " + BudgetView.words(parts) + " into Subscriptions. The month total stays " + L.money.f(B.allAvail) + "."
+            moveNote = "Moved " + BudgetView.words(parts) + " into Subscriptions. The month total stays " + L.money.f(SpendingJars.total(L)) + "."
         }
     }
 
@@ -2794,7 +2792,7 @@ struct BudgetView: View {
     /// AED 2,709 · day 12 of 31").
     private func spentCard(_ L: Ledger, _ B: Blend) -> some View {
         let m = L.money
-        let g = B.total
+        let g = B.total(L)
         let over: Bool = g.left < -0.5
         let leftPart: String = over ? m.f(-g.left) + " over · move money in to cover it" : m.f(g.left) + " left"
         let sub: String = "of " + m.f(g.limit) + " in the jars · " + leftPart
