@@ -184,7 +184,8 @@ struct PlanAheadView: View {
         case .sub: return { router.openSubs() }
         case .loan, .card, .extra: return { router.openDebts() }
         case .studio: return { router.open(.studio) }
-        case .rent, .parents: return { router.open(.rentJar) }
+        case .rent: return { router.open(.rentJar) }
+        case .parents: return { router.open(.rentParents) }
         case .pay: return nil
         }
     }
@@ -1892,7 +1893,7 @@ struct PlanMonth {
                 sum += r.limit
                 continue
             }
-            let j = Catalog.jar(r.id, group: r.group, variable: r.variable, L.household)
+            let j = L.jar(of: r)
             if j != "bill" { sum += r.limit }
         }
         return sum

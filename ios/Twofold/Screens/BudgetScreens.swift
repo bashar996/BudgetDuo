@@ -50,8 +50,13 @@ import SwiftUI
 // - Bill buffer: income − bills & debt − pots' monthly amounts − pocket money − the other jars
 //   − the rent jar's share each month.
 // - The rent jar (Rent25): a jar of its own after the weekly jar, for rent paid by cheque every
-//   few months (`RentJar`): what's in it for the next cheque, on track or months behind, and your
-//   parents' cheques. It opens Budget › Rent jar (`Route.rentJar`), also to set it up.
+//   few months (`RentJar`): what's in it for the next cheque, on track or months behind. Your
+//   own rent only (fix e6): not set up, it says so with "Set it up" (the set-up sheet). It
+//   opens Budget › Rent jar (`Route.rentJar`).
+// - Parents' rent (fix e6): while a parents' bill is picked, a card of its own beside the rent
+//   jar: 🏡, the monthly amount, how many of the 12 cheques are paid and whether this month's
+//   is. It opens the Rent jar page at your parents' cheques (`Route.rentParents`). The cheque is
+//   counted once, as its bill (`ParentsCat`, `Ledger.jarRows`).
 //
 // The pace word (`BudPace`, the board's rule in Bud6Duo's `info`): a jar's "today line" is
 // where its spending would be if the money went evenly over its days: exp = limit × days gone
@@ -355,10 +360,11 @@ fileprivate struct Blend {
         return BudSubs(target: SubPlan.monthlyTotal(rows), jar: jar, yearly: yearly, rows: rows)
     }
 
-    /// Where a category's money sits (`Catalog.jar`): "wk" (the weekly jar, and its own jar),
-    /// another jar id (its own jar), or nil for bill categories and pocket money.
-    static func jarId(_ r: BudgetRow, _ h: Household) -> String? {
-        let j = Catalog.jar(r.id, group: r.group, variable: r.variable, h)
+    /// Where a category's money sits (`Ledger.jar`): "wk" (the weekly jar, and its own jar),
+    /// another jar id (its own jar), or nil for bill categories (your parents' rent's own
+    /// category among them) and pocket money.
+    static func jarId(_ r: BudgetRow, _ L: Ledger) -> String? {
+        let j = L.jar(of: r)
         return j == "bill" ? nil : j
     }
 
@@ -452,22 +458,23 @@ fileprivate struct Blend {
     }
 
     init(_ L: Ledger, mode: BlendMode) {
-        // One jar per category that isn't a bill category, then each pocket money.
+        // One jar per category that isn't a bill category, then each pocket money, counted
+        // without your parents' cheques (`Ledger.jarRows`): they're in the bills, once.
         var built: [BlendJar] = []
         var mine: [BlendJar] = []
         var weekCats: [BudgetRow] = []
-        for r in L.rows {
+        for r in L.jarRows {
             if r.group == .personal {
                 mine.append(BlendJar(id: r.id, name: r.name, cats: [r]))
                 continue
             }
             // The Subscriptions jar goes last (below).
             if r.id == Blend.subsId { continue }
-            guard let j = Blend.jarId(r, L.household) else { continue }
+            guard let j = Blend.jarId(r, L) else { continue }
             built.append(BlendJar(id: r.id, name: r.name, cats: [r]))
             if j == "wk" { weekCats.append(r) }
         }
-        let subsRow: BudgetRow? = L.rows.first { $0.id == Blend.subsId && $0.group != .personal }
+        let subsRow: BudgetRow? = L.jarRows.first { $0.id == Blend.subsId && $0.group != .personal }
         let subs: BudSubs? = subsRow.flatMap { Blend.subsLine(L, row: $0, rows: SubPlan.rows(L)) }
         if let r = subsRow, let s = subs {
             let jarRow = BudgetRow(id: r.id, group: r.group, name: r.name, variable: r.variable, limit: r.limit,
@@ -611,7 +618,7 @@ fileprivate struct Blend {
         if segs.isEmpty { segs = [(from: p.from, to: p.to, days: max(1, p.days))] }
         let n = segs.count
         let spent: [Double] = segs.map { seg in
-            L.monthExpenses.filter { ids.contains($0.cat) && $0.date >= seg.from && $0.date <= seg.to }.reduce(0) { $0 + $1.amt }
+            L.jarExpenses.filter { ids.contains($0.cat) && $0.date >= seg.from && $0.date <= seg.to }.reduce(0) { $0 + $1.amt }
         }
         let today = L.todayIso
         let now: Int = segs.firstIndex { today >= $0.from && today <= $0.to } ?? (today < p.from ? 0 : n - 1)
@@ -740,6 +747,8 @@ struct BudgetView: View {
     @State private var kept: [BudgetKept] = []
     /// What the last Move money in tap did (cleared when you pick something else).
     @State private var moveNote: String?
+    /// Fix e6: the rent set-up sheet, from the Rent jar card's "Set it up".
+    @State private var rentSetup = false
 
     /// Above this many categories search and filters show.
     private static let manyAt = 12
@@ -777,6 +786,9 @@ struct BudgetView: View {
             .onAppear { if gone { leaveItem() } }
             .onChange(of: gone) { _, now in
                 if now { leaveItem() }
+            }
+            .sheet(isPresented: $rentSetup) {
+                RentSetupSheet().environment(store).environment(router)
             }
         }
     }
@@ -1294,7 +1306,7 @@ struct BudgetView: View {
             VStack(spacing: 12) {
                 if many { jarFinder(B) }
                 if !looking, let w = B.weekly { jarRow(L, B, w) }
-                if !looking { rentRow(L) }
+                if !looking { rentCards(L) }
                 // Fix28Jar: the jars as a grid of glass jars.
                 if !shown.isEmpty { jarGrid(L, B, shown) }
                 if shown.isEmpty {
@@ -1308,65 +1320,175 @@ struct BudgetView: View {
         }
     }
 
-    /// The rent jar (Rent25), a jar of its own: the little jar, "Rent jar" and On track (or months
-    /// behind); what's in it for the next cheque; the next cheque and what's still to put in, and
-    /// the parents' cheques. Not set up: a line that opens the page to set it up.
-    private func rentRow(_ L: Ledger) -> some View {
-        let m = L.money
-        let jar: RentJarState? = RentJar.state(L.household, today: L.todayIso)
-        let book: ParentsBook? = RentJar.parents(L.household, bills: L.bills, today: L.todayIso)
-        let behind: Int = jar?.behind ?? 0
-        let pill: String = jar?.status ?? "On track"
-        let onTrack: Bool = behind == 0 && jar?.dueToday == nil
-        let big: String = jar.map { m.f($0.inJar) } ?? (book.map { "\($0.count) of 12" } ?? "")
-        let word: String = jar.map { "of \(m.num($0.amt))" } ?? (book == nil ? "" : "parents' cheques paid")
-        let parents: String = book.map { " · parents' cheque \($0.count) of 12" } ?? ""
-        let sub: String
-        if let j = jar {
-            sub = "\(RentJar.shortDay(j.next)) cheque · \(m.f(j.toGo)) still to put in\(parents)"
-        } else {
-            sub = book == nil ? "Rent paid by cheque every few months? Set it up" : "Your own rent isn't set up yet"
-        }
-        let isSet: Bool = jar != nil || book != nil
-        let pillPart: String = jar == nil ? "" : ", \(pill)"
-        let aria: String = isSet ? "Rent jar, \(big) \(word)\(pillPart). \(sub)" : "Rent jar. \(sub)"
-        let tone: BudTone = behind > 0 ? .warm : .ok
-        return Button { router.open(.rentJar) } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    BlendJarView(level: jar?.level ?? 0, tone: tone, width: 28, height: 36, top: 9, bottom: 12, planned: !isSet)
-                    Text("Rent jar").font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if jar != nil {
-                        BudWordPill(text: pill, color: onTrack ? BudTok.lime : BudTok.amber)
-                    } else if !isSet {
-                        LineGlyph(name: "chevron.right", size: 16, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
-                    }
-                }
-                if isSet {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(big).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
-                            .foregroundStyle(Tok.text)
-                            .contentTransition(.numericText())
-                            .lineBox(1.1, size: 26)
-                        Text(word).font(.geist(14, .medium)).foregroundStyle(Tok.sub)
-                    }
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .padding(.top, 8)
-                }
-                Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
+    /// Fix e6: the Rent jar card (your own rent only) and, while a parents' bill is picked, the
+    /// Parents' rent card beside it, the two the same height.
+    @ViewBuilder
+    private func rentCards(_ L: Ledger) -> some View {
+        let c: RentCards = RentJar.cards(L)
+        if let b = c.parents {
+            HStack(alignment: .top, spacing: 12) {
+                rentCard(L, c.own)
+                parentsCard(L, c, b)
             }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            rentCard(L, c.own)
+        }
+    }
+
+    @ViewBuilder
+    private func rentCard(_ L: Ledger, _ jar: RentJarState?) -> some View {
+        if let j = jar {
+            rentJarCard(L, j)
+        } else {
+            rentSetUpCard()
+        }
+    }
+
+    /// The card's frame (".jrow" padding, 34 corners), filling its half when there are two.
+    private func rentFrame<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
             .padding(.top, 15).padding(.horizontal, 17).padding(.bottom, 13)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background { BlendCardBackground(on: false) }
             .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+    }
+
+    /// The icon, the name (15pt medium) and the pill on one line; when there's no room (half a
+    /// card), the pill goes under them.
+    private func rentHead<Icon: View>(_ name: String, pill: String?, pillColor: Color,
+                                      @ViewBuilder icon: () -> Icon) -> some View {
+        let mark = icon()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                mark
+                Text(name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let p = pill { BudWordPill(text: p, color: pillColor) }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    mark
+                    Text(name).font(.geist(15, .medium)).foregroundStyle(Tok.text)
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let p = pill { BudWordPill(text: p, color: pillColor) }
+            }
+        }
+    }
+
+    /// The big figure (26pt semibold) with its word (14pt medium, soft) beside it, or under it
+    /// when there's no room.
+    private func rentFigure(_ big: String, _ word: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                rentBig(big)
+                Text(word).font(.geist(14, .medium)).foregroundStyle(Tok.sub).lineLimit(1)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                rentBig(big)
+                Text(word).font(.geist(14, .medium)).foregroundStyle(Tok.sub)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func rentBig(_ text: String) -> some View {
+        Text(text).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
+            .foregroundStyle(Tok.text)
+            .lineLimit(1).minimumScaleFactor(0.6)
+            .contentTransition(.numericText())
+            .lineBox(1.1, size: 26)
+    }
+
+    private func rentSub(_ text: String) -> some View {
+        Text(text).font(.geist(12)).foregroundStyle(Tok.sub)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 8)
+    }
+
+    /// The rent jar (Rent25), your own rent only: the little jar, "Rent jar" and On track (or
+    /// months behind); what's in it for the next cheque; the next cheque and what's still to put
+    /// in. It opens Budget › Rent jar.
+    private func rentJarCard(_ L: Ledger, _ j: RentJarState) -> some View {
+        let m = L.money
+        let pill: String = j.status
+        let onTrack: Bool = j.behind == 0 && j.dueToday == nil
+        let big: String = m.f(j.inJar)
+        let word: String = "of \(m.num(j.amt))"
+        let sub: String = "\(RentJar.shortDay(j.next)) cheque · \(m.f(j.toGo)) still to put in"
+        let aria: String = "Rent jar, \(big) \(word), \(pill). \(sub)"
+        let tone: BudTone = j.behind > 0 ? .warm : .ok
+        return Button { router.open(.rentJar) } label: {
+            rentFrame {
+                rentHead("Rent jar", pill: pill, pillColor: onTrack ? BudTok.lime : BudTok.amber) {
+                    BlendJarView(level: j.level, tone: tone, width: 28, height: 36, top: 9, bottom: 12)
+                }
+                rentFigure(big, word)
+                rentSub(sub)
+            }
         }
         .buttonStyle(.press)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(aria)
-        .accessibilityHint(isSet ? "Opens the rent jar" : "Opens the rent jar to set it up")
+        .accessibilityHint("Opens the rent jar")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Your own rent isn't set up: the empty jar, "Rent jar", "Not set up" and Set it up, which
+    /// opens the set-up sheet (your rent cheque, how often, the next date, your parents' bill).
+    private func rentSetUpCard() -> some View {
+        rentFrame {
+            rentHead("Rent jar", pill: nil, pillColor: Tok.sub) {
+                BlendJarView(level: 0, width: 28, height: 36, top: 9, bottom: 12, planned: true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Rent jar, not set up")
+            Text("Not set up").font(.geist(20, .semibold)).tracking(em: -0.02, size: 20)
+                .foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.top, 10)
+                .accessibilityHidden(true)
+            rentSub("Your own rent, paid by cheque every few months: a share goes in each 1st.")
+            Spacer(minLength: 10)
+            GlowButton("Set it up", kind: .outline, compact: true, height: 44) { rentSetup = true }
+                .accessibilityLabel("Set up the rent jar")
+                .accessibilityHint("Your rent cheque, how often and the next date")
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Parents' rent (fix e6), beside the rent jar while a parents' bill is picked: 🏡, "Parents'
+    /// rent" and this month's cheque (paid, or to pay); how many of the 12 are paid; the monthly
+    /// amount. It opens the Rent jar page at your parents' cheques.
+    private func parentsCard(_ L: Ledger, _ c: RentCards, _ b: ParentsBook) -> some View {
+        let m = L.money
+        let short: String = DateKit.monthName(c.month, short: true)
+        let full: String = DateKit.monthName(c.month)
+        let paid: Bool = c.parentsPaid
+        let pill: String = paid ? "✓ \(short) paid" : "\(short) to pay"
+        let amount: String = m.f(b.bill.amt)
+        let number: String = c.parentsNumber.map { " (cheque \($0))" } ?? ""
+        let sub: String = "\(amount) a month"
+        let state: String = paid ? "paid" : "still to pay"
+        let aria: String = "Parents' rent, \(b.count) of 12 cheques paid, \(amount) a month. \(full)'s cheque\(number) \(state)"
+        return Button { router.open(.rentParents) } label: {
+            rentFrame {
+                rentHead("Parents' rent", pill: pill, pillColor: paid ? BudTok.lime : Tok.sub) {
+                    Text("🏡").font(.system(size: 24))
+                        .frame(width: 28, height: 36)
+                }
+                rentFigure("\(b.count) of 12", "paid")
+                rentSub(sub)
+            }
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint("Opens your parents' cheques on the rent jar page")
         .accessibilityAddTraits(.isButton)
     }
 
@@ -2083,7 +2205,8 @@ struct BudgetView: View {
     /// Bashar" (12pt, soft), the amount (15pt medium, no AED) on the right. Tap one to edit it.
     private func recentCard(_ L: Ledger, _ j: BlendJar) -> some View {
         let ids = Set(j.cats.map(\.id))
-        let mine: [Tx] = L.monthExpenses.filter { ids.contains($0.cat) }.sorted(by: BudgetView.newer)
+        // Your parents' cheques are the bill's, not the jar's.
+        let mine: [Tx] = L.jarExpenses.filter { ids.contains($0.cat) }.sorted(by: BudgetView.newer)
         let list: [Tx] = Array(mine.prefix(3))
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, t in

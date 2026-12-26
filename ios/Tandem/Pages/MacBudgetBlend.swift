@@ -213,8 +213,10 @@ struct MacBlend {
     /// Move money in: one tap.
     static let step: Double = 100
 
-    static func jarId(_ r: BudgetRow, _ h: Household) -> String? {
-        let j = Catalog.jar(r.id, group: r.group, variable: r.variable, h)
+    /// Where a category's money sits (`Ledger.jar`, as the iPhone's Budget): nil for bill
+    /// categories (your parents' rent's own category among them) and pocket money.
+    static func jarId(_ r: BudgetRow, _ L: Ledger) -> String? {
+        let j = L.jar(of: r)
         return j == "bill" ? nil : j
     }
 
@@ -327,18 +329,19 @@ struct MacBlend {
         var built: [MacBlendJar] = []
         var mine: [MacBlendJar] = []
         var weekCats: [BudgetRow] = []
-        for r in L.rows {
+        // Counted without your parents' cheques (`Ledger.jarRows`): they're in the bills, once.
+        for r in L.jarRows {
             if r.group == .personal {
                 mine.append(MacBlendJar(id: r.id, name: r.name, cats: [r]))
                 continue
             }
             if r.id == MacBlend.subsId { continue }
-            guard let j = MacBlend.jarId(r, L.household) else { continue }
+            guard let j = MacBlend.jarId(r, L) else { continue }
             built.append(MacBlendJar(id: r.id, name: r.name, cats: [r]))
             if j == "wk" { weekCats.append(r) }
         }
         let anySub: Bool = L.bills.contains { $0.sub }
-        let subsCat: BudgetRow? = L.rows.first { $0.id == MacBlend.subsId && $0.group != .personal }
+        let subsCat: BudgetRow? = L.jarRows.first { $0.id == MacBlend.subsId && $0.group != .personal }
         let subs: BudgetRow? = subsCat.flatMap { r in (anySub || r.limit > 0 || r.spent > 0) ? r : nil }
         let wk: MacBlendJar? = weekCats.isEmpty ? nil : MacBlendJar(id: MacBlend.weekId, name: "Weekly spending", cats: weekCats)
 
@@ -447,7 +450,7 @@ struct MacBlend {
         if segs.isEmpty { segs = [(from: p.from, to: p.to, days: max(1, p.days))] }
         let n = segs.count
         let spent: [Double] = segs.map { seg in
-            L.monthExpenses.filter { ids.contains($0.cat) && $0.date >= seg.from && $0.date <= seg.to }.reduce(0) { $0 + $1.amt }
+            L.jarExpenses.filter { ids.contains($0.cat) && $0.date >= seg.from && $0.date <= seg.to }.reduce(0) { $0 + $1.amt }
         }
         let today = L.todayIso
         let fallback: Int = today < p.from ? 0 : n - 1

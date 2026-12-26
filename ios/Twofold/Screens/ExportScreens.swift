@@ -262,24 +262,26 @@ private struct ExportBillLine {
 private enum ExportCalc {
     // Budget
 
-    /// Budget's jars (`Blend`): each category that isn't a bill category, the Subscriptions jar
-    /// last, then each pocket money. `cats`: the jars' categories (for the history).
+    /// Budget's jars (`Blend`): each category that isn't a bill category (`Ledger.jar`: your
+    /// parents' rent's own category is one), the Subscriptions jar last, then each pocket money,
+    /// counted without your parents' cheques (`Ledger.jarRows`). `cats`: the jars' categories
+    /// (for the history).
     static func jars(_ L: Ledger) -> (jars: [ExportJar], cats: Set<String>) {
         var built: [ExportJar] = []
         var mine: [ExportJar] = []
         var cats = Set<String>()
-        for r in L.rows {
+        for r in L.jarRows {
             if r.group == .personal {
                 mine.append(ExportJar(name: r.name, avail: r.avail, limit: r.limit, spent: r.spent))
                 cats.insert(r.id)
                 continue
             }
             if r.id == SubPlan.jarCat { continue }
-            guard let j = Catalog.jar(r.id, group: r.group, variable: r.variable, L.household), j != "bill" else { continue }
+            guard let j = L.jar(of: r), j != "bill" else { continue }
             built.append(ExportJar(name: r.name, avail: r.avail, limit: r.limit, spent: r.spent))
             cats.insert(r.id)
         }
-        if let r = L.rows.first(where: { $0.id == SubPlan.jarCat && $0.group != .personal }) {
+        if let r = L.jarRows.first(where: { $0.id == SubPlan.jarCat && $0.group != .personal }) {
             let subRows: [SubRow] = SubPlan.rows(L)
             let jar: SubJarMonth = SubPlan.jarMonth(L, rows: subRows)
             let unused: Bool = subRows.isEmpty && r.limit <= 0 && jar.gone <= 0
@@ -617,7 +619,9 @@ private enum ExportCalc {
         for k in [3, 2, 1] {
             let p: Period = L.period.shifted(-k)
             var byCat: [String: Double] = [:]
-            for t in L.tx where t.type == .expense && cats.contains(t.cat) && p.contains(t.date) {
+            // Your parents' cheques are their bill's, not a jar's.
+            for t in L.tx where t.type == .expense && cats.contains(t.cat) && p.contains(t.date)
+                && !RentJar.isParentsCheque(t, L.household) {
                 byCat[t.cat, default: 0] += t.amt
             }
             let spent: Double = byCat.values.reduce(0, +)

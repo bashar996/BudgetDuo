@@ -995,7 +995,7 @@ struct MacBudgetPage: View {
     /// "RECENT IN LULU": the jar's last three entries this month.
     private func recentCard(_ L: Ledger, _ j: MacBlendJar) -> some View {
         let ids = Set(j.cats.map(\.id))
-        let mine: [Tx] = L.monthExpenses.filter { ids.contains($0.cat) }.sorted(by: MacBudgetPage.newer)
+        let mine: [Tx] = L.jarExpenses.filter { ids.contains($0.cat) }.sorted(by: MacBudgetPage.newer)
         let list: [Tx] = Array(mine.prefix(3))
         return listCard("Recent in \(j.name)") {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, t in

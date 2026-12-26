@@ -326,7 +326,7 @@ enum MacSubPlan {
     static func otherJarCats(_ L: Ledger) -> Set<String> {
         var out = Set<String>()
         for r in L.rows where r.group != .personal && r.id != jarCat {
-            let j: String = Catalog.jar(r.id, group: r.group, variable: r.variable, L.household) ?? "bill"
+            let j: String = L.jar(of: r) ?? "bill"
             if j != "bill" { out.insert(r.id) }
         }
         return out

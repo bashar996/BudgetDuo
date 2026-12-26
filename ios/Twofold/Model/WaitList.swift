@@ -249,12 +249,15 @@ enum WaitList {
     /// What buying `amount` in category `cat` does to its jar this month. The weekly categories
     /// (`Catalog.jar` "wk", not Subscriptions or pocket money) share Budget's weekly jar; every
     /// other category is a jar of its own. A category that isn't in the rows has no limit.
-    static func fit(amount: Double, cat: String, rows: [BudgetRow], household h: Household) -> WaitFit {
+    /// `billCat`: your parents' rent's own category (`Ledger.parentsBillCat`), never a jar; pass
+    /// `Ledger.jarRows` as `rows` so the parents' cheques aren't counted in a jar.
+    static func fit(amount: Double, cat: String, rows: [BudgetRow], household h: Household,
+                    billCat: String? = nil) -> WaitFit {
         guard let row = rows.first(where: { $0.id == cat }) else {
             return WaitFit(jar: "Spending", icon: Catalog.emoji(cat), weekly: false, avail: 0, left: 0, amount: amount)
         }
-        if isWeekly(row, h) {
-            let members: [BudgetRow] = rows.filter { isWeekly($0, h) }
+        if isWeekly(row, h, billCat: billCat) {
+            let members: [BudgetRow] = rows.filter { isWeekly($0, h, billCat: billCat) }
             let avail: Double = members.reduce(0.0) { $0 + $1.avail }
             let left: Double = members.reduce(0.0) { $0 + $1.left }
             return WaitFit(jar: "Weekly spending", icon: weeklyIcon, weekly: true, avail: avail, left: left, amount: amount)
@@ -263,8 +266,8 @@ enum WaitList {
     }
 
     /// A category in Budget's weekly jar (as `WeekJar.categories`).
-    static func isWeekly(_ r: BudgetRow, _ h: Household) -> Bool {
+    static func isWeekly(_ r: BudgetRow, _ h: Household, billCat: String? = nil) -> Bool {
         guard r.group != .personal, r.id != WeekJar.subsCat else { return false }
-        return Catalog.jar(r.id, group: r.group, variable: r.variable, h) == "wk"
+        return Catalog.jar(r.id, group: r.group, variable: r.variable, h, billCat: billCat) == "wk"
     }
 }

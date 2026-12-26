@@ -585,7 +585,7 @@ struct WantListView: View {
         HStack(spacing: 10) {
             WantAnswer(yes: true, icon: "🛍️", title: "Still want it", height: size.answerHeight) {
                 withAnimation(Motion.pick(reduce, Motion.quick)) {
-                    let fit = WaitList.fit(amount: w.amt, cat: w.cat, rows: L.rows, household: L.household)
+                    let fit = WaitList.fit(amount: w.amt, cat: w.cat, rows: L.jarRows, household: L.household, billCat: L.parentsBillCat)
                     saveMonths = WantList.saveMonths(fits: fit.fits)
                     asking = w.id
                 }
@@ -617,7 +617,7 @@ struct WantListView: View {
     /// up comes first, ready next month to start with.
     @ViewBuilder
     private func askPart(_ L: Ledger, _ w: WaitItem) -> some View {
-        let fit = WaitList.fit(amount: w.amt, cat: w.cat, rows: L.rows, household: L.household)
+        let fit = WaitList.fit(amount: w.amt, cat: w.cat, rows: L.jarRows, household: L.household, billCat: L.parentsBillCat)
         let m = L.money
         Text("Buy it now, or save up?").font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
             .foregroundStyle(Tok.text)

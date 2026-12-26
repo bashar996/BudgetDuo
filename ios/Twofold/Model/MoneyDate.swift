@@ -96,7 +96,7 @@ enum MoneyDate {
     static func jars(_ L: Ledger) -> [DateJar] {
         let start: String = weekStart(L)
         return SpendingJars.rows(L).map { (r: BudgetRow) -> DateJar in
-            let before: Double = L.monthExpenses.filter { $0.cat == r.id && $0.date < start }.reduce(0) { $0 + $1.amt }
+            let before: Double = L.jarExpenses.filter { $0.cat == r.id && $0.date < start }.reduce(0) { $0 + $1.amt }
             return DateJar(id: r.id, name: r.name, icon: Catalog.emoji(r.id), limit: r.avail,
                            leftNow: r.left, leftBefore: r.avail - before)
         }

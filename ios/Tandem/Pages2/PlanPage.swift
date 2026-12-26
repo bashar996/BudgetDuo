@@ -1549,7 +1549,7 @@ private struct MacBuyMonth {
                 sum += r.limit
                 continue
             }
-            let j = Catalog.jar(r.id, group: r.group, variable: r.variable, L.household)
+            let j = L.jar(of: r)
             if j != "bill" { sum += r.limit }
         }
         return sum
