@@ -10,8 +10,18 @@ import UniformTypeIdentifiers
 /// A file can be dropped anywhere on the list. Picking a file opens the import full screen
 /// (`ImportFlowView`): which account (unless Activity was showing one), the PDF password, the
 /// column check and the review.
+/// Open Duo: list left, details right (the statement until you pick a line; picking the
+/// picked line again goes back to the statement). Folded and upright: the list alone; picking
+/// the statement card or a line opens its details as its own page (`Route.importItem`: -1 for
+/// the statement, else the line's place in the waiting lines), so there's one Back: the
+/// rail's when folded, beside the title upright. That page goes back to the list by itself
+/// when what it shows is gone: the line was added, the import undone, or another import
+/// took its place.
 @MainActor
 struct ImportPage: View {
+    /// `Route.importItem`: the statement (-1) or one waiting line (its index) on its own page
+    /// (folded and upright). Nil: the list.
+    var item: Int?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
@@ -25,10 +35,17 @@ struct ImportPage: View {
     @State private var addedTick = 0
     /// The line whose details show (its index in the waiting lines; nil: the statement).
     @State private var sel: Int?
-    @State private var jump = 0
+    /// A line's own page: the line it opened on, so another line that moves into its place
+    /// (a new import) isn't shown instead.
+    @State private var openedLine: String?
     /// Kept on this phone between imports.
     @AppStorage("twofold.import.autoSort") private var autoSort = true
     @AppStorage("twofold.import.skipDuplicates") private var skipDuplicates = true
+
+    init(item: Int? = nil) {
+        self.item = item
+        _sel = State(initialValue: item.flatMap { $0 >= 0 ? $0 : nil })
+    }
 
     private var recap: ImportRecap { ImportRecap.shared }
     private var wide: Bool { router.isWide && !halfPane }
@@ -44,25 +61,39 @@ struct ImportPage: View {
         Group {
             if let L = store.ledger() {
                 let last = recap.last
-                ScrollViewReader { proxy in
+                if let item, !wide {
+                    ItemPage(cap: "Import a statement", title: itemTitle(L, last), spacing: 12) {
+                        itemDetail(L, last, item)
+                    }
+                } else {
                     SplitPage(title: "Import a statement", cap: "Activity", route: .importStatement,
                               note: last.map { "\(importAccountLabel($0.acctId, L.accounts)) · \(DateKit.monthName($0.month))" },
                               spacing: 0) {
                         listPane(L, last)
                     } detail: {
-                        detailPane(L, last)
-                    }
-                    .onChange(of: jump) { _, _ in
-                        withAnimation(Motion.pick(reduce)) { proxy.scrollTo(MpAnchor.detail, anchor: .top) }
+                        if wide {
+                            detailPane(L, last)
+                        } else if last == nil {
+                            // Before any import there's no card to open: the While importing
+                            // switches stay under the drop card, as before.
+                            switchesCard.rise(1)
+                        }
                     }
                 }
             }
         }
         .onAppear(perform: seed)
+        .onChange(of: itemExists, initial: true) { _, exists in
+            // The line was added, the import undone, or another import took its place: back to
+            // the list rather than showing the wrong line.
+            if !exists, let item, router.path.last == Route.importItem(item) { router.back() }
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: ImportPage.statementTypes) { picked($0) }
         .fullScreenCover(item: $job, onDismiss: reopenPicker) { j in
             ImportFlowView(job: j) { acctId, _ in
                 sel = nil
+                // A new import: an item's page (open Duo, unfolded on it) no longer fits it.
+                leaveItemPages()
                 // Show what was just imported (Activity for that account), unless some lines
                 // still wait for a category: they're picked here.
                 if ImportRecap.shared.last?.left.isEmpty ?? true {
@@ -74,10 +105,56 @@ struct ImportPage: View {
     }
 
     private func pick(_ k: Int?) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
-            sel = (k != nil && sel == k) ? nil : k
+        if wide {
+            withAnimation(Motion.pick(reduce, Motion.quick)) {
+                sel = (k != nil && sel == k) ? nil : k
+            }
+        } else {
+            withAnimation(Motion.pick(reduce)) { router.open(.importItem(k ?? -1)) }
         }
-        if !wide { jump += 1 }
+    }
+
+    // MARK: Item page (folded and upright)
+
+    private static func key(_ r: ImportRow) -> String { "\(r.importId)|\(r.id)" }
+
+    /// The waiting line this page shows, while it's still there (and still the same line).
+    private func itemLine(_ last: ImportRecap.Last?) -> ImportRow? {
+        guard let item, item >= 0, let left = last?.left, item < left.count else { return nil }
+        let r = left[item]
+        if let openedLine, Self.key(r) != openedLine { return nil }
+        return r
+    }
+
+    /// What this page shows still exists (the list: always).
+    private var itemExists: Bool {
+        guard let item else { return true }
+        guard let last = recap.last else { return false }
+        return item < 0 || itemLine(last) != nil
+    }
+
+    /// The page's title: the line's name, or the statement's ("Joint statement").
+    private func itemTitle(_ L: Ledger, _ last: ImportRecap.Last?) -> String {
+        if let item, item >= 0 { return itemLine(last)?.name ?? "Import a statement" }
+        guard let last else { return "Import a statement" }
+        return "\(importAccountLabel(last.acctId, L.accounts)) statement"
+    }
+
+    /// The same details the open Duo's right side shows for the statement or the line.
+    @ViewBuilder
+    private func itemDetail(_ L: Ledger, _ last: ImportRecap.Last?, _ k: Int) -> some View {
+        if let last {
+            if k < 0 {
+                statementDetail(L, last)
+            } else if let r = itemLine(last) {
+                lineDetail(L, last, k, r)
+            }
+        }
+    }
+
+    /// Leaves an item's page (back to the list under it).
+    private func leaveItemPages() {
+        while case .importItem? = router.path.last { router.back() }
     }
 
     // MARK: List
@@ -90,7 +167,7 @@ struct ImportPage: View {
                 let big: String = missing > 0 ? "\(missing) to check"
                     : last.left.isEmpty ? "\(last.added) added" : "\(last.left.count) ready"
                 MpOverviewCard(cap: "\(importAccountLabel(last.acctId, L.accounts)) statement", big: big,
-                               note: summaryNote(last), selected: sel == nil) { pick(nil) }
+                               note: summaryNote(last), selected: wide && sel == nil) { pick(nil) }
                     .rise(0)
                 if !last.left.isEmpty {
                     MpGroupHead(title: "Pick a category", sum: missing > 0 ? "\(missing) left" : "done")
@@ -99,7 +176,7 @@ struct ImportPage: View {
                                    sub: r.cat.map { L.categoryName($0) } ?? "Pick a category",
                                    amount: L.money.f(abs(r.row.amount)),
                                    amountColor: r.cat == nil ? Tok.text : Tok.cap,
-                                   selected: sel == k) { pick(k) }
+                                   selected: wide && sel == k) { pick(k) }
                             .rise(min(k + 1, 5))
                     }
                 }
@@ -134,12 +211,23 @@ struct ImportPage: View {
     }
 
     /// Back to Activity when that's where Import was opened from, else Activity in its place.
+    /// From an item's page, that page is left first, so Activity takes Import's place.
     private func backToActivity(_ account: String?) {
-        let p = router.path
-        if account == nil, p.count >= 2, case .activity = p[p.count - 2] {
-            withAnimation(Motion.spring) { router.back() }
-        } else {
-            withAnimation(Motion.spring) { router.swap(.activity(account: account)) }
+        withAnimation(Motion.spring) {
+            leaveItemPages()
+            let p = router.path
+            let fromActivity: Bool = {
+                guard p.count >= 2 else { return false }
+                switch p[p.count - 2] {
+                case .activity, .activityItem: return true
+                default: return false
+                }
+            }()
+            if account == nil, fromActivity {
+                router.back()
+            } else {
+                router.swap(.activity(account: account))
+            }
         }
     }
 
@@ -174,15 +262,13 @@ struct ImportPage: View {
 
     // MARK: Details
 
+    /// The open Duo's right side.
     private func detailPane(_ L: Ledger, _ last: ImportRecap.Last?) -> some View {
         let line: ImportRow? = {
             guard let k = sel, let left = last?.left, k < left.count else { return nil }
             return left[k]
         }()
         return VStack(alignment: .leading, spacing: 12) {
-            if !wide {
-                MpDetailTitle(cap: "Import a statement", title: line?.name ?? "Overview")
-            }
             if let last, let k = sel, let r = line {
                 lineDetail(L, last, k, r)
             } else if let last {
@@ -191,7 +277,6 @@ struct ImportPage: View {
                 startDetail(L)
             }
         }
-        .id(MpAnchor.detail)
     }
 
     @ViewBuilder
@@ -322,10 +407,21 @@ struct ImportPage: View {
     private func seed() {
         guard !seeded, let L = store.ledger() else { return }
         seeded = true
+        if let item, item >= 0, let left = recap.last?.left, item < left.count {
+            openedLine = Self.key(left[item])
+        }
         let usable = Set(L.accounts.filter { $0.type != .invest }.map(\.id))
-        let path = router.path
-        if path.count >= 2, case .activity(let a?) = path[path.count - 2], usable.contains(a) {
-            acct = a
+        // An item's page sits on the list: look under the list.
+        var path = router.path
+        while case .importItem? = path.last { path.removeLast() }
+        // Opened from one account's Activity (its list or its month's page): that account.
+        if path.count >= 2 {
+            switch path[path.count - 2] {
+            case .activity(let a?), .activityItem(let a?, _, _):
+                if usable.contains(a) { acct = a }
+            default:
+                break
+            }
         }
     }
 

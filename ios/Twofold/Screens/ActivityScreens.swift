@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Observation
 import UniformTypeIdentifiers
 
 // MARK: - Activity
@@ -12,55 +13,102 @@ import UniformTypeIdentifiers
 /// statement and Export CSV; for an entry, what it was, who, the account, the category, whether
 /// it's shared, the same place before, then Edit, Split it and Delete. An entry card can also be
 /// touched and held for Edit and Delete (with Undo). Opened for one account (Accounts), it starts
-/// filtered to that account. Folded and upright: the list, then the details under it (picking an
-/// item scrolls down to them).
+/// filtered to that account. Open Duo: list left, details right (the month until you pick;
+/// picking the open entry again goes back to the month). Folded and upright: the list alone;
+/// picking an entry (or the month's summary card) opens its details as their own page
+/// (`Route.activityItem`, `ItemPage`, with the account and month the list showed), so there's one
+/// Back to the list: the rail's when folded, beside the title upright. The list and the pages it
+/// opens share one search and set of filters (`ActFilters`), so the month page's filters still
+/// filter the list; deleting the entry on its page goes back.
 @MainActor
 struct ActivityView: View {
     var account: String?
+    /// `Route.activityItem`: this entry on its own page (folded and upright); nil with
+    /// `itemRoute` set: the month's summary on its own page.
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var query = ""
-    @State private var who: Who?
-    @State private var acct: String?
-    @State private var cat: String?
-    @State private var amount: ActAmount = .all
-    /// The budget month shown (its key, "yyyy-MM"; see `Period`).
-    @State private var month = DateKit.ym(Date())
-    @State private var seeded = false
+    /// The search, who, account, category, amount and month, shared with the item pages this
+    /// list opens (and, on an item page, with the list it came from).
+    @State private var f: ActFilters
     /// The entry whose details show (nil: the month).
     @State private var sel: String?
-    /// Folded: bumped on each pick, to scroll down to the details.
-    @State private var jump = 0
+    /// The route this view was opened on when it's an item's page (nil: the list).
+    private let itemRoute: Route?
 
-    init(account: String? = nil) {
+    /// `month` set: the item's page (`Route.activityItem`), showing `item` (nil: the month's
+    /// summary) for that account filter and budget month. Otherwise the list.
+    init(account: String? = nil, month: String? = nil, item: String? = nil) {
         self.account = account
+        self.item = item
+        let route: Route? = month.map { Route.activityItem(account: account, month: $0, tx: item) }
+        self.itemRoute = route
+        _sel = State(initialValue: item)
+        let shared: ActFilters? = route.flatMap { ActHandoff.filters[$0] }
+        _f = State(initialValue: shared ?? ActFilters(acct: account, month: month ?? DateKit.ym(Date()), seeded: month != nil))
     }
 
     private var wide: Bool { router.isWide && !halfPane }
+    /// Folded and upright, opened on an item: its own page.
+    private var onItemPage: Bool { itemRoute != nil && !wide }
+
+    // The filters, read and set through the shared `ActFilters`.
+    private var query: String { get { f.query } nonmutating set { f.query = newValue } }
+    private var who: Who? { get { f.who } nonmutating set { f.who = newValue } }
+    private var acct: String? { get { f.acct } nonmutating set { f.acct = newValue } }
+    private var cat: String? { get { f.cat } nonmutating set { f.cat = newValue } }
+    private var amount: ActAmount { get { f.amount } nonmutating set { f.amount = newValue } }
+    /// The budget month shown (its key, "yyyy-MM"; see `Period`).
+    private var month: String { get { f.month } nonmutating set { f.month = newValue } }
 
     var body: some View {
         if let L = store.ledger() {
             let p = Period(key: month, start: L.cycleStart)
             let inMonth: [Tx] = L.tx.filter { p.contains($0.date) && (acct == nil || $0.acct == acct || $0.to == acct) }
-            let list = filtered(L, p)
             let picked: Tx? = sel.flatMap { id in L.tx.first { $0.id == id } }
-            ScrollViewReader { proxy in
-                SplitPage(title: "Activity", cap: "More", route: .activity(account: account),
-                          note: headNote(L, p, inMonth.count), spacing: 0) {
-                    listPane(L, p, inMonth, list, picked)
-                } detail: {
-                    detailPane(L, p, inMonth, picked)
-                }
-                .onChange(of: jump) { _, _ in
-                    withAnimation(Motion.pick(reduce)) { proxy.scrollTo(MpAnchor.detail, anchor: .top) }
+            Group {
+                if onItemPage {
+                    ItemPage(cap: "Activity", title: itemTitle(picked), spacing: 12) {
+                        if item == nil {
+                            overviewDetail(L, p, inMonth)
+                        } else if let t = picked {
+                            entryDetail(t, L)
+                        }
+                    }
+                } else {
+                    SplitPage(title: "Activity", cap: "More", route: .activity(account: account),
+                              note: headNote(L, p, inMonth.count), spacing: 0) {
+                        listPane(L, p, inMonth, filtered(L, p), picked)
+                    } detail: {
+                        // Folded and upright the details are their own page.
+                        if wide { detailPane(L, p, inMonth, picked) }
+                    }
                 }
             }
             .onAppear {
-                if !seeded { acct = account; month = L.ym; seeded = true }
+                if !f.seeded { acct = account; month = L.ym; f.seeded = true }
+                // Shown again (Back from a page above) after its entry was deleted: go back too.
+                if !itemExists(L), let r = itemRoute, router.path.last == r { router.back() }
+            }
+            .onChange(of: itemExists(L)) { _, exists in
+                // Deleted here or on the other phone: back to where it was opened from.
+                if !exists, let r = itemRoute, router.path.last == r { router.back() }
             }
         }
+    }
+
+    /// The item page's title: the entry's name, or "Overview" for the month.
+    private func itemTitle(_ picked: Tx?) -> String {
+        if item == nil { return "Overview" }
+        return picked?.name ?? "Deleted entry"
+    }
+
+    /// The entry this page was opened on still exists (always true for the list and the month).
+    private func itemExists(_ L: Ledger) -> Bool {
+        guard itemRoute != nil, let item else { return true }
+        return L.tx.contains { $0.id == item }
     }
 
     /// "86 entries in December"
@@ -73,10 +121,16 @@ struct ActivityView: View {
     }
 
     private func pick(_ id: String?) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
-            sel = (id != nil && sel == id) ? nil : id
+        if wide {
+            withAnimation(Motion.pick(reduce, Motion.quick)) {
+                sel = (id != nil && sel == id) ? nil : id
+            }
+        } else {
+            // Folded and upright: the entry (or the month) on its own page, sharing these filters.
+            let r = Route.activityItem(account: acct, month: month, tx: id)
+            ActHandoff.filters = [r: f]
+            withAnimation(Motion.pick(reduce)) { router.open(r) }
         }
-        if !wide { jump += 1 }
     }
 
     // MARK: List
@@ -86,14 +140,15 @@ struct ActivityView: View {
         let cap: String = acct.map { "\(L.accountName($0)) · \(monthWord(L))" } ?? "Spent in \(monthWord(L))"
         let n = inMonth.count
         return VStack(alignment: .leading, spacing: 0) {
-            MpOverviewCard(cap: cap, big: L.money.f(spent), note: compareNote(L, p, spent), selected: picked == nil) {
+            // Folded and upright nothing stays picked: each card opens its own page.
+            MpOverviewCard(cap: cap, big: L.money.f(spent), note: compareNote(L, p, spent), selected: wide && picked == nil) {
                 pick(nil)
             }
             .rise(0)
             if L.tx.isEmpty {
                 emptyCard.padding(.bottom, 10).rise(1)
             } else {
-                SearchField(text: $query, prompt: "Search \(n) \(n == 1 ? "entry" : "entries")")
+                SearchField(text: $f.query, prompt: "Search \(n) \(n == 1 ? "entry" : "entries")")
                     .accessibilityLabel("Search entries")
                     .padding(.bottom, 10)
                     .rise(1)
@@ -104,7 +159,7 @@ struct ActivityView: View {
                     ForEach(actDays(list)) { d in
                         MpGroupHead(title: dayTitle(d.id, L), sum: daySum(d, L))
                         ForEach(d.entries) { t in
-                            ActEntryCard(tx: t, ledger: L, selected: picked?.id == t.id) { pick(t.id) }
+                            ActEntryCard(tx: t, ledger: L, selected: wide && picked?.id == t.id) { pick(t.id) }
                         }
                     }
                 }
@@ -164,18 +219,15 @@ struct ActivityView: View {
 
     // MARK: Details
 
+    /// Open Duo: the right pane (folded and upright, `ItemPage` shows the same parts).
     private func detailPane(_ L: Ledger, _ p: Period, _ inMonth: [Tx], _ picked: Tx?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !wide {
-                MpDetailTitle(cap: "Activity", title: picked?.name ?? "Overview")
-            }
             if let t = picked {
                 entryDetail(t, L)
             } else {
                 overviewDetail(L, p, inMonth)
             }
         }
-        .id(MpAnchor.detail)
     }
 
     @ViewBuilder
@@ -301,8 +353,15 @@ struct ActivityView: View {
                 .accessibilityHint("Makes it a shared Joint entry, split \(L.settleUp.rule)")
             }
             Button("Delete") {
-                withAnimation(Motion.pick(reduce, Motion.quick)) { sel = nil }
-                router.delete(t, store)
+                if onItemPage {
+                    // Its own page: the entry's gone, so back to where it was opened from (Undo
+                    // shows there).
+                    router.delete(t, store)
+                    if let r = itemRoute, router.path.last == r { withAnimation(Motion.pick(reduce)) { router.back() } }
+                } else {
+                    withAnimation(Motion.pick(reduce, Motion.quick)) { sel = nil }
+                    router.delete(t, store)
+                }
             }
             .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
             .accessibilityHint("Deletes it, with Undo for a few seconds")
@@ -441,6 +500,7 @@ struct ActivityView: View {
     /// Mac's `filtered`); entries of one day keep their order.
     private func filtered(_ L: Ledger, _ p: Period) -> [Tx] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let who: Who? = self.who, cat: String? = self.cat, acct: String? = self.acct, amount: ActAmount = self.amount
         let list = L.tx.filter { (t: Tx) -> Bool in
             if !p.contains(t.date) { return false }
             if let who, t.who != who { return false }
@@ -463,6 +523,36 @@ struct ActivityView: View {
     private func fmtAmount(_ x: Double) -> String {
         x == x.rounded() ? String(Int(x)) : String(x)
     }
+}
+
+/// Activity's search and filters. The list owns one and hands it to each item page it opens
+/// (folded and upright), so the month page's "Show entries by" and Filter chips still filter the
+/// list underneath, as they did when the details sat under the list.
+@MainActor
+@Observable
+private final class ActFilters {
+    var query: String = ""
+    var who: Who? = nil
+    var acct: String? = nil
+    var cat: String? = nil
+    var amount: ActAmount = .all
+    /// The budget month shown (its key, "yyyy-MM"; see `Period`).
+    var month: String
+    /// The account and month have been set (from the page's account and the ledger's month).
+    var seeded: Bool
+
+    init(acct: String?, month: String, seeded: Bool) {
+        self.acct = acct
+        self.month = month
+        self.seeded = seeded
+    }
+}
+
+/// The filters the list hands to the item page it's opening, by that page's route (read once,
+/// when the page is made; a page opened any other way starts from its route's account and month).
+@MainActor
+private enum ActHandoff {
+    static var filters: [Route: ActFilters] = [:]
 }
 
 /// The entry's emoji: its category's, or income / transfer.

@@ -11,17 +11,28 @@ import UniformTypeIdentifiers
 /// the settle-up record and Full view (Settle up full width); the split rule's chips (with the
 /// custom share); each of your pay; each of your pocket money; the money-date checklist; the
 /// invite code with Copy and Share. Partner not joined yet (Duo5StatesJoining): the summary's
-/// details start with the invite and the setup steps. Folded and upright: the list, then the
-/// details under it.
+/// details start with the invite and the setup steps. Open Duo: list left, details right (the
+/// summary until you pick; picking the picked card again returns to the summary). Folded and
+/// upright: the list alone; picking a card (the summary card too) opens its details as its own
+/// page (`Route.usItem`, "" for the summary), so there's one Back: the rail's when folded,
+/// beside the title upright.
 @MainActor
 struct UsTwoView: View {
+    /// `Route.usItem`: this card's details on their own page (folded and upright); "" is the
+    /// summary card.
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var copied = false
+    /// Whose details show (nil: the summary).
     @State private var sel: UsItem?
-    @State private var jump = 0
+
+    init(item: String? = nil) {
+        self.item = item
+        _sel = State(initialValue: item.flatMap { UsItem(rawValue: $0) })
+    }
 
     private static let splitOptions: [String] = ["One joint pot"] + Household.splitRules
 
@@ -30,25 +41,32 @@ struct UsTwoView: View {
     var body: some View {
         if let L = store.ledger() {
             let s = L.settleUp
-            ScrollViewReader { proxy in
+            if item != nil && !wide {
+                ItemPage(cap: "Us two", title: sel?.title ?? "Overview") {
+                    detailPane(s, L)
+                }
+            } else {
                 SplitPage(title: "Us two", cap: "More", route: .us, note: "Split rule, settle up, invite", spacing: 0) {
                     listPane(s, L)
                 } detail: {
-                    detailPane(s, L)
-                }
-                .onChange(of: jump) { _, _ in
-                    withAnimation(Motion.pick(reduce)) { proxy.scrollTo(MpAnchor.detail, anchor: .top) }
+                    if wide { detailPane(s, L) }
                 }
             }
         }
     }
 
     private func pick(_ item: UsItem?) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
-            sel = (item != nil && sel == item) ? nil : item
+        if wide {
+            withAnimation(Motion.pick(reduce, Motion.quick)) {
+                sel = (item != nil && sel == item) ? nil : item
+            }
+        } else {
+            withAnimation(Motion.pick(reduce)) { router.open(.usItem(item?.rawValue ?? "")) }
         }
-        if !wide { jump += 1 }
     }
+
+    /// The card shows as picked: open Duo only (folded and upright, picking opens a page).
+    private func isOn(_ item: UsItem?) -> Bool { wide && sel == item }
 
     // MARK: List
 
@@ -57,26 +75,26 @@ struct UsTwoView: View {
         let shared: Double = (s.paid[.a] ?? 0) + (s.paid[.b] ?? 0) + (s.paid[.joint] ?? 0)
         let note: String = !s.split ? "One joint pot, nothing to settle" : s.square ? "All square" : s.line
         return VStack(alignment: .leading, spacing: 0) {
-            MpOverviewCard(cap: "Shared this month", big: L.money.f(shared), note: note, selected: sel == nil) { pick(nil) }
+            MpOverviewCard(cap: "Shared this month", big: L.money.f(shared), note: note, selected: isOn(nil)) { pick(nil) }
                 .rise(0)
             MpGroupHead(title: "Settle up")
             MpItemCard(icon: "⚖️", title: "Settle up", sub: settleSub(s, L),
                        amount: s.split ? (s.square ? "0" : L.money.num(abs(s.owe).rounded())) : "",
-                       amountColor: s.square ? Tok.cap : Tok.text, selected: sel == .settle) { pick(.settle) }
+                       amountColor: s.square ? Tok.cap : Tok.text, selected: isOn(.settle)) { pick(.settle) }
                 .rise(1)
             MpGroupHead(title: "How you share")
-            MpItemCard(icon: "➗", title: "Split rule", sub: splitLabel(h), selected: sel == .rule) { pick(.rule) }
+            MpItemCard(icon: "➗", title: "Split rule", sub: splitLabel(h), selected: isOn(.rule)) { pick(.rule) }
                 .rise(2)
-            MpItemCard(icon: "💼", title: "Pay", sub: paySub(L), selected: sel == .pay) { pick(.pay) }
+            MpItemCard(icon: "💼", title: "Pay", sub: paySub(L), selected: isOn(.pay)) { pick(.pay) }
                 .rise(3)
-            MpItemCard(icon: "👛", title: "Pocket money", sub: pocketSub(L), selected: sel == .pocket) { pick(.pocket) }
+            MpItemCard(icon: "👛", title: "Pocket money", sub: pocketSub(L), selected: isOn(.pocket)) { pick(.pocket) }
                 .rise(4)
-            MpItemCard(icon: "☕", title: "Money date", sub: dateSub(L), selected: sel == .date) { pick(.date) }
+            MpItemCard(icon: "☕", title: "Money date", sub: dateSub(L), selected: isOn(.date)) { pick(.date) }
                 .rise(5)
             MpGroupHead(title: "Together")
             MpItemCard(icon: "🔗", title: "Invite code",
                        sub: store.partnerJoined ? "For a new phone or partner" : "Waiting for \(partnerName(L))",
-                       selected: sel == .invite) { pick(.invite) }
+                       selected: isOn(.invite)) { pick(.invite) }
                 .rise(5)
         }
     }
@@ -129,9 +147,6 @@ struct UsTwoView: View {
 
     private func detailPane(_ s: SettleUp, _ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !wide {
-                MpDetailTitle(cap: "Us two", title: sel?.title ?? "Overview")
-            }
             switch sel {
             case .none: overviewDetail(s, L)
             case .settle?: settleDetail(s, L)
@@ -142,7 +157,6 @@ struct UsTwoView: View {
             case .invite?: inviteDetail(L)
             }
         }
-        .id(MpAnchor.detail)
     }
 
     private var syncText: String {
@@ -590,8 +604,8 @@ struct UsTwoView: View {
 
 // MARK: - Private parts
 
-/// The items in Us two's list.
-private enum UsItem: Hashable {
+/// The items in Us two's list; the raw value is the card's `Route.usItem` key.
+private enum UsItem: String, Hashable {
     case settle, rule, pay, pocket, date, invite
 
     var title: String {

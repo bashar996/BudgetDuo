@@ -18,8 +18,10 @@ import UIKit
 // goal; tap to undo), the picture picker (four pictures and your photo), then the goal's facts
 // (goal, each month, needed by, ready by, kept in) with Edit, its auto-save and round-ups
 // switches, recent moves, and Deposit any amount / Withdraw / Edit goal / Delete.
-// Folded and upright: one column; the grid, then the picked goal (a tap scrolls to it), then
-// All goals. Touch and hold a goal for Deposit, Withdraw, Edit and Delete.
+// Folded and upright: one column; the grid, "+ Add a goal", then All goals. Tapping a goal
+// opens it as its own page (`Route.goalItem`, "Goals" above its name) with everything the
+// right pane has on the open Duo; there's one Back: the rail's when folded, beside the title
+// upright. Touch and hold a goal for Deposit, Withdraw, Edit and Delete.
 // Reduce Motion: the water stands still (no fill animation, no drifting wave).
 
 // MARK: - Look
@@ -329,9 +331,15 @@ struct GoalBigPicture: View {
 
 // MARK: - Page
 
-/// Savings › Goals (`Route.pots`). See the top of this file.
+/// Savings › Goals (`Route.pots`). See the top of this file. Open Duo: the grid left, the picked
+/// goal right. Folded and upright: the grid alone; a tap opens the goal as its own page
+/// (`Route.goalItem`, the same view with `item` set), and if that goal is deleted (here or on
+/// the other phone) the page goes back to Goals. Unfolded to the open Duo on a goal's page, it
+/// shows the two panes with that goal picked.
 @MainActor
 struct GoalsView: View {
+    /// `Route.goalItem`: this goal on its own page (folded and upright). nil: the grid.
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
@@ -353,7 +361,10 @@ struct GoalsView: View {
     @State private var savingPhoto = false
     @State private var photoTrouble: String?
 
-    private static let detailId = "goal-detail"
+    init(item: String? = nil) {
+        self.item = item
+        _selected = State(initialValue: item)
+    }
 
     private var wide: Bool { router.isWide && !halfPane }
 
@@ -364,19 +375,29 @@ struct GoalsView: View {
 
     var body: some View {
         if let L = store.ledger() {
-            let cur: Goal? = current(L)
             let pendingDelete: Goal? = deleteId.flatMap { id in L.goals.first { $0.id == id } }
             let pendingPhoto: Goal? = removePhotoId.flatMap { id in L.goals.first { $0.id == id } }
-            ScrollViewReader { proxy in
-                SplitPage(title: "Goals", cap: "Savings", route: .pots, spacing: 12) {
-                    total(L)
-                } list: {
-                    list(L, cur, proxy)
-                } detail: {
-                    detail(L, cur)
+            // This goal's page while its goal is gone (folded or upright): go back to Goals.
+            let gone: Bool = !wide && !itemExists(L)
+            // A ZStack (not a Group) so the modifiers below sit on one view that stays put when
+            // the page switches between the goal's page and the panes (folding, unfolding):
+            // the dialogs, the photo picker and the undo timer aren't dropped on the switch.
+            ZStack {
+                if item != nil && !wide, let g = itemGoal(L) {
+                    ItemPage(cap: "Goals", title: g.name, spacing: 12) {
+                        detail(L, g)
+                    }
+                } else {
+                    page(L)
                 }
             }
-            .onAppear { takeOpenId(L) }
+            .onAppear {
+                takeOpenId(L)
+                if gone { leaveItem() }
+            }
+            .onChange(of: gone) { _, now in
+                if now { leaveItem() }
+            }
             .confirmationDialog("Delete this goal?", isPresented: deleting, titleVisibility: .visible, presenting: pendingDelete) { g in
                 Button("Delete \(g.name)", role: .destructive) { delete(g, L) }
                 Button("Keep it", role: .cancel) { deleteId = nil }
@@ -403,15 +424,51 @@ struct GoalsView: View {
         }
     }
 
+    /// The open Duo's two panes: the grid left, the picked goal right (folded and upright the
+    /// grid alone; a goal opens on its own page).
+    private func page(_ L: Ledger) -> some View {
+        let cur: Goal? = current(L)
+        return SplitPage(title: "Goals", cap: "Savings", route: .pots, spacing: 12) {
+            total(L)
+        } list: {
+            list(L, cur)
+        } detail: {
+            if wide, let g = cur {
+                detail(L, g)
+            }
+        }
+    }
+
     private func current(_ L: Ledger) -> Goal? {
         if let id = selected, let g = L.goals.first(where: { $0.id == id }) { return g }
         return L.goals.first
     }
 
+    /// The goal this page is for (`Route.goalItem`), while it exists.
+    private func itemGoal(_ L: Ledger) -> Goal? {
+        guard let item else { return nil }
+        return L.goals.first { $0.id == item }
+    }
+
+    /// The goal this page shows still exists (always true on the grid).
+    private func itemExists(_ L: Ledger) -> Bool {
+        item == nil || itemGoal(L) != nil
+    }
+
+    /// Off this goal's page, once (only when it's the page on top).
+    private func leaveItem() {
+        if let item, router.path.last == Route.goalItem(item) { router.back() }
+    }
+
+    /// The Savings tab's goal: picked on the open Duo; folded and upright it opens on its own
+    /// page over Goals, so Back returns to the grid.
     private func takeOpenId(_ L: Ledger) {
-        guard !openId.isEmpty else { return }
-        if L.goals.contains(where: { $0.id == openId }) { selected = openId }
+        guard item == nil, !openId.isEmpty else { return }
+        let id = openId
         openId = ""
+        guard L.goals.contains(where: { $0.id == id }) else { return }
+        selected = id
+        if !wide { router.open(.goalItem(id)) }
     }
 
     private var deleting: Binding<Bool> {
@@ -439,22 +496,28 @@ struct GoalsView: View {
     // MARK: List
 
     @ViewBuilder
-    private func list(_ L: Ledger, _ cur: Goal?, _ proxy: ScrollViewProxy) -> some View {
+    private func list(_ L: Ledger, _ cur: Goal?) -> some View {
         if L.goals.isEmpty {
             PotsEmptyCard { router.form = .pot(nil) }.rise(0)
         } else {
-            grid(L, cur, proxy).rise(0)
+            grid(L, cur).rise(0)
             GlowButton("Add a goal", icon: "plus", compact: true, height: 44, fontSize: 14, hPad: 18) { router.form = .pot(nil) }
                 .padding(.top, 4)
-            if wide { allGoals(L).rise(1) }
+            if wide {
+                allGoals(L).rise(1)
+            } else {
+                allGoals(L).padding(.top, 4)
+            }
         }
     }
 
-    private func grid(_ L: Ledger, _ cur: Goal?, _ proxy: ScrollViewProxy) -> some View {
+    private func grid(_ L: Ledger, _ cur: Goal?) -> some View {
         let cols: [GridItem] = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
+        // Folded and upright nothing is picked (a tap opens the goal's own page).
+        let onId: String? = wide ? cur?.id : nil
         return LazyVGrid(columns: cols, spacing: 12) {
             ForEach(L.goals) { g in
-                tile(g, L, on: g.id == cur?.id, proxy)
+                tile(g, L, on: g.id == onId)
             }
         }
         .padding(.top, 6)
@@ -462,18 +525,18 @@ struct GoalsView: View {
         .accessibilityLabel("Savings goals")
     }
 
-    private func tile(_ g: Goal, _ L: Ledger, on: Bool, _ proxy: ScrollViewProxy) -> some View {
+    private func tile(_ g: Goal, _ L: Ledger, on: Bool) -> some View {
         let saved = L.saved(g)
         let pct: Int = GoalArt.percent(saved: saved, target: g.target)
         let pic: GoalPicture = GoalLook.picture(g, store)
-        return Button { pick(g.id, proxy) } label: {
+        return Button { pick(g.id) } label: {
             GoalTile(name: g.name, percent: pct, picture: pic, photo: GoalLook.photo(g, pic, store),
                      fill: GoalArt.fill(saved: saved, target: g.target), height: tileHeight, on: on, compact: railShown)
         }
         .buttonStyle(PressStyle(scale: 0.98))
         .accessibilityLabel("\(g.name), \(pct)% full, \(L.money.f(saved)) of \(L.money.f(g.target))")
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint(wide ? "Shows this goal on the right. Touch and hold for more" : "Shows this goal. Touch and hold for more")
+        .accessibilityHint(wide ? "Shows this goal on the right. Touch and hold for more" : "Opens this goal. Touch and hold for more")
         .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 28, style: .continuous))
         .contextMenu {
             Button { PotKit.deposit(g, L, store, router) } label: { Label("Deposit", systemImage: "arrow.down.circle") }
@@ -484,48 +547,42 @@ struct GoalsView: View {
         }
     }
 
-    private func pick(_ id: String, _ proxy: ScrollViewProxy) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) { selected = id }
-        // Folded and upright the goal sits under the grid: bring it into view.
-        if !wide {
-            if reduce {
-                proxy.scrollTo(GoalsView.detailId, anchor: .top)
-            } else {
-                withAnimation(Motion.spring) { proxy.scrollTo(GoalsView.detailId, anchor: .top) }
-            }
+    /// Open Duo: shows the goal on the right. Folded and upright: opens it as its own page.
+    private func pick(_ id: String) {
+        if wide {
+            withAnimation(Motion.pick(reduce, Motion.quick)) { selected = id }
+        } else {
+            withAnimation(Motion.pick(reduce)) { router.open(.goalItem(id)) }
         }
     }
 
     // MARK: Details
 
+    /// One goal: the open Duo's right pane, or the goal's own page folded and upright.
     @ViewBuilder
-    private func detail(_ L: Ledger, _ cur: Goal?) -> some View {
-        if let g = cur {
-            let saved = L.saved(g)
-            let pic: GoalPicture = GoalLook.picture(g, store)
-            let fill: Double = GoalArt.fill(saved: saved, target: g.target)
-            GoalBigPicture(picture: pic, photo: GoalLook.photo(g, pic, store), fill: fill,
-                           percent: GoalArt.percent(saved: saved, target: g.target), height: bigHeight)
-                .padding(.top, wide ? 6 : 8)
-                .id(GoalsView.detailId)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(g.name), \(pic.label), \(GoalArt.percent(saved: saved, target: g.target))% full")
-                .accessibilityAddTraits(.isImage)
-                .rise(0)
-            amounts(g, L, saved)
-            hold(g, L, saved)
-            picker(g, pic)
-            factsCard(g, L, saved).rise(1)
-            ownCard(g, L).rise(2)
-            movesCard(g, L).rise(3)
-            MSActions(items: [
-                MSAction("Deposit any amount") { PotKit.deposit(g, L, store, router) },
-                MSAction("Withdraw") { PotKit.withdraw(g, L, store, router) },
-                MSAction("Edit goal") { router.form = .pot(g) },
-                MSAction("Delete") { deleteId = g.id },
-            ])
-            if !wide { allGoals(L).padding(.top, 4) }
-        }
+    private func detail(_ L: Ledger, _ g: Goal) -> some View {
+        let saved = L.saved(g)
+        let pic: GoalPicture = GoalLook.picture(g, store)
+        let fill: Double = GoalArt.fill(saved: saved, target: g.target)
+        GoalBigPicture(picture: pic, photo: GoalLook.photo(g, pic, store), fill: fill,
+                       percent: GoalArt.percent(saved: saved, target: g.target), height: bigHeight)
+            .padding(.top, wide ? 6 : 0)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(g.name), \(pic.label), \(GoalArt.percent(saved: saved, target: g.target))% full")
+            .accessibilityAddTraits(.isImage)
+            .rise(0)
+        amounts(g, L, saved)
+        hold(g, L, saved)
+        picker(g, pic)
+        factsCard(g, L, saved).rise(1)
+        ownCard(g, L).rise(2)
+        movesCard(g, L).rise(3)
+        MSActions(items: [
+            MSAction("Deposit any amount") { PotKit.deposit(g, L, store, router) },
+            MSAction("Withdraw") { PotKit.withdraw(g, L, store, router) },
+            MSAction("Edit goal") { router.form = .pot(g) },
+            MSAction("Delete") { deleteId = g.id },
+        ])
     }
 
     /// The name (17pt), what's in it (40pt) and what's left to go (24pt).
