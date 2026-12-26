@@ -329,29 +329,36 @@ struct MonthJarBestCard: View {
 
     // The podium
 
+    /// Folded and upright the podium shrinks to the height it's given (one card per screen, no
+    /// scrolling): jars, blocks and the crown scale together. The open Duo keeps its sizes.
     private func podium(_ b: MonthJarBest) -> some View {
         let z = sizes
         let m = money
+        let wide: Bool = router.isWide && !halfPane
         let tallest: CGFloat = 50 + z.p1 + 10 + 128
         return GeometryReader { g in
             let w: CGFloat = g.size.width
             let col: CGFloat = max(0, (w - 16) / 3.22)
             let mid: CGFloat = col * 1.22
+            // The winner's column at full size: crown 50, its jar, 10, the 128pt block.
+            let winH: CGFloat = min(z.p1, mid * 0.92 * 1.3)
+            let natural: CGFloat = 50 + winH + 10 + 128
+            let k: CGFloat = wide ? 1 : max(0.4, min(1, g.size.height / natural))
             ZStack(alignment: .bottom) {
                 MJRays()
                     .mask {
                         Rectangle().padding(.horizontal, -24).padding(.top, -g.size.height * 0.12)
                     }
                 HStack(alignment: .bottom, spacing: 8) {
-                    slot(b, place: 2, width: col, z, m)
-                    slot(b, place: 1, width: mid, z, m)
-                    slot(b, place: 3, width: col, z, m)
+                    slot(b, place: 2, width: col, z, m, k)
+                    slot(b, place: 1, width: mid, z, m, k)
+                    slot(b, place: 3, width: col, z, m, k)
                 }
                 .frame(width: w)
             }
             .frame(width: w, height: g.size.height, alignment: .bottom)
         }
-        .frame(minHeight: tallest)
+        .frame(minHeight: wide ? tallest : 0)
         .accessibilityElement(children: .contain)
         .onAppear {
             guard !risen else { return }
@@ -362,17 +369,18 @@ struct MonthJarBestCard: View {
     }
 
     @ViewBuilder
-    private func slot(_ b: MonthJarBest, place: Int, width: CGFloat, _ z: MJSizes, _ m: Money) -> some View {
+    private func slot(_ b: MonthJarBest, place: Int, width: CGFloat, _ z: MJSizes, _ m: Money, _ k: CGFloat) -> some View {
         if let p = b.podium.first(where: { $0.place == place }) {
-            column(p, byUsual: b.byUsual, width: width, z, m)
+            column(p, byUsual: b.byUsual, width: width, z, m, k)
                 .frame(width: width)
         } else {
             Color.clear.frame(width: width, height: 1)
         }
     }
 
-    /// One place: the crown (the winner), the jar, the block with the gap.
-    private func column(_ p: MonthJarPick, byUsual: Bool, width: CGFloat, _ z: MJSizes, _ m: Money) -> some View {
+    /// One place: the crown (the winner), the jar, the block with the gap; `k` shrinks it all
+    /// to fit the height (1 on the open Duo).
+    private func column(_ p: MonthJarPick, byUsual: Bool, width: CGFloat, _ z: MJSizes, _ m: Money, _ k: CGFloat) -> some View {
         let win: Bool = p.place == 1
         let s: MonthJarStat = p.stat
         let limit: Double = max(s.limit, 0.01)
@@ -383,21 +391,27 @@ struct MonthJarBestCard: View {
         let lo: Double = base / limit
         let st: Double = (left - base) / limit
         let jarW: CGFloat = win ? width * 0.92 : min(width, 118)
-        let jarH: CGFloat = win ? min(z.p1, jarW * 1.3) : min(z.p2, jarW * 1.37)
-        let blkH: CGFloat = p.place == 1 ? 128 : (p.place == 2 ? 92 : 70)
+        let fullH: CGFloat = win ? min(z.p1, jarW * 1.3) : min(z.p2, jarW * 1.37)
+        let jarH: CGFloat = fullH * k
+        let fullBlk: CGFloat = p.place == 1 ? 128 : (p.place == 2 ? 92 : 70)
+        let blkH: CGFloat = fullBlk * k
+        let emoji: CGFloat = (win ? 42 : 30) * max(0.6, k)
         let word: String = byUsual ? "stayed" : "left"
         let aria: String = "Number \(p.place), \(s.name), \(m.f(p.gap))" + (byUsual ? " less than usual" : " left")
         return VStack(spacing: 0) {
             if win {
-                MJCrown().padding(.bottom, 4)
+                MJCrown()
+                    .scaleEffect(k)
+                    .frame(width: 66 * k, height: 46 * k)
+                    .padding(.bottom, 4 * k)
             }
-            MJGlass(level: lo, stay: st, emoji: s.emoji, emojiSize: win ? 42 : 30, emojiBottom: win ? 16 : 14,
+            MJGlass(level: lo, stay: st, emoji: s.emoji, emojiSize: emoji, emojiBottom: (win ? 16 : 14) * k,
                     edge: win ? .gold : .plain, animate: true)
                 .frame(width: jarW, height: jarH)
-            block(place: p.place, amount: m.num(p.gap), word: word)
+            block(place: p.place, amount: m.num(p.gap), word: word, k: k)
                 .frame(height: risen ? blkH : blkH * 0.1, alignment: .top)
                 .clipped()
-                .padding(.top, 10)
+                .padding(.top, 10 * k)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(aria)
@@ -405,18 +419,18 @@ struct MonthJarBestCard: View {
     }
 
     /// ".blk": 18pt top corners, the gap (36 / 24pt) and the word (12pt).
-    private func block(place: Int, amount: String, word: String) -> some View {
+    private func block(place: Int, amount: String, word: String, k: CGFloat) -> some View {
         let win: Bool = place == 1
         let colors: [Color] = place == 1 ? [Color(hex: 0xFFF0B4), Color(hex: 0xEBC04E)]
             : (place == 2 ? [Color(hex: 0xF4FAF7), Color(hex: 0xB9CBC4)] : [Color(hex: 0xFBE0CC), Color(hex: 0xD9A27C)])
-        let size: CGFloat = win ? 36 : 24
-        return VStack(spacing: 5) {
+        let size: CGFloat = (win ? 36 : 24) * max(0.6, k)
+        return VStack(spacing: 5 * k) {
             Text(amount).font(.geist(size, .semibold)).tracking(em: -0.02, size: size)
                 .lineLimit(1).minimumScaleFactor(0.5)
             Text(word).font(.geist(12, .medium)).opacity(0.75)
         }
         .foregroundStyle(MonthJarCardInk.ink)
-        .padding(.top, 14).padding(.horizontal, 4)
+        .padding(.top, 14 * k).padding(.horizontal, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background {
             UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 0, bottomTrailingRadius: 0,
@@ -429,17 +443,32 @@ struct MonthJarBestCard: View {
 
     /// Month27DuoEarly's card 2: the jars as they are, 3 across, "Who will it be?" and "The race
     /// starts on day 8".
+    /// The jars shrink to leave room for the words in the height given (never past the
+    /// board's size, so the open Duo is unchanged).
     private var waiting: some View {
         let z = sizes
         let m = money
         let shown: [MonthJarStat] = Array(jar.jars.prefix(6))
-        return VStack(spacing: 0) {
+        let rows: Int = (shown.count + 2) / 3
+        return GeometryReader { g in
+            // Words: 26 + "Who will it be?" (~37) + 8 + the line (~20) + 26; the grid's 14 on top.
+            let words: CGFloat = 26 + 37 + 8 + 20 + 26 + 14
+            let gaps: CGFloat = CGFloat(max(0, rows - 1)) * 22
+            let room: CGFloat = (g.size.height - words - gaps) / CGFloat(max(1, rows))
+            let jarH: CGFloat = max(56, min(z.wait, room))
+            waitingBody(shown, jarH: jarH, m)
+                .frame(width: g.size.width, height: g.size.height, alignment: .top)
+        }
+    }
+
+    private func waitingBody(_ shown: [MonthJarStat], jarH: CGFloat, _ m: Money) -> some View {
+        VStack(spacing: 0) {
             if !shown.isEmpty {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 3), spacing: 22) {
                     ForEach(shown) { s in
-                        MJGlass(level: mjLeft(s), emoji: s.emoji)
+                        MJGlass(level: mjLeft(s), emoji: s.emoji, emojiSize: jarH < 100 ? 24 : 30)
                             .frame(maxWidth: 118)
-                            .frame(height: z.wait)
+                            .frame(height: jarH)
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(s.name + ", " + (s.inside ? m.f(s.left) + " left" : m.f(s.over) + " over"))
                     }
@@ -755,20 +784,45 @@ private struct MJTokenView: View {
     }
 }
 
+/// The tokens' sizes for a width: how many across, each token's side, the gaps and the height.
+private struct MJTokenPlan {
+    let perRow: Int
+    let side: CGFloat
+    let gapX: CGFloat
+    let gapY: CGFloat
+    let rows: Int
+
+    var height: CGFloat { CGFloat(rows) * side + CGFloat(max(0, rows - 1)) * gapY }
+
+    /// At full size (nil: no tokens, or too many to draw).
+    static func make(count: Int, base: CGFloat, gapY: CGFloat, width: CGFloat) -> MJTokenPlan? {
+        guard let l = mjTokenLayout(count) else { return nil }
+        let k: CGFloat = l.scale
+        let gx: CGFloat = 14 * max(0.6, k)
+        let gy: CGFloat = gapY * max(0.6, k)
+        let per: CGFloat = CGFloat(l.perRow)
+        let room: CGFloat = (width - gx * (per - 1)) / per
+        let side: CGFloat = max(24, min(base * k, room))
+        let rows: Int = (count + l.perRow - 1) / l.perRow
+        return MJTokenPlan(perRow: l.perRow, side: side, gapX: gx, gapY: gy, rows: rows)
+    }
+
+    /// Shrunk by `f` (to fit a height).
+    func scaled(_ f: CGFloat) -> MJTokenPlan {
+        MJTokenPlan(perRow: perRow, side: max(24, side * f), gapX: gapX * f, gapY: gapY * f, rows: rows)
+    }
+}
+
 private struct MJTokens: View {
     var tokens: [MJToken]
     var emoji: String
-    var base: CGFloat
-    var gapY: CGFloat
+    var plan: MJTokenPlan
 
     var body: some View {
-        if let l = mjTokenLayout(tokens.count) {
-            let k: CGFloat = l.scale
-            MJTokenFlow(perRow: l.perRow, maxSize: base * k, gapX: 14 * max(0.6, k), gapY: gapY * max(0.6, k)) {
-                ForEach(tokens) { t in MJTokenView(token: t, emoji: emoji) }
-            }
-            .frame(maxWidth: .infinity)
+        MJTokenFlow(perRow: plan.perRow, maxSize: plan.side, gapX: plan.gapX, gapY: plan.gapY) {
+            ForEach(tokens) { t in MJTokenView(token: t, emoji: emoji) }
         }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -811,7 +865,8 @@ private struct MJBeforeAfter: View {
 
     private func side(level: Double, over: Bool, text: String, emoji: String) -> some View {
         VStack(spacing: 0) {
-            MJGlass(level: over ? 0 : level, emoji: emoji, edge: over ? .over : .plain)
+            MJGlass(level: over ? 0 : level, emoji: emoji, emojiSize: min(30, height * 0.3),
+                    emojiBottom: min(14, height * 0.12), edge: over ? .over : .plain)
                 .frame(width: width, height: height)
             Text(text).font(.geist(17, .semibold)).foregroundStyle(over ? MonthJarCardInk.over : Tok.text)
                 .lineLimit(1).minimumScaleFactor(0.7)
@@ -851,6 +906,17 @@ struct MonthJarTryCard: View {
 
     /// The times as tokens, the ones that fit lit, the first that doesn't dashed with what it
     /// cost; "5 → 4"; "One less, and it fits"; folded and upright the jar before and after.
+    /// How much to shrink the tokens, the figure and the jars (1 on the open Duo) so they fit
+    /// `height`: `fixed` is what doesn't shrink (the lines of text), `full` what does at full size.
+    private func fit(height: CGFloat, fixed: CGFloat, full: CGFloat) -> CGFloat {
+        if wide { return 1 }
+        let room: CGFloat = height - fixed
+        return max(0.35, min(1, room / max(1, full)))
+    }
+
+    /// The figure's height at full size: 76 × 0.9 and its 18 + 6.
+    private static let figureH: CGFloat = 76 * 0.9 + 24
+
     private func finished(_ t: MonthJarTry) -> some View {
         let z = sizes
         let m = money
@@ -860,24 +926,36 @@ struct MonthJarTryCard: View {
         }
         let line: String = (t.fewer == 1 ? "One less" : "\(t.fewer) less") + ", and it fits"
         let aria: String = "\(t.stat.name), \(mjTimes(t.count)). \(aim) would have fit, \(m.f(t.saving)) less"
-        return VStack(spacing: 0) {
-            Spacer(minLength: 0)
+        let showBA: Bool = !wide
+        return GeometryReader { g in
+            let plan: MJTokenPlan? = MJTokenPlan.make(count: tokens.count, base: z.token, gapY: z.tokenGapY, width: g.size.width)
+            let tokH: CGFloat = plan.map { $0.height + 6 } ?? 0
+            let baFull: CGFloat = showBA ? z.baH : 0
+            // The try line (~22) and the jars' labels (9 + ~22 + 8) and the gap above them.
+            let baText: CGFloat = showBA ? 39 + (compact ? 6 : 12) : 0
+            let fixed: CGFloat = 22 + baText + 8
+            let f: CGFloat = fit(height: g.size.height, fixed: fixed, full: tokH + MonthJarTryCard.figureH + baFull)
             VStack(spacing: 0) {
-                MJTokens(tokens: tokens, emoji: t.stat.emoji, base: z.token, gapY: z.tokenGapY)
-                    .padding(.top, 6)
-                bigLine(lead: "\(t.count)", tail: "\(aim)", live: false)
+                Spacer(minLength: 0)
+                VStack(spacing: 0) {
+                    if let p = plan {
+                        MJTokens(tokens: tokens, emoji: t.stat.emoji, plan: p.scaled(f))
+                            .padding(.top, 6 * f)
+                    }
+                    bigLine(lead: "\(t.count)", tail: "\(aim)", live: false, f: f)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(aria)
+                Text(line).font(.geist(17, .medium)).foregroundStyle(Tok.text)
+                    .multilineTextAlignment(.center)
+                Spacer(minLength: 0)
+                if showBA {
+                    MJBeforeAfter(pick: t, width: z.baW * max(0.6, f), height: z.baH * f, money: m)
+                        .padding(.top, compact ? 6 : 12)
+                }
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(aria)
-            Text(line).font(.geist(17, .medium)).foregroundStyle(Tok.text)
-                .multilineTextAlignment(.center)
-            Spacer(minLength: 0)
-            if !wide {
-                MJBeforeAfter(pick: t, width: z.baW, height: z.baH, money: m)
-                    .padding(.top, compact ? 6 : 12)
-            }
+            .frame(width: g.size.width, height: g.size.height)
         }
-        .frame(maxWidth: .infinity)
     }
 
     /// The idea's tokens (used ones lit with ✓, the rest to do), "1 of 4", "3 left, 20 days to go".
@@ -889,20 +967,27 @@ struct MonthJarTryCard: View {
             if k < i.aim { return MJToken(id: k, kind: .todo, tag: nil) }
             return MJToken(id: k, kind: .extra, tag: nil)
         }
-        return VStack(spacing: 0) {
-            Spacer(minLength: 0)
+        return GeometryReader { g in
+            let plan: MJTokenPlan? = MJTokenPlan.make(count: tokens.count, base: z.token, gapY: z.tokenGapY, width: g.size.width)
+            let tokH: CGFloat = plan.map { $0.height + 6 } ?? 0
+            let f: CGFloat = fit(height: g.size.height, fixed: 22 + 8, full: tokH + MonthJarTryCard.figureH)
             VStack(spacing: 0) {
-                MJTokens(tokens: tokens, emoji: i.emoji, base: z.token, gapY: z.tokenGapY)
-                    .padding(.top, 6)
-                bigLine(lead: "\(i.used)", tail: "of \(i.aim)", live: true)
+                Spacer(minLength: 0)
+                VStack(spacing: 0) {
+                    if let p = plan {
+                        MJTokens(tokens: tokens, emoji: i.emoji, plan: p.scaled(f))
+                            .padding(.top, 6 * f)
+                    }
+                    bigLine(lead: "\(i.used)", tail: "of \(i.aim)", live: true, f: f)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(i.name): \(i.used) of \(i.aim) used")
+                Text(MonthJarTryCard.liveLine(i)).font(.geist(17, .medium)).foregroundStyle(Tok.text)
+                    .multilineTextAlignment(.center)
+                Spacer(minLength: 0)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(i.name): \(i.used) of \(i.aim) used")
-            Text(MonthJarTryCard.liveLine(i)).font(.geist(17, .medium)).foregroundStyle(Tok.text)
-                .multilineTextAlignment(.center)
-            Spacer(minLength: 0)
+            .frame(width: g.size.width, height: g.size.height)
         }
-        .frame(maxWidth: .infinity)
     }
 
     /// "3 left, 20 days to go" (or "All used" / "1 over").
@@ -913,25 +998,28 @@ struct MonthJarTryCard: View {
         return "\(i.left) left, \(days)"
     }
 
-    /// ".f54": the big figures (76/600, −0.05em): "5 → 4", or live "1 of 4" (the tail 40pt, soft).
-    private func bigLine(lead: String, tail: String, live: Bool) -> some View {
-        HStack(alignment: .center, spacing: 16) {
+    /// ".f54": the big figures (76/600, −0.05em): "5 → 4", or live "1 of 4" (the tail 40pt, soft);
+    /// `f` shrinks it to fit (1 at the board's size).
+    private func bigLine(lead: String, tail: String, live: Bool, f: CGFloat) -> some View {
+        let big: CGFloat = 76 * f
+        let small: CGFloat = 40 * f
+        return HStack(alignment: .center, spacing: 16 * f) {
             if live {
                 Text(lead).foregroundStyle(Tok.text)
-                Text(tail).font(.geist(40, .semibold)).tracking(em: -0.03, size: 40)
+                Text(tail).font(.geist(small, .semibold)).tracking(em: -0.03, size: small)
                     .foregroundStyle(MonthJarCardInk.soft)
             } else {
                 Text(lead).foregroundStyle(MonthJarCardInk.soft)
-                MJArrow().stroke(MonthJarCardInk.token, style: StrokeStyle(lineWidth: 4 * 34 / 24, lineCap: .round, lineJoin: .round))
-                    .frame(width: 56, height: 34)
+                MJArrow().stroke(MonthJarCardInk.token, style: StrokeStyle(lineWidth: 4 * 34 / 24 * f, lineCap: .round, lineJoin: .round))
+                    .frame(width: 56 * f, height: 34 * f)
                 Text(tail).foregroundStyle(Tok.text)
             }
         }
-        .font(.geist(76, .semibold)).tracking(em: -0.05, size: 76)
+        .font(.geist(big, .semibold)).tracking(em: -0.05, size: big)
         .monospacedDigit()
         .lineLimit(1).minimumScaleFactor(0.5)
-        .lineBox(0.9, size: 76)
-        .padding(.top, 18).padding(.bottom, 6)
+        .lineBox(0.9, size: big)
+        .padding(.top, 18 * f).padding(.bottom, 6 * f)
     }
 }
 

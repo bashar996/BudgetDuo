@@ -3116,7 +3116,7 @@ fileprivate struct BudTryDots: View {
 
     /// The try saved for this budget month on this category: how many times, and used so far.
     static func counts(_ L: Ledger, cat: String) -> (aim: Int, used: Int)? {
-        guard let t = L.household.jarTry?[L.ym], t.cat == cat, t.aim > 0 else { return nil }
+        guard let t = L.household.jarTry?[L.ym], t.cat == cat, t.aim >= 0 else { return nil }
         let used: Int = L.monthExpenses.filter { (x: Tx) -> Bool in
             x.cat == cat && x.billId == nil && x.debtId == nil && x.amt > 0 && x.date <= L.todayIso
         }.count
@@ -3125,14 +3125,19 @@ fileprivate struct BudTryDots: View {
 
     /// "Trying 4 times this month, 1 used".
     static func aria(_ aim: Int, _ used: Int) -> String {
-        "Trying \(aim == 1 ? "1 time" : "\(aim) times") this month, \(used) used"
+        aim == 0 ? "Trying not to use it this month, \(used) used"
+            : "Trying \(aim == 1 ? "1 time" : "\(aim) times") this month, \(used) used"
     }
 
     var body: some View {
         let over: Bool = used > aim
         let ink: Color = over ? Tok.hot : Color.dyn(0xF3C86B, 0xA66A00)
         Group {
-            if aim <= 10 {
+            if aim == 0 {
+                // "Not at all this month": no dots to fill, so the count says it.
+                Text(used == 0 ? "None yet" : "\(used) of 0").font(.geist(12, .medium)).foregroundStyle(ink)
+                    .lineLimit(1)
+            } else if aim <= 10 {
                 HStack(spacing: 4) {
                     ForEach(0..<aim, id: \.self) { i in
                         Circle()

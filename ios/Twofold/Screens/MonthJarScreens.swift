@@ -594,10 +594,9 @@ private struct MonthJarFigure: View {
         .accessibilityHidden(true)
     }
 
-    /// Last month's line (live: up to the same day), hidden while a layer is picked and in a
-    /// live month's first two days.
+    /// Last month's line (live: up to the same day), hidden while a layer is picked.
     private var ghostY: CGFloat? {
-        guard let c = jar.compare, c > 0.005, sel == nil, !jar.live || jar.day > 2 else { return nil }
+        guard let c = jar.compare, c > 0.005, sel == nil else { return nil }
         let y: CGFloat = MonthJarGeo.bottom - CGFloat(c / max(1, scale) * MonthJarGeo.fill)
         return max(MonthJarGeo.ghostTop, y)
     }
@@ -608,17 +607,18 @@ private struct MonthJarFigure: View {
 
     // MARK: Chips and wires
 
-    /// The chips' spacing (50 in the board's box, never under 46 pt), their height (44) and the
-    /// lowest chip's centre (422).
+    /// The chips' spacing (50 in the board's box, 46 pt when there's room, never under 44), their
+    /// height (always 44) and the lowest chip's centre (422). When crowded the column starts
+    /// higher, into the room over the jar, rather than the chips getting smaller.
     private func chipRows(_ n: Int) -> (gap: CGFloat, height: CGFloat, bottom: CGFloat) {
         let bottom: CGFloat = 422 * k
         var gap: CGFloat = max(50 * k, 46)
         if n > 1 {
             let room: CGFloat = bottom - 22
             let need: CGFloat = CGFloat(n - 1) * gap
-            if need > room { gap = max(30, room / CGFloat(n - 1)) }
+            if need > room { gap = max(44, room / CGFloat(n - 1)) }
         }
-        return (gap, min(44, gap - 2), bottom)
+        return (gap, 44, bottom)
     }
 
     private func chipY(_ r: Int, _ n: Int) -> CGFloat {
@@ -685,10 +685,11 @@ private struct MonthJarFigure: View {
             .frame(width: width, height: height)
             .background(Capsule().fill(on ? MonthJarInk.line : MonthJarInk.faint))
             .overlay(Capsule().strokeBorder(on ? Tok.text : Color.clear, lineWidth: 1.5))
-            .contentShape(Capsule())
+            // A full 44 pt target, not just the capsule.
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(scale: 0.95, animation: Motion.bounce))
-        .frame(minHeight: 44)
         .accessibilityLabel("\(b.name), \(money.f(b.amount))")
         .accessibilityHint(on ? "Shows the whole month again" : "Shows this layer")
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
