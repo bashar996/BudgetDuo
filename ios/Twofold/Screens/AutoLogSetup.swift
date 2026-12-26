@@ -175,6 +175,7 @@ struct AutoLogSetupView: View {
                           isOn: Binding<Bool>(get: { askMissing }, set: { (v: Bool) in setAskMissing(v) }), first: true)
                     .padding(.horizontal, 6)
             }
+            justInLink
         }
         .animation(Motion.pick(reduce, Motion.quick), value: current)
         .animation(Motion.pick(reduce, Motion.quick), value: kind)
@@ -389,6 +390,25 @@ struct AutoLogSetupView: View {
         guard ok else { return }
         finished.remove(kind.rawValue)
         AutoSetup.setSetUp(kind, false)
+    }
+
+    // MARK: Just in (design fix 31)
+
+    /// Just in, from here too: Today shows its card only when something needs an answer, so on
+    /// a quiet day this is the way in. Back returns here.
+    private var justInLink: some View {
+        // Read so the note follows a tap whose 2 minutes are up (`AutoInbox.touch`).
+        let _: Int = AutoInbox.shared.tick
+        let asks: Int = JustIn.asks(store, AutoInbox.shared, now: Date()).count
+        let logged: Int = store.ledger().map { (L: Ledger) -> Int in JustIn.autoToday(L).count } ?? 0
+        var parts: [String] = []
+        if asks > 0 { parts.append(asks == 1 ? "1 to answer" : "\(asks) to answer") }
+        if logged > 0 { parts.append(logged == 1 ? "1 logged itself today" : "\(logged) logged themselves today") }
+        let sub: String = parts.isEmpty ? "What logged itself, and anything it asks" : parts.joined(separator: " · ")
+        return MpItemCard(icon: "📥", title: "Just in", sub: sub) {
+            withAnimation(Motion.pick(reduce)) { router.open(.justIn) }
+        }
+        .accessibilityHint("Opens Just in: what logged itself, and anything it asks")
     }
 
     // MARK: Open Shortcuts (Fix28Set)
