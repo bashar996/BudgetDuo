@@ -1,11 +1,37 @@
 import SwiftUI
 
-/// Budget › Extra to debt (Fix28Extra): "Extra each month", − the amount (58pt) +, in steps of
+/// Budget › Extra to debt (Fix28Extra) as its own page, opened from Budget (its "Extra to debt"
+/// line under Debt payments, and the link on the Debt payments page), with one Back.
+/// - Open Duo: Budget's two panes, the list on the left with Extra to debt picked and this on
+///   the right (`BudgetView` with `extraKey`), as the board draws it.
+/// - Folded and upright: one column, "BUDGET" over "Extra to debt" (`ItemPage`); Back is the
+///   rail's when folded and beside the title upright, and returns to Budget.
+@MainActor
+struct ExtraToDebtPage: View {
+    @Environment(HouseholdStore.self) private var store
+    @Environment(Router.self) private var router
+    @Environment(\.halfPane) private var halfPane
+
+    var body: some View {
+        if router.isWide && !halfPane {
+            BudgetView(item: BudgetView.extraKey)
+        } else if let L = store.ledger() {
+            let buffer: Double = BudgetView.billBuffer(L)
+            ItemPage(cap: "Budget", title: "Extra to debt") {
+                ExtraToDebtCard(ledger: L, buffer: buffer)
+            }
+        }
+    }
+}
+
+/// Extra to debt's content (Fix28Extra): "Extra each month", − the amount (58pt) +, in steps of
 /// 250; the race: a track from now to the normal end (🏁), filled to the faster end with the bolt
 /// on it and the years under it, so each + or − moves the bolt (`ExtraRace`); "⚡ Faster" and
 /// "🏁 Normal end" under it, from the same plans as Debts; then months sooner, less interest and
 /// what's left in the bill buffer; "See the payoff timeline". Every number comes from the saved
-/// extra, so a step saves it and they all follow.
+/// extra, so a step saves it (`store.setExtra`) and they all follow. VoiceOver: the stepper is one
+/// adjustable element (swipe up or down for 250 more or less); each date, each tile and the race
+/// have their own labels. Reduce Motion: the bolt and the numbers jump instead of gliding.
 @MainActor
 struct ExtraToDebtCard: View {
     let ledger: Ledger
@@ -30,11 +56,13 @@ struct ExtraToDebtCard: View {
             : (race.normalEnds && race.fasterEnds
                 ? "Faster ends \(fText), \(race.monthsSooner) \(soonerWord) than the normal end, \(nText)"
                 : "Faster ends \(fText). Normal end \(nText)")
+        let bufferAria: String = buffer < 0
+            ? "\(m.f(-buffer)) short in the bill buffer"
+            : "\(m.f(buffer)) left in the bill buffer"
+        let interestAria: String = "\(m.f(race.interestSaved)) less interest"
         VStack(alignment: .leading, spacing: 0) {
             VStack(spacing: 0) {
-                // The board's "Extra each month" sits under the page title "Extra to debt"; here the
-                // card sits on Debt payments, so the caption names it.
-                Cap("Extra to debt each month")
+                Cap("Extra each month")
                 stepper(extra, m)
                     .padding(.top, 14).padding(.bottom, 4)
                 if !none {
@@ -46,19 +74,20 @@ struct ExtraToDebtCard: View {
                         .accessibilityAddTraits(.isImage)
                 }
                 HStack(alignment: .top, spacing: 12) {
-                    date("⚡ Faster", fText, color: race.fasterEnds || none ? PayoffLook.fast : Tok.hot)
-                    date("🏁 Normal end", nText, color: race.normalEnds || none ? Tok.text : Tok.hot)
+                    date("⚡ Faster", fText, color: race.fasterEnds || none ? PayoffLook.fast : Tok.hot,
+                         aria: "Faster end, \(fText)")
+                    date("🏁 Normal end", nText, color: race.normalEnds || none ? Tok.text : Tok.hot,
+                         aria: "Normal end, \(nText)")
                 }
                 .padding(.horizontal, 4).padding(.top, 14)
-                .accessibilityElement(children: .combine)
             }
             .padding(18)
             .frame(maxWidth: .infinity)
             .glassCard(padding: 0, radius: 34)
             HStack(alignment: .top, spacing: 10) {
-                tile(String(race.monthsSooner), soonerWord)
-                tile(m.num(race.interestSaved), "less interest")
-                tile(m.num(buffer), "left in the buffer", hot: buffer < 0)
+                tile(String(race.monthsSooner), soonerWord, aria: "\(race.monthsSooner) \(soonerWord)")
+                tile(m.num(race.interestSaved), "less interest", aria: interestAria)
+                tile(m.num(buffer), "left in the buffer", hot: buffer < 0, aria: bufferAria)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 14)
@@ -69,29 +98,45 @@ struct ExtraToDebtCard: View {
     }
 
     /// − 500 +: 56pt round glass buttons, the amount 58pt semibold (−0.05em; the board's slot is
-    /// 170, 120 here so it fits a folded phone, shrinking to fit), 18 apart.
+    /// 170, 120 here so it fits a folded phone, shrinking to fit), 18 apart. VoiceOver: one
+    /// adjustable element, "Extra to debt each month, AED 500", up for 250 more, down for less.
     private func stepper(_ extra: Double, _ m: Money) -> some View {
-        HStack(spacing: 18) {
-            RoundButton(icon: "minus", label: "\(m.num(ExtraToDebtCard.step)) less", size: 56) {
-                store.setExtra(max(0, extra - ExtraToDebtCard.step))
-            }
+        let step: Double = ExtraToDebtCard.step
+        return HStack(spacing: 18) {
+            RoundButton(icon: "minus", label: "\(m.num(step)) less", size: 56) { less(extra) }
             Text(m.num(extra)).font(.geist(58, .semibold)).tracking(em: -0.05, size: 58)
                 .foregroundStyle(Tok.text)
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .contentTransition(.numericText())
                 .animation(Motion.pick(reduce, Motion.quick), value: extra)
                 .frame(minWidth: 120)
-                .accessibilityLabel("Extra each month, \(m.f(extra))")
-                .accessibilityAddTraits(.updatesFrequently)
-            RoundButton(icon: "plus", label: "\(m.num(ExtraToDebtCard.step)) more", size: 56) {
-                store.setExtra(extra + ExtraToDebtCard.step)
-            }
+            RoundButton(icon: "plus", label: "\(m.num(step)) more", size: 56) { more(extra) }
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Extra to debt each month")
+        .accessibilityValue(m.f(extra))
+        .accessibilityHint("Changes by \(m.num(step)). The debt-free dates and the buffer follow.")
+        .accessibilityAdjustableAction { dir in
+            switch dir {
+            case .increment: more(extra)
+            case .decrement: less(extra)
+            @unknown default: break
+            }
+        }
     }
 
-    /// A date (".ds"): its label (13, grey) over the month (22/600, 4 under).
-    private func date(_ label: String, _ value: String, color: Color) -> some View {
+    private func more(_ extra: Double) {
+        store.setExtra(extra + ExtraToDebtCard.step)
+    }
+
+    private func less(_ extra: Double) {
+        guard extra > 0 else { return }
+        store.setExtra(max(0, extra - ExtraToDebtCard.step))
+    }
+
+    /// A date (".ds"): its label (13, grey) over the month (22/600, 4 under); read out as `aria`.
+    private func date(_ label: String, _ value: String, color: Color, aria: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.geist(13)).foregroundStyle(Tok.sub).lineLimit(1)
             Text(value).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22).foregroundStyle(color)
@@ -99,10 +144,13 @@ struct ExtraToDebtCard: View {
                 .contentTransition(.numericText())
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
     }
 
-    /// A tile (".sv div": 20 corners, 12 × 14): the number (22/600) over its words (12, grey).
-    private func tile(_ value: String, _ words: String, hot: Bool = false) -> some View {
+    /// A tile (".sv div": 20 corners, 12 × 14): the number (22/600) over its words (12, grey);
+    /// read out as `aria`.
+    private func tile(_ value: String, _ words: String, hot: Bool = false, aria: String) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(value).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
                 .foregroundStyle(hot ? Tok.hot : Tok.text)
@@ -115,7 +163,8 @@ struct ExtraToDebtCard: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(ExtraInk.well))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(ExtraInk.edge, lineWidth: 1))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
     }
 }
 

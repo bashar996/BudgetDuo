@@ -584,7 +584,8 @@ struct SyncIssueLine: View {
     private var conflict: Bool {
         let onBudget: Bool = router.tab == .budget && router.path.allSatisfy { r in
             if case .budgetItem = r { return true }
-            return false
+            // Extra to debt on the open Duo is Budget's two panes, with the pick-one card.
+            return r == .extraDebt
         }
         return !store.limitConflicts.isEmpty && !onBudget
     }

@@ -43,8 +43,9 @@ import SwiftUI
 //   into the weeks after it (`Blend.plan`). Those categories keep their own month jars too.
 // - Bills: this budget month's bills as a checklist (tap the circle to mark paid or not paid),
 //   plus one "Debt payments" line for what the payoff plan pays each month (loan installments,
-//   card minimums, the extra to debt). Loans pay with hold to pay and cards through the keypad,
-//   so that line's circle opens its details instead of paying in one tap.
+//   card minimums) and "Extra to debt" under it (Fix28Extra: its own page, `ExtraToDebtPage`;
+//   the bills' totals still count it with the debt line). Loans pay with hold to pay and cards
+//   through the keypad, so that line's circle opens its details instead of paying in one tap.
 // - Bill buffer: income − bills & debt − pots' monthly amounts − pocket money − the other jars
 //   − the rent jar's share each month.
 // - The rent jar (Rent25): a jar of its own after the weekly jar, for rent paid by cheque every
@@ -66,16 +67,20 @@ import SwiftUI
 /// What a week that went over or under does to the rest (kept on this phone).
 fileprivate enum BlendMode: String { case spread, next }
 
-/// What's picked: the month card, the weekly jar, a category's jar, a bill or the debt
-/// payments line.
+/// What's picked: the month card, the weekly jar, a category's jar, a bill, the debt
+/// payments line or the extra to debt (Fix28Extra).
 fileprivate enum BlendSel: Hashable {
     case month
     case week
     case jar(String)
     case bill(String)
     case debt
+    /// Extra to debt: beside the list on the open Duo; folded and upright it opens as its own
+    /// page (`Route.extraDebt`, `ExtraToDebtPage`), not as a `Route.budgetItem`.
+    case extra
 
-    /// `Route.budgetItem`'s value: "month", "week", "jar:<category id>", "bill:<bill id>", "debt".
+    /// `Route.budgetItem`'s value: "month", "week", "jar:<category id>", "bill:<bill id>", "debt"
+    /// ("extra" only for `ExtraToDebtPage`'s open Duo split).
     var key: String {
         switch self {
         case .month: return "month"
@@ -83,8 +88,12 @@ fileprivate enum BlendSel: Hashable {
         case .jar(let id): return "jar:" + id
         case .bill(let id): return "bill:" + id
         case .debt: return "debt"
+        case .extra: return BlendSel.extraKey
         }
     }
+
+    /// `.extra`'s key.
+    static let extraKey = "extra"
 
     /// From `Route.budgetItem`'s value (nil: not one of them).
     init?(key: String) {
@@ -94,6 +103,8 @@ fileprivate enum BlendSel: Hashable {
             self = .week
         } else if key == "debt" {
             self = .debt
+        } else if key == BlendSel.extraKey {
+            self = .extra
         } else if key.hasPrefix("jar:") {
             self = .jar(String(key.dropFirst(4)))
         } else if key.hasPrefix("bill:") {
@@ -245,7 +256,9 @@ fileprivate struct BudDebtPay: Identifiable {
 fileprivate struct BudDebt {
     let parts: [BudDebtPay]
     let extra: Double
-    var amount: Double { parts.reduce(0) { $0 + $1.amount } + extra }
+    var amount: Double { payments + extra }
+    /// The loans' and cards' payments without the extra (Fix28Extra: the extra is its own line).
+    var payments: Double { parts.reduce(0) { $0 + $1.amount } }
     /// Every loan and card has its payment logged this month.
     var paid: Bool { !parts.isEmpty && parts.allSatisfy(\.paid) }
     /// The first date still to pay.
@@ -534,6 +547,7 @@ fileprivate struct Blend {
         case .jar(let id): return jars.contains { $0.id == id }
         case .bill(let id): return bills.contains { $0.id == id }
         case .debt: return debt != nil
+        case .extra: return debt != nil
         }
     }
 
@@ -664,7 +678,9 @@ enum BudgetPayday {
 ///   amount typed on the keypad while it's still to pay (Fix28Real: tap the figure, or this
 ///   month's amount when it changes each month), its payments, Edit bill, All bills;
 /// - debt payments: each loan (hold to pay) and card (Pay: in full, minimum, other on the
-///   keypad), the extra to debt with the debt-free date, Open payoff plan (Debts under More);
+///   keypad), a link to Extra to debt (Fix28Extra) with both debt-free dates, See the payoff
+///   timeline;
+/// - extra to debt (open Duo only; folded and upright it's `ExtraToDebtPage`): the bolt;
 /// - the month: where the money goes (income opens your pay; the bill buffer), Left to assign
 ///   with the 50/30/20 check, where what's left goes at month end (rollover / savings),
 ///   pocket money, savings pots, every category with its limit (search and filters when there
@@ -764,10 +780,12 @@ struct BudgetView: View {
         return .month
     }
 
-    /// Open Duo: shows it on the right. Folded and upright: opens it as its own page.
+    /// Open Duo: shows it on the right. Folded and upright: opens it as its own page (the extra
+    /// to debt: `Route.extraDebt`).
     private func pick(_ s: BlendSel) {
         guard wide else {
-            withAnimation(Motion.pick(reduce)) { router.open(.budgetItem(s.key)) }
+            let r: Route = s == .extra ? .extraDebt : .budgetItem(s.key)
+            withAnimation(Motion.pick(reduce)) { router.open(r) }
             return
         }
         withAnimation(Motion.pick(reduce, Motion.quick)) {
@@ -866,6 +884,7 @@ struct BudgetView: View {
         case .month: return "Month"
         case .week, .jar: return "Jar"
         case .bill, .debt: return "Bill"
+        case .extra: return "Budget"
         }
     }
 
@@ -876,6 +895,7 @@ struct BudgetView: View {
         case .jar(let id): return B.jars.first { $0.id == id }?.name ?? "Budget"
         case .bill(let id): return B.bills.first { $0.id == id }?.row.bill.name ?? "Bill"
         case .debt: return "Debt payments"
+        case .extra: return "Extra to debt"
         }
     }
 
@@ -1040,7 +1060,13 @@ struct BudgetView: View {
                 ForEach(Array(B.items.enumerated()), id: \.element.id) { i, item in
                     switch item {
                     case .bill(let b): billRow(L, B, b, first: i == 0)
-                    case .debt(let d): debtRow(L, B, d, first: i == 0)
+                    case .debt(let d):
+                        // Fix28Extra: Debt payments (the loans and cards), then Extra to debt as
+                        // its own line under it. With no loan or card left, only the extra.
+                        VStack(spacing: 0) {
+                            if !d.parts.isEmpty { debtRow(L, B, d, first: i == 0) }
+                            extraRow(L, B, d, first: i == 0 && d.parts.isEmpty)
+                        }
                     }
                 }
             }
@@ -1092,7 +1118,19 @@ struct BudgetView: View {
     private func debtLine(_ L: Ledger, _ d: BudDebt) -> String {
         if d.paid { return "Paid this month · payoff plan" }
         let when: String = d.due.map { dueLower(L, $0) } ?? "each month"
-        return L.money.f(d.amount) + " · " + when + " · payoff plan"
+        return L.money.f(d.payments) + " · " + when + " · payoff plan"
+    }
+
+    /// Extra to debt's line: "Each month · ⚡ debt-free Jul 2029" ("Each month" with no debts).
+    private func extraLine(_ L: Ledger) -> String {
+        if L.allDebts.isEmpty { return "Each month" }
+        return "Each month · ⚡ debt-free " + L.debtFreeFasterLabel
+    }
+
+    /// An extra payment is logged this budget month (as Money ahead counts it).
+    private func extraPaid(_ L: Ledger) -> Bool {
+        let ym: String = L.calendarYm
+        return L.tx.contains { $0.debtPart == "extra" && $0.date.hasPrefix(ym) }
     }
 
     /// Paid: delete this month's payment entry (deleting it also marks the bill unpaid). Not
@@ -1173,7 +1211,7 @@ struct BudgetView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if d.paid {
-                        Text(L.money.f(d.amount)).font(.geist(16, .medium)).foregroundStyle(Tok.text)
+                        Text(L.money.f(d.payments)).font(.geist(16, .medium)).foregroundStyle(Tok.text)
                             .lineLimit(1).fixedSize()
                     }
                 }
@@ -1189,9 +1227,43 @@ struct BudgetView: View {
                 GlowButton("Pay", compact: true, full: true, height: 44, fontSize: 14, hPad: 14) { pick(.debt) }
                     .frame(minWidth: 96)
                     .fixedSize()
-                    .accessibilityLabel("Pay debt payments, \(L.money.f(d.amount))")
+                    .accessibilityLabel("Pay debt payments, \(L.money.f(d.payments))")
                     .accessibilityHint("Shows each loan and card payment")
             }
+        }
+        .padding(.vertical, 11)
+        .overlay(alignment: .top) { if !first { BudRule() } }
+    }
+
+    /// Extra to debt (Fix28Extra): its circle (ticked once an extra payment is logged this month,
+    /// never tapped), the name, "Each month · ⚡ debt-free Jul 2029" and the amount on the right.
+    /// It opens Extra to debt (beside the list on the open Duo, its own page otherwise).
+    private func extraRow(_ L: Ledger, _ B: Blend, _ d: BudDebt, first: Bool) -> some View {
+        let sub: String = extraLine(L)
+        let amount: String = L.money.f(d.extra)
+        let aria: String = "Extra to debt, \(amount) each month" + (L.allDebts.isEmpty ? "" : ", debt-free \(L.debtFreeFasterLabel)")
+        return HStack(spacing: 12) {
+            BudCheck(on: extraPaid(L), tappable: false) {}
+            Button { pick(.extra) } label: {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Extra to debt").font(.geist(16)).foregroundStyle(Tok.text).lineLimit(1)
+                        Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 2)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(amount).font(.geist(16, .medium)).foregroundStyle(Tok.text)
+                        .lineLimit(1).fixedSize()
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(aria)
+            .accessibilityHint("Change the extra and watch your debt-free date move")
+            .accessibilityAddTraits(on(.extra, B) ? .isSelected : [])
         }
         .padding(.vertical, 11)
         .overlay(alignment: .top) { if !first { BudRule() } }
@@ -1608,6 +1680,8 @@ struct BudgetView: View {
             if let b = B.bills.first(where: { $0.id == id }) { billDetails(L, B, b) } else { monthDetails(L, B) }
         case .debt:
             if let d = B.debt { debtDetails(L, B, d) } else { monthDetails(L, B) }
+        case .extra:
+            extraCard(L, B).rise(0)
         }
     }
 
@@ -2455,20 +2529,53 @@ struct BudgetView: View {
         let m = L.money
         card {
             Text("From your payoff plan").font(.geist(13)).foregroundStyle(Tok.sub2)
-            bigFigure(m.f(d.amount))
+            bigFigure(m.f(d.payments))
             Text(debtSub(L, d)).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(d.parts.enumerated()), id: \.element.id) { i, p in
                     debtPart(L, p, first: i == 0)
                 }
-                if d.extra > 0 {
-                    fact("Extra to debt", sub: "Paid with the bills", value: m.f(d.extra), first: d.parts.isEmpty)
-                }
             }
             .padding(.top, 10)
         }
         .rise(0)
-        extraCard(L, B).rise(1)
+        extraLink(L, d).rise(1)
+        // The old extra card's way to the timeline stays here too.
+        HStack(spacing: 8) {
+            pill("See the payoff timeline") { router.openPayoff() }
+        }
+    }
+
+    /// Fix28Extra: Extra to debt is its own page now; here, in place of its old card, a link to
+    /// it with the extra and both debt-free dates.
+    private func extraLink(_ L: Ledger, _ d: BudDebt) -> some View {
+        let m = L.money
+        let none: Bool = L.allDebts.isEmpty
+        let dates: String = none ? "Debt-free" : "⚡ Faster " + L.debtFreeFasterLabel + " · 🏁 Normal end " + L.debtFreeLabel
+        let aria: String = none ? "Extra to debt, \(m.f(d.extra)) each month"
+            : "Extra to debt, \(m.f(d.extra)) each month. Faster end \(L.debtFreeFasterLabel), normal end \(L.debtFreeLabel)"
+        return Button { pick(.extra) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Extra to debt").font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                    Text(m.f(d.extra) + " each month").font(.geist(13)).foregroundStyle(Tok.sub2)
+                        .contentTransition(.numericText())
+                    Text(dates).font(.geist(12)).foregroundStyle(Tok.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                LineGlyph(name: "chevron.right", size: 16, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
+            }
+            .padding(.vertical, 15).padding(.horizontal, 19)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background { BlendCardBackground(on: false) }
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint("Opens Extra to debt")
+        .accessibilityAddTraits(.isButton)
     }
 
     /// A loan (hold to pay its installment) or a card (Pay: in full, the minimum or another
@@ -2535,10 +2642,19 @@ struct BudgetView: View {
         }
     }
 
-    /// Extra to debt (Fix28Extra, `ExtraToDebtCard`): − / + in steps of 250 moves the bolt, both
-    /// debt-free dates under it, then months sooner, less interest and what's left in the buffer.
+    /// Extra to debt (Fix28Extra, `ExtraToDebtCard`) beside the list on the open Duo: − / + in
+    /// steps of 250 moves the bolt, both debt-free dates under it, then months sooner, less
+    /// interest and what's left in the buffer. Folded and upright it's `ExtraToDebtPage`.
     private func extraCard(_ L: Ledger, _ B: Blend) -> some View {
         ExtraToDebtCard(ledger: L, buffer: B.buffer)
+    }
+
+    /// `ExtraToDebtPage`'s key for this view (its open Duo split, Extra to debt picked).
+    static let extraKey: String = BlendSel.extraKey
+
+    /// Budget's bill buffer with the saved extra taken off (`Blend.buffer`), for `ExtraToDebtPage`.
+    static func billBuffer(_ L: Ledger) -> Double {
+        Blend(L, mode: .spread).buffer
     }
 
     private func stat(_ label: String, _ value: String, color: Color) -> some View {
