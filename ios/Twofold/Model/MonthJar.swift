@@ -55,7 +55,8 @@ struct JarTry: Codable, Equatable {
 
 /// A stone: one bill or loan's payments in the month.
 struct MonthJarStone: Equatable, Identifiable {
-    /// The bill or loan id ("rest" for the ones joined to the last stone).
+    /// The bill or loan id, "cat:<category id>" for a category in the bills jar (fix 29), or
+    /// "rest" for the ones joined to the last stone.
     var id: String
     var name: String
     var cat: String
