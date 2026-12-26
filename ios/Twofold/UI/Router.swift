@@ -23,6 +23,10 @@ enum Route: Hashable {
     /// place of the old Savings pots page, so it keeps its route.
     case pots
     case worth
+    /// Reports › Month in a jar (Month27*): one budget month's recap ("yyyy-MM") in four cards,
+    /// Where it went, Best jar, One thing to try and Your shelf. Opened from Reports' first card,
+    /// from Today's card in a new month's first days, and from the shelf.
+    case monthJar(String)
     /// Subscriptions (Sub8*): weekly, monthly and yearly charges, paid from one jar in Budget.
     case subs
     /// Export for planning (Exp9*): one Markdown file of debts, budget, bills, subscriptions
@@ -80,6 +84,7 @@ enum Route: Hashable {
         case .importStatement: return "Import a statement"
         case .accounts: return "Accounts"
         case .reports: return "Reports"
+        case .monthJar(let key): return "\(DateKit.monthName(key)) in a jar"
         case .us: return "Us two"
         case .settle: return "Settle up"
         case .settings: return "Settings"
@@ -114,6 +119,7 @@ enum Route: Hashable {
         switch self {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
+        case .monthJar: return nil
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
         case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .payday, .reminders, .justIn, .autoLog: return nil
         case .waitList: return nil

@@ -28,6 +28,8 @@ struct ReportsView: View {
                 Page(title: "Reports · \(L.monthName)", cap: "More", route: .reports, focused: true) {
                     headerButtons(L)
                 } content: {
+                    // Month in a jar (Month27RepDuo): first, the shelf beside the card.
+                    ReportsJarBlock(L: L, side: true).rise(0)
                     if L.tx.isEmpty {
                         emptyCard(L).rise(0)
                     } else if full {
@@ -47,6 +49,8 @@ struct ReportsView: View {
                 // Fold5MoreReports / Up5MoreReports: the month's total, where it went, and the
                 // footnote that opens the rest.
                 Page(title: "Reports", cap: "More", route: .reports, spacing: 0) {
+                    // Month in a jar (Month27RepUp / RepFold): first, the shelf under the card.
+                    ReportsJarBlock(L: L, bottom: 12).rise(0)
                     if L.tx.isEmpty {
                         emptyCard(L).rise(0)
                     } else {
@@ -481,6 +485,155 @@ struct ReportsRatioRow: Layout {
         let avail = max(0, total - spacing)
         let a = avail * ratio / (ratio + 1)
         return [a, avail - a] + Array(repeating: CGFloat(0), count: n - 2)
+    }
+}
+
+// MARK: - Month in a jar
+
+/// Reports' first card (Month27RepUp / RepFold / RepDuo and their Paper twins): the budget
+/// month's jar (lid off while it's live), "<Month> in a jar", what's gone in, "Day 12 of 31"
+/// (its dates once it's over) and a chevron; under it the earlier months on a shelf (up to 5, on
+/// the shelf's one scale, the latest finished one fresh and bold). Each opens its month
+/// (`Route.monthJar`). With no entries yet this month it shows the latest month that has a
+/// jar; with no jar at all, nothing. `side` (the open Duo's full page): the shelf beside the
+/// card instead of under it. `bottom`: space under it, only when it shows.
+struct ReportsJarBlock: View {
+    var L: Ledger
+    var side: Bool = false
+    var bottom: CGFloat = 0
+    @Environment(Router.self) private var router
+    @Environment(\.railShown) private var railShown
+    @Environment(\.halfPane) private var halfPane
+
+    private var wide: Bool { router.isWide && !halfPane }
+
+    var body: some View {
+        let shelf: [MonthJar] = MonthJarBuilder.shelf(household: L.household, tx: L.tx, today: L.todayIso)
+        if let lead = shelf.last {
+            let earlier: [MonthJar] = Array(shelf.dropLast().suffix(5))
+            let scale: Double = MonthJarBuilder.scale(shelf)
+            Group {
+                if side && wide {
+                    HStack(alignment: .bottom, spacing: 14) {
+                        card(lead, scale: scale)
+                            .frame(maxWidth: .infinity)
+                        if earlier.isEmpty {
+                            Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                        } else {
+                            shelfRow(earlier, scale: scale)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        card(lead, scale: scale)
+                        if !earlier.isEmpty {
+                            shelfRow(earlier, scale: scale)
+                                .padding(.top, 10).padding(.bottom, 2)
+                        }
+                    }
+                }
+            }
+            .padding(.bottom, bottom)
+        }
+    }
+
+    /// ".bigc": the jar (232 / 150 / 216 tall), 20 apart from the month (20/600), the total
+    /// (46/600) and the pill; the chevron at the right. 20 / 20 / 18 inside.
+    private func card(_ j: MonthJar, scale: Double) -> some View {
+        let m = L.money
+        let xl: CGFloat = wide ? 232 : (railShown ? 150 : 216)
+        let big: CGFloat = railShown ? 36 : 46
+        let when: String = j.live ? "day \(j.day) of \(j.days)" : j.period.rangeLabel
+        let total: String = m.f(j.total) + (j.live ? " so far" : "")
+        let aria: String = j.title + ", " + when + ", " + total
+        return Button { router.open(.monthJar(j.key)) } label: {
+            HStack(spacing: railShown ? 14 : 20) {
+                MonthJarMini(jar: j, scale: scale, height: xl)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(j.title).font(.geist(20, .semibold)).tracking(em: -0.02, size: 20)
+                        .foregroundStyle(Tok.text)
+                        .lineLimit(2).minimumScaleFactor(0.8)
+                    Text(m.num(j.total)).font(.geist(big, .semibold)).tracking(em: -0.03, size: big)
+                        .foregroundStyle(Tok.text)
+                        .lineLimit(1).minimumScaleFactor(0.5)
+                        .padding(.vertical, railShown ? 10 : 14)
+                    if j.live {
+                        RepSoFarPill(text: "Day \(j.day) of \(j.days)")
+                    } else {
+                        Text(j.period.rangeLabel).font(.geist(13)).foregroundStyle(Tok.sub)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                LineGlyph(name: "chevron.right", size: 20, weight: 2.2)
+                    .foregroundStyle(Tok.sub)
+            }
+            .padding(.top, 20).padding(.horizontal, railShown ? 16 : 20).padding(.bottom, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { GlassCardBackground() }
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint("Opens the month in a jar")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// ".stp": five across (8 apart), the shelf (10pt) under them, the months' short names
+    /// (13/500, soft; the latest finished month 600 in the text colour).
+    private func shelfRow(_ jars: [MonthJar], scale: Double) -> some View {
+        let h: CGFloat = (!wide && !railShown) ? 104 : 82
+        let latest: String = MonthJarBuilder.lastFinished(household: L.household, today: L.todayIso)
+        let cols: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .bottom), count: 5)
+        return VStack(spacing: 0) {
+            LazyVGrid(columns: cols, spacing: 0) {
+                ForEach(jars) { j in
+                    Button { router.open(.monthJar(j.key)) } label: {
+                        MonthJarMini(jar: j, scale: scale, height: h, fresh: j.key == latest)
+                            .frame(maxWidth: .infinity, minHeight: max(44, h), alignment: .bottom)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(j.name + ", " + L.money.f(j.total))
+                    .accessibilityHint("Opens " + j.title)
+                    .accessibilityAddTraits(.isButton)
+                }
+            }
+            .padding(.horizontal, 4)
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(LinearGradient(colors: [Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.3, paper: 1),
+                                              Color.dyn(0xFFFFFF, 0xDDE6DB, night: 0.07, paper: 1)],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(height: 10)
+                .shadow(color: Color.dyn(0x78E6BE, 0x163C32, night: 0.35, paper: 0.4), radius: 11, y: 12)
+                .accessibilityHidden(true)
+            LazyVGrid(columns: cols, spacing: 0) {
+                ForEach(jars) { j in
+                    let isLatest: Bool = j.key == latest
+                    Text(j.short).font(.geist(13, isLatest ? .semibold : .medium))
+                        .foregroundStyle(isLatest ? Tok.text : MonthJarCardInk.soft)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.top, 8)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+/// ".sofar": "Day 12 of 31" (30pt pill, 13/600, ink on #FFE9A8 → #F6B071 in both looks).
+private struct RepSoFarPill: View {
+    var text: String
+    var body: some View {
+        Text(text).font(.geist(13, .semibold)).foregroundStyle(Color(hex: 0x08110D))
+            .lineLimit(1)
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(Capsule().fill(LinearGradient(colors: [Color(hex: 0xFFE9A8), Color(hex: 0xF6B071)],
+                                                      startPoint: .leading, endPoint: .trailing)))
     }
 }
 
