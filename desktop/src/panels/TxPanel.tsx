@@ -54,6 +54,10 @@ export function TxPanel({ L, tx, pre }: { L: Ledger; tx?: Tx; pre?: Partial<Tx> 
       to: isX ? d.to : undefined, pot: isX ? d.pot ?? undefined : undefined, potDir: isX ? d.potDir ?? undefined : undefined,
       // A loan payment stays linked to its loan while it's an expense.
       debtId: d.type === 'exp' ? d.debtId ?? undefined : undefined, debtPart: d.type === 'exp' && d.debtId ? d.debtPart ?? 'installment' : undefined,
+      // Where it came from stays with it (a statement import, or automatic logging on the iPhone);
+      // a new place's "which jar?" question ends once its category is changed here.
+      importId: tx?.importId ?? undefined, source: tx?.source ?? undefined, via: tx?.via ?? undefined,
+      ask: tx && tx.cat === cat ? tx.ask ?? undefined : undefined,
     })
     close()
   }

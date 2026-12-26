@@ -65,7 +65,12 @@ export interface Tx {
   potDir?: 'in' | 'out' | null
   /** Statement import: stable ID of the statement line (see import/dedupe.ts), and where it came from. */
   importId?: string | null
-  source?: 'import' | null
+  /** 'import': a statement line; 'auto': logged itself from a bank text or Apple Pay (iPhone). */
+  source?: 'import' | 'auto' | null
+  /** Automatic logging (iPhone): what it came from ('text', 'pay', 'text+pay'). */
+  via?: string | null
+  /** Automatic logging: 'jar' while a new place still waits for its category. */
+  ask?: string | null
   createdAt?: Date | null
 }
 

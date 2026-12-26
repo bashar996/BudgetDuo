@@ -46,6 +46,8 @@ struct MainView: View {
         .background(ShellKeyCommands())
         // Match your bank and renewal reminders, and opening a tapped one.
         .background(ReminderSyncHost())
+        // Wait26: "Still want it?" when a wait-list item's wait is over.
+        .background(WaitReminderHost())
         .fullScreenCover(item: $router.entry) { AddEntryView(draft: $0) }
         .sheet(item: $router.form) { f in FormHost(form: f) }
         // Today, checked every minute, so the numbers and card plan billing move on at midnight
@@ -57,8 +59,13 @@ struct MainView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { store.dayTick(force: true) }
+            if phase == .active {
+                store.dayTick(force: true)
+                // Auto26: payments the Shortcuts actions couldn't write yet.
+                AutoLogEngine.flush(store)
+            }
         }
+        .task { AutoLogEngine.flush(store) }
         // The offline line waits 2 seconds, then stays until the connection is back.
         .task(id: store.offline) {
             guard store.offline else { offlineShown = false; return }
@@ -254,6 +261,11 @@ struct RouteView: View {
         case .matchBank: MatchBankView()
         case .renewal(let id): RenewalCheckView(billId: id).id(id)
         case .moneyDate: MoneyDateView()
+        case .waitList(let id): WaitListView(focus: id).id(id ?? "")
+        case .payday: PaydayView()
+        case .reminders: RemindersView()
+        case .justIn: JustInView()
+        case .autoLog: AutoLogSetupView()
         case .subs: SubscriptionsView()
         case .export: ExportView()
         case .loan(let id): LoanPage(id: id)

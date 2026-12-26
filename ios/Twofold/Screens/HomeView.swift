@@ -3,11 +3,12 @@ import UIKit
 
 /// Today. Open Duo (Duo5Home): the coins, numbers and Log spending are the still scene on the
 /// left half (OverviewScene, below); this view is the right half's cards, scrolling on their
-/// own: settle up (hold to settle), Spent today, Coming up (hold to pay), This month and
-/// Insights, with Start here and the invite on top until they're done, and on the money date
-/// its card first (Date25). Folded and ordinary iPhones (Cover5, the slim rail on the right) and
-/// upright: the room with the coins, Safe today (Safe25) and Log spending, the next bill (hold to
-/// pay), then the same cards in one column.
+/// own: Just in (Today26, when something logged itself), settle up (hold to settle), Spent
+/// today, Coming up (hold to pay), This month and Insights, with Start here and the invite on top
+/// until they're done, on the money date its card first (Date25) and on payday the payday card
+/// (Pay26). Folded and ordinary iPhones (Cover5, the slim rail on the right) and upright: the room
+/// with the coins, Safe today (Safe25) and Log spending, the next bill (hold to pay), then the
+/// same cards in one column.
 @MainActor
 struct TodayView: View {
     @Environment(HouseholdStore.self) private var store
@@ -27,6 +28,10 @@ struct TodayView: View {
                 // (only once notifications are allowed; it never asks here).
                 .task(id: "\(MoneyDate.weekday(L.household))-\(MoneyDate.minute(L.household))") {
                     await MoneyDateReminder.refresh(L.household)
+                }
+                // The payday reminder follows the household's payday (Pay26), the same way.
+                .task(id: "payday-\(Payday.day(L.household))-\(Payday.hasPay(L.household))-\(PaydayReminder.stamp(L))") {
+                    await PaydayReminder.refresh(L)
                 }
         }
     }
@@ -139,8 +144,13 @@ struct TodayView: View {
     /// the board has no card for) sits before Insights, which talk about the same month. On
     /// the money date the money date's card comes first.
     @ViewBuilder private func cards(_ L: Ledger, folded: Bool) -> some View {
+        // Just in (Today26Duo): what logged itself today and what it asks; only when there's
+        // something (JustInScreens.swift).
+        TodayJustInCard(L: L).rise(0)
         // The money date (Date25), on the day: first, with Start.
         if MoneyDate.isDay(L.todayIso, L.household) { TodayMoneyDateCard(L: L).rise(0) }
+        // Payday (Pay26), on the day only: pour the pay into the jars.
+        if Payday.isDay(L.todayIso, L.household) { TodayPaydayCard(L: L).rise(0) }
         if L.settleUp.split { settleCard(L).rise(1) }
         spentToday(L).rise(2)
         comingUp(L, skipFirst: folded).rise(3)

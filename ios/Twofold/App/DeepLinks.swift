@@ -8,6 +8,9 @@ import UserNotifications
 /// - twofold://today, budget, plan, savings, more open that tab (at its first page)
 /// - twofold://bills, subs, debts, activity, accounts, reports, us, settings open that page
 ///   under More, and twofold://pots, worth under Savings
+/// - twofold://wait opens Plan ahead › Wait list; twofold://wait/<id> opens it on that item
+/// - twofold://payday opens Budget › Payday (the payday reminder)
+/// - twofold://just-in opens Today › Just in, twofold://auto-logging Settings › Automatic logging
 /// Anything else just opens the app.
 enum TwofoldLink: Equatable {
     case log
@@ -21,6 +24,12 @@ enum TwofoldLink: Equatable {
     /// check (twofold://match, twofold://renewal/<bill id>).
     case matchBank
     case renewal(String)
+    /// Plan ahead › Wait list, on an item when it names one (twofold://wait/<id>, Wait26).
+    case wait(String?)
+    /// Automatic logging (Auto26, Set26): Today › Just in (twofold://just-in, the missing-amount
+    /// reminder) and Settings › Automatic logging (twofold://auto-logging).
+    case justIn
+    case autoLog
 
     static let scheme = "twofold"
 
@@ -49,12 +58,19 @@ enum TwofoldLink: Equatable {
         case "worth": self = .page(.savings, .worth)
         case "match": self = .matchBank
         case "money-date", "moneydate": self = .page(.today, .moneyDate)
+        case "payday": self = .page(.budget, .payday)
+        case "just-in", "justin": self = .justIn
+        case "auto-logging", "autolog": self = .autoLog
         case "renewal":
             // twofold://renewal/<id>: the id is the first path part after the host.
             let parts: [String] = url.pathComponents.filter { $0 != "/" }
             let id: String = host.isEmpty ? (parts.dropFirst().first ?? "") : (parts.first ?? "")
             guard !id.isEmpty else { return nil }
             self = .renewal(id)
+        case "wait", "waitlist":
+            let parts: [String] = url.pathComponents.filter { $0 != "/" }
+            let id: String = host.isEmpty ? (parts.dropFirst().first ?? "") : (parts.first ?? "")
+            self = .wait(id.isEmpty ? nil : id)
         default: return nil
         }
     }
@@ -115,6 +131,12 @@ final class DeepLinks {
             router.openMatchBank()
         case .renewal(let id):
             router.openRenewal(id)
+        case .wait(let id):
+            router.openWait(id)
+        case .justIn:
+            router.openJustIn()
+        case .autoLog:
+            router.openAutoLog()
         }
     }
 }
@@ -138,6 +160,30 @@ final class NotificationLinks: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        // A button on the evening nudge (Note26: a usual spend, Type It, Nothing Today):
+        // `LocalReminders` does it, then the system is told it's done (a usual spend is logged
+        // without opening the app).
+        let action: String = response.actionIdentifier
+        if action.hasPrefix(LocalReminders.nudgeActionPrefix) {
+            Task { @MainActor in
+                LocalReminders.perform(action: action)
+                completionHandler()
+            }
+            return
+        }
+        // Every other reminder's buttons (Note26All: Split as Usual, Wait 2 More Days, Keep It,
+        // Type Amount…): `ReminderActions` does it (writing straight to Firestore when the app
+        // isn't open), then the system is told it's done.
+        if ReminderActions.handles(action) {
+            let content: UNNotificationContent = response.notification.request.content
+            let delivered: Date = response.notification.date
+            let typed: String? = (response as? UNTextInputNotificationResponse)?.userText
+            Task { @MainActor in
+                await ReminderActions.perform(action, note: content, delivered: delivered, text: typed)
+                completionHandler()
+            }
+            return
+        }
         let link: String? = response.notification.request.content.userInfo["link"] as? String
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier, let link, let url = URL(string: link) {
             Task { @MainActor in

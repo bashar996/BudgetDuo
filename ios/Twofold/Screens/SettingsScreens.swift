@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Settings as the list-and-details page (Duo5SplitSettings, Fold5Split, Up5Split). The list:
 /// who's signed in, then Looks (look and accent, budget style), Money (month start, split,
 /// currency, cash cushion), Together (invite code, names, first-time setup) and This phone
-/// (sign out, leave this budget). The details: for the summary, who and the currency with the
+/// (Automatic logging, sign out, leave this budget). The details: for the summary, who and the currency with the
 /// Roll over and Coach tips switches; for each item its value and the chips, stepper, editor or
 /// buttons that change it. Look and accent are this phone's; the rest is shared. Shown as a
 /// sheet (`showBack == false`) it lays out in one column with no sibling chips, and links close
@@ -29,6 +29,8 @@ struct SettingsView: View {
     @State private var copied = false
     @State private var sel: SetItem?
     @State private var jump = 0
+    /// Moves on each time Settings shows, so the Reminders line reads this phone's switches again.
+    @State private var remindersTick = 0
 
     private var wide: Bool { router.isWide && !halfPane && showBack }
 
@@ -55,7 +57,10 @@ struct SettingsView: View {
         } message: {
             Text("Nothing is deleted. You can join again with the invite code.")
         }
-        .onAppear { loadNames() }
+        .onAppear {
+            loadNames()
+            remindersTick += 1
+        }
     }
 
     private func pick(_ item: SetItem?) {
@@ -99,6 +104,12 @@ struct SettingsView: View {
             item(.names, "👥", "Names", "\(h.nameA) and \(h.nameB)", 5)
             item(.setup, "🧭", "First-time setup", "\(done) of \(steps.count) done", 5)
             MpGroupHead(title: "This phone")
+            MpItemCard(icon: "🔔", title: "Reminders", sub: remindersNote) { openReminders() }
+                .accessibilityHint("Opens Reminders")
+            // Auto26 / Set26: its own page (Back returns here), not a detail.
+            MpItemCard(icon: "⚡", title: "Automatic logging", sub: "Step by step, for bank texts and Apple Pay") { openAutoLog() }
+                .accessibilityHint("Opens the steps to log payments from bank texts and Apple Pay")
+                .rise(5)
             item(.signOut, "🚪", "Sign out", "Your budget stays as it is", 5)
             item(.leave, "👋", "Leave this budget", "Asks first. Nothing is deleted.", 5)
             Text("The same settings show on iPad and on Tandem for desktop.")
@@ -110,6 +121,24 @@ struct SettingsView: View {
     private func item(_ id: SetItem, _ icon: String, _ title: String, _ sub: String, _ k: Int) -> some View {
         MpItemCard(icon: icon, title: title, sub: sub, selected: sel == id) { pick(id) }
             .rise(k)
+    }
+
+    /// "4 on · quiet 10 PM to 8 AM" (this phone; read again each time Settings shows).
+    private var remindersNote: String {
+        _ = remindersTick
+        let n: Int = LocalReminders.Kind.allCases.filter { (k: ReminderKind) -> Bool in LocalReminders.isOn(k) }.count
+        let q: ReminderQuiet = LocalReminders.quiet
+        return "\(n) on · quiet \(ReminderQuiet.hourLabel(q.start)) to \(ReminderQuiet.hourLabel(q.end))"
+    }
+
+    /// Settings › Reminders (Rem26): Back returns to Settings.
+    private func openReminders() {
+        if showBack {
+            withAnimation(Motion.spring) { router.open(.reminders) }
+        } else {
+            dismiss()
+            router.openReminders()
+        }
     }
 
     private var syncWord: String {
@@ -434,6 +463,17 @@ struct SettingsView: View {
             return "\(a)/\(100 - a)"
         }
         return rule
+    }
+
+    /// Settings › Automatic logging (Set26*). As a sheet: closes it first, then opens the page
+    /// under More › Settings.
+    private func openAutoLog() {
+        if showBack {
+            router.open(.autoLog)
+        } else {
+            dismiss()
+            router.openAutoLog()
+        }
     }
 
     /// Us two holds the split and the invite code with Copy and Share.

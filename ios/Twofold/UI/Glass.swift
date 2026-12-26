@@ -161,19 +161,43 @@ struct BoxSurface<Fill: View>: View {
 
 // MARK: Page
 
+/// A page's own light at the top, in place of the usual one (Rem26's lilac ".zapp"): its colour,
+/// where it's gone (of its radius), its height (of the page's) and where it sits across.
+struct PageGlow: Equatable {
+    var color: Color
+    var fade: CGFloat = 0.7
+    var height: CGFloat = 1.0
+    var x: CGFloat = 0.4
+}
+
+private struct PageGlowKey: EnvironmentKey {
+    static let defaultValue: PageGlow? = nil
+}
+
+extension EnvironmentValues {
+    /// Set on a page to change the light `PageBackground` draws (nil: the usual one).
+    var pageGlow: PageGlow? {
+        get { self[PageGlowKey.self] }
+        set { self[PageGlowKey.self] = newValue }
+    }
+}
+
 /// Every page's background: the ink (or cream) with a soft light at the top.
 struct PageBackground: View {
+    @Environment(\.pageGlow) private var own
+
     var body: some View {
         // As on the boards: radial-gradient(90% 50% at 40% 0%, --k3, transparent 70%) over --k1.
         // An ellipse 90% of the width by 50% of the height (radii), centred at 40% across the
         // top edge, gone at 70% of its radius.
+        let glow: PageGlow = own ?? PageGlow(color: Tok.bgGlow)
         GeometryReader { g in
             ZStack(alignment: .topLeading) {
                 Tok.bg
-                EllipticalGradient(stops: [.init(color: Tok.bgGlow, location: 0), .init(color: Tok.bgGlow.opacity(0), location: 0.7)],
+                EllipticalGradient(stops: [.init(color: glow.color, location: 0), .init(color: glow.color.opacity(0), location: glow.fade)],
                                    center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
-                    .frame(width: g.size.width * 1.8, height: g.size.height * 1.0)
-                    .position(x: g.size.width * 0.4, y: 0)
+                    .frame(width: g.size.width * 1.8, height: g.size.height * glow.height)
+                    .position(x: g.size.width * glow.x, y: 0)
             }
             .frame(width: g.size.width, height: g.size.height)
             .clipped()
