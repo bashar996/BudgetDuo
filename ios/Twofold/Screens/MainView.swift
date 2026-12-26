@@ -59,8 +59,13 @@ struct MainView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { store.dayTick(force: true) }
+            if phase == .active {
+                store.dayTick(force: true)
+                // Auto26: payments the Shortcuts actions couldn't write yet.
+                AutoLogEngine.flush(store)
+            }
         }
+        .task { AutoLogEngine.flush(store) }
         // The offline line waits 2 seconds, then stays until the connection is back.
         .task(id: store.offline) {
             guard store.offline else { offlineShown = false; return }
@@ -259,6 +264,8 @@ struct RouteView: View {
         case .waitList(let id): WaitListView(focus: id).id(id ?? "")
         case .payday: PaydayView()
         case .reminders: RemindersView()
+        case .justIn: JustInView()
+        case .autoLog: AutoLogSetupView()
         case .subs: SubscriptionsView()
         case .export: ExportView()
         case .loan(let id): LoanPage(id: id)

@@ -6,8 +6,9 @@ struct TwofoldApp: App {
     @State private var session: Session
 
     init() {
-        // Needs GoogleService-Info.plist in Twofold/Resources (see ios/README.md).
-        FirebaseApp.configure()
+        // Needs GoogleService-Info.plist in Twofold/Resources (see ios/README.md). Only once: an
+        // automatic-logging action (AutoLogEngine) may already have configured it.
+        if FirebaseApp.app() == nil { FirebaseApp.configure() }
         _session = State(initialValue: Session())
         // Reminders show while the app is open and open their link when tapped; set before
         // launch finishes, so a tap that launches the app arrives too.
@@ -54,7 +55,12 @@ struct RootView: View {
             switch phase {
             case .signedOut, .needsHousehold:
                 WidgetBridge.clear()
-            case .loading, .ready:
+                // Automatic logging stops writing to the last household (and forgets its queue).
+                AutoLogEngine.forget()
+            case .ready(let uid, let hid):
+                // Where the automatic-logging actions write, when they run without the app.
+                AutoLogEngine.remember(uid: uid, householdId: hid)
+            case .loading:
                 break
             }
         }

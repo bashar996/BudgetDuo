@@ -140,6 +140,11 @@ struct Household: Codable, Equatable {
     /// where the left over went and the bank checklist. It records the plan only; no money moves.
     /// The rent jar's pour is `rentIn` (that month's 1st set-aside). Missing = nothing poured yet.
     var paydayLog: [String: PaydayRecord]?
+    // MARK: Automatic logging (Auto26)
+    /// The category each place was given the first time it logged itself (Just in's "Which
+    /// jar?"): `AutoLog.merchantKey` ("KARAK HOUSE") → category id. Kept household-wide, so a
+    /// place either of you filed files itself on both phones next time (missing = none yet).
+    var autoCats: [String: String]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]
@@ -233,8 +238,15 @@ struct Tx: Codable, Identifiable, Equatable {
     /// Statement import: stable ID of the statement line ("imp_…", the same on the Mac),
     /// so a statement imported on either device isn't imported again.
     var importId: String?
-    /// "import" for entries that came from a statement.
+    /// "import" for entries that came from a statement; "auto" for ones that logged themselves
+    /// (Auto26: a bank text or a tapped card, through the Shortcuts actions).
     var source: String?
+    /// Auto26: how an automatic entry arrived, for its Just in row: "text" (a bank text), "pay"
+    /// (a tapped card) or "text+pay" (both, counted once). Nil: logged by hand.
+    var via: String?
+    /// Auto26: what Just in still asks about this entry: "jar" (a new place: which category?).
+    /// Cleared once someone answers, on either phone. Nil: nothing.
+    var ask: String?
 
     var month: String { String(date.prefix(7)) }
 }

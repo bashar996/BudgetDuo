@@ -10,6 +10,7 @@ import UserNotifications
 ///   under More, and twofold://pots, worth under Savings
 /// - twofold://wait opens Plan ahead › Wait list; twofold://wait/<id> opens it on that item
 /// - twofold://payday opens Budget › Payday (the payday reminder)
+/// - twofold://just-in opens Today › Just in, twofold://auto-logging Settings › Automatic logging
 /// Anything else just opens the app.
 enum TwofoldLink: Equatable {
     case log
@@ -25,6 +26,10 @@ enum TwofoldLink: Equatable {
     case renewal(String)
     /// Plan ahead › Wait list, on an item when it names one (twofold://wait/<id>, Wait26).
     case wait(String?)
+    /// Automatic logging (Auto26, Set26): Today › Just in (twofold://just-in, the missing-amount
+    /// reminder) and Settings › Automatic logging (twofold://auto-logging).
+    case justIn
+    case autoLog
 
     static let scheme = "twofold"
 
@@ -54,6 +59,8 @@ enum TwofoldLink: Equatable {
         case "match": self = .matchBank
         case "money-date", "moneydate": self = .page(.today, .moneyDate)
         case "payday": self = .page(.budget, .payday)
+        case "just-in", "justin": self = .justIn
+        case "auto-logging", "autolog": self = .autoLog
         case "renewal":
             // twofold://renewal/<id>: the id is the first path part after the host.
             let parts: [String] = url.pathComponents.filter { $0 != "/" }
@@ -126,6 +133,10 @@ final class DeepLinks {
             router.openRenewal(id)
         case .wait(let id):
             router.openWait(id)
+        case .justIn:
+            router.openJustIn()
+        case .autoLog:
+            router.openAutoLog()
         }
     }
 }
