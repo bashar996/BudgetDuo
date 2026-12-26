@@ -35,6 +35,9 @@ enum Route: Hashable {
     /// Payoff timeline › Buyout test (Buyout10*): one new loan in place of the picked debts.
     /// It never changes the real debts.
     case buyout
+    /// Bills › Spending calendar (Heat25*): each day coloured by what was spent, with the
+    /// Bills | Spending switch. Opened from the switch on Bills; Back returns to Bills.
+    case spending
 
     /// The page's title.
     var title: String {
@@ -54,6 +57,7 @@ enum Route: Hashable {
         case .payoff: return "Payoff timeline"
         case .payoffDebt: return "Debt"
         case .buyout: return "Buyout test"
+        case .spending: return "Spending calendar"
         case .loan: return "Loan"
         case .pots: return "Savings pots"
         case .worth: return "Net worth"
@@ -66,7 +70,7 @@ enum Route: Hashable {
         switch self {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
-        case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout: return nil
+        case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
         }
     }
 
@@ -165,6 +169,15 @@ enum FormSheet: Identifiable {
     }
 }
 
+/// "Is this a subscription?" after a spend (`BillAsk.match`): the question, then (after Yes)
+/// the bill or subscription it made, which Undo deletes.
+struct BillAskPrompt: Identifiable, Equatable {
+    let id = UUID()
+    let match: BillAskMatch
+    /// The bill Yes created (nil: still asking).
+    var addedBillId: String?
+}
+
 /// Where everything is: the tab, each tab's page stack, the open sheet, the keypad and
 /// the undo toasts. One stack per tab on every layout: on the open Duo, Back sits at the top
 /// of the rail and pops the current tab's stack; folded, Back sits at the top left of the page.
@@ -200,6 +213,8 @@ final class Router {
     /// saves it (nil: the saved plan). Kept here so a debt opened from the timeline shows the
     /// same plan.
     var payoffDraft: Double?
+    /// After a spend is saved: "Is this a subscription?" (Ask25*), while its card shows.
+    var billAsk: BillAskPrompt?
 
     /// Picks a tab. Picking the tab you're on goes back to its first page.
     func select(_ t: AppTab) {

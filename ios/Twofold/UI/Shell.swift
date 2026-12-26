@@ -700,6 +700,7 @@ private struct ShellBarTab: View {
 
 /// One glass pill at a time, above the bar (upright), over the bottom of the page left of the
 /// rail (folded) or bottom right, left of the rail (open):
+/// "Is this a subscription?" after a spend (Ask25*, `BillAskCard`: 15s, then 8s once added),
 /// "Settled AED … · Undo" (6s), "Imported n entries · Undo" (8s), "Deleted … · Undo" (5s),
 /// then any error (5s, tap to put away). Swipe one down to put it away early.
 @MainActor
@@ -716,6 +717,7 @@ struct ShellToasts: View {
 
     /// Which toast shows (changes animate).
     private var key: String {
+        if let a = router.billAsk { return "ask-\(a.id.uuidString)-\(a.addedBillId == nil ? "q" : "y")" }
         if let r = router.settleUndo { return "settle-" + r.id }
         if let u = router.importUndo { return "import-" + u.id.uuidString }
         if let t = router.undo { return "delete-" + t.id }
@@ -726,7 +728,9 @@ struct ShellToasts: View {
     private var money: Money { Money(currency: store.household?.currency ?? "") }
 
     @ViewBuilder private var current: some View {
-        if let r = router.settleUndo {
+        if let a = router.billAsk {
+            askCard(a)
+        } else if let r = router.settleUndo {
             undoToast("Settled \(money.f(abs(r.amount))) ·", label: "Undo settle up", key: "settle-" + r.id, seconds: 6) {
                 store.undoSettle(r)
                 router.settleUndo = nil
@@ -751,6 +755,17 @@ struct ShellToasts: View {
         } else if let e = store.error {
             errorToast(e)
         }
+    }
+
+    /// Ask25: "Is this a subscription?" after a spend (15s), then "Added to Subscriptions ·
+    /// Undo" (8s). Swiping it down puts it away without an answer (it may ask next month).
+    private func askCard(_ a: BillAskPrompt) -> some View {
+        let added: Bool = a.addedBillId != nil
+        return BillAskCard(prompt: a)
+            .modifier(ShellToastChrome(key: "ask-\(a.id.uuidString)-\(added ? "y" : "q")", seconds: added ? 8 : 15,
+                                       announce: BillAskCard.question(a.match, money), wide: wide) {
+                if router.billAsk?.id == a.id { router.billAsk = nil }
+            })
     }
 
     private func undoToast(_ text: String, label: String, key: String, seconds: Double,

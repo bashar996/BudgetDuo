@@ -93,6 +93,10 @@ struct Household: Codable, Equatable {
     /// Day of the month the budget month starts, 1–28 (missing = 1: calendar months).
     /// See `Period` for how budget months are keyed and named.
     var cycleStart: Int?
+    // MARK: Ask25
+    /// Payees someone answered No for after a spend ("Is this a subscription?", `BillAsk`):
+    /// never asked about again, on either phone. Each is a `BillAsk.key` (missing = none).
+    var billAskNo: [String]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]

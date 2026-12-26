@@ -10,7 +10,9 @@ import UIKit
 /// the bottom, so Save is never pushed off, even on an iPhone SE. While the name is being
 /// typed the keypad steps aside, so the system keyboard never covers Save.
 /// Save saves the entry and closes the screen (the owner kept "after Save, the keypad closes"
-/// on the Compare board); VoiceOver hears "Saved AED 64 to Dining out".
+/// on the Compare board); VoiceOver hears "Saved AED 64 to Dining out". A new spend that repeats
+/// last month's at the same payee (`BillAsk.match`) then asks "Is this a subscription?" (Ask25*,
+/// `router.billAsk`, shown by `ShellToasts`).
 @MainActor
 struct AddEntryView: View {
     @Environment(HouseholdStore.self) private var store
@@ -782,7 +784,18 @@ struct AddEntryView: View {
                    potDir: isX ? d.potDir : nil, createdAt: existing?.createdAt,
                    debtId: d.type == .expense ? d.debtId : nil, debtPart: d.type == .expense ? d.debtPart : nil,
                    importId: existing?.importId, source: existing?.source)
+        // Ask25: a new spend at a payee paid about the same a month ago, not a bill yet, asks
+        // "Is this a subscription?" once the keypad has closed (the card floats with the toasts).
+        // Worked out before saving, so the history doesn't hold the new entry yet.
+        let ask: BillAskMatch? = (existing == nil && d.type == .expense && d.billId == nil && d.debtId == nil && !trimmed.isEmpty)
+            ? BillAsk.match(name: trimmed, amount: amt, date: t.date, cat: cat, history: store.tx, bills: L.bills,
+                            declined: L.household.billAskNo ?? [])
+            : nil
         store.save(t)
+        if let ask {
+            router.undo = nil; router.importUndo = nil; router.settleUndo = nil
+            router.billAsk = BillAskPrompt(match: ask)
+        }
         // After Save the keypad closes, for every entry (the owner's decision on the Compare
         // board: "after Save, the keypad closes (keep current)"), rather than the board's
         // stay-open-and-clear prototype.
