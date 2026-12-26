@@ -20,7 +20,7 @@ enum LocalReminders {
     }
 
     /// This phone's switch for a kind of reminder (on unless turned off).
-    static func isOn(_ k: Kind) -> Bool {
+    nonisolated static func isOn(_ k: Kind) -> Bool {
         UserDefaults.standard.object(forKey: k.rawValue) as? Bool ?? true
     }
 

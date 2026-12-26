@@ -279,6 +279,8 @@ final class Router {
     /// Back returns to Plan ahead.
     func openStudio() {
         go(.plan, .studio)
+    }
+
     /// Match your bank, from its reminder: under More › Accounts, so Back returns to Accounts.
     func openMatchBank() {
         tab = .more
