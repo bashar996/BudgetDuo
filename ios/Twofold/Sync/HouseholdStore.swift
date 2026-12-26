@@ -281,12 +281,62 @@ final class HouseholdStore {
         } else {
             let loan = b.debtId.flatMap { id in debts.first(where: { $0.id == id }) }
             let acct = existingAccount(loan?.acct) ?? account ?? ""
-            let t = Tx(id: txRef.documentID, date: row.due, name: b.name, cat: b.cat, amt: b.amt,
+            // Fix28Real: the month's own amount when one was typed for it.
+            let t = Tx(id: txRef.documentID, date: row.due, name: b.name, cat: b.cat, amt: BillAmount.planned(b, ym: key),
                        who: .joint, type: .expense, note: nil, billId: b.id, acct: acct, to: nil, pot: nil,
                        potDir: nil, createdAt: Date(), debtId: b.debtId, debtPart: b.debtId == nil ? nil : "installment")
             write { try batch.setData(from: t, forDocument: txRef) }
         }
         batch.commit(completion: report)
+    }
+
+    /// Round 28 (Fix28Real, Fix28Undo): pays one charge of a bill and returns the entry it logged,
+    /// for Undo. Monthly and yearly charges use the fixed id "bill-{id}-{yyyy-MM}" (the calendar
+    /// month of `due`) and mark that month paid; a weekly one "bill-{id}-{yyyy-MM-dd}". `amount`
+    /// and `date` are what's logged (a typed amount is dated today). With `saveAmounts`, the
+    /// bill's amount fields (`amt`, `amts`, `amtBefore`, `nextAmt`) are written in the same batch.
+    /// A loan's bill logs a loan payment (debtId, installment) from the loan's account.
+    @discardableResult
+    func payBill(_ b: Bill, due: String, weekly: Bool, amount: Double, date: String, account: String?,
+                 saveAmounts: Bool = false) -> Tx {
+        let key = String(due.prefix(7))
+        let batch = db.batch()
+        let billRef = col("bills").document(b.id)
+        let txRef = col("tx").document(weekly ? "bill-\(b.id)-\(due)" : "bill-\(b.id)-\(key)")
+        var fields: [AnyHashable: Any] = saveAmounts ? Self.amountFields(b) : [:]
+        if !weekly { fields["paid.\(key)"] = true }
+        if !fields.isEmpty { batch.updateData(fields, forDocument: billRef) }
+        let loan = b.debtId.flatMap { id in debts.first(where: { $0.id == id }) }
+        let acct = existingAccount(loan?.acct) ?? account ?? ""
+        let t = Tx(id: txRef.documentID, date: date, name: b.name, cat: b.cat, amt: amount,
+                   who: .joint, type: .expense, note: nil, billId: b.id, acct: acct, to: nil, pot: nil,
+                   potDir: nil, createdAt: Date(), debtId: b.debtId, debtPart: b.debtId == nil ? nil : "installment")
+        write { try batch.setData(from: t, forDocument: txRef) }
+        batch.commit(completion: report)
+        return t
+    }
+
+    /// Writes a bill's amount fields only (Undo of a typed amount puts the old ones back), so a
+    /// paid flag set on the other phone isn't overwritten.
+    func setBillAmounts(_ b: Bill) {
+        guard !b.id.isEmpty else { return }
+        col("bills").document(b.id).updateData(Self.amountFields(b), completion: report)
+    }
+
+    /// Marks one month of a bill paid or not, with no entry (Undo for a month marked paid
+    /// without a payment entry).
+    func setBillPaid(_ billId: String, ym: String, _ on: Bool) {
+        guard !billId.isEmpty else { return }
+        col("bills").document(billId).updateData(["paid.\(ym)": on], completion: report)
+    }
+
+    /// `amt`, `amts`, `amtBefore` and `nextAmt`, missing ones deleted.
+    private static func amountFields(_ b: Bill) -> [AnyHashable: Any] {
+        var f: [AnyHashable: Any] = ["amt": b.amt]
+        f["amts"] = b.amts.map { (m: [String: Double]) -> Any in m } ?? FieldValue.delete()
+        f["amtBefore"] = b.amtBefore.map { (m: [String: Double]) -> Any in m } ?? FieldValue.delete()
+        f["nextAmt"] = b.nextAmt.map { (v: Double) -> Any in v } ?? FieldValue.delete()
+        return f
     }
 
     func setBudget(_ cat: String, _ limit: Double) {
@@ -410,14 +460,26 @@ final class HouseholdStore {
         root.updateData(["roundUpPot": value], completion: report)
     }
 
-    func moveRoundUps(_ amount: Double, to pot: Goal, from account: String, ym: String, today: String) {
-        guard amount > 0 else { return }
+    /// Moves the spare change into the round-up pot. Returns the move, for Undo (Fix28Undo).
+    @discardableResult
+    func moveRoundUps(_ amount: Double, to pot: Goal, from account: String, ym: String, today: String) -> Tx? {
+        guard amount > 0 else { return nil }
         let batch = db.batch()
         let ref = col("tx").document()
         let t = Tx(id: ref.documentID, date: today, name: "Round-ups · \(pot.name)", cat: "transfer", amt: amount, who: .joint,
                    type: .transfer, note: nil, billId: nil, acct: account, to: pot.acct, pot: pot.id, potDir: .into, createdAt: Date())
         write { try batch.setData(from: t, forDocument: ref) }
         batch.updateData(["roundSwept.\(ym)": FieldValue.increment(amount)], forDocument: root)
+        batch.commit(completion: report)
+        return t
+    }
+
+    /// Undo for `moveRoundUps`: deletes the move and counts that spare change as not moved again.
+    func undoRoundUps(_ t: Tx, ym: String) {
+        guard !t.id.isEmpty else { return }
+        let batch = db.batch()
+        batch.deleteDocument(col("tx").document(t.id))
+        batch.updateData(["roundSwept.\(ym)": FieldValue.increment(-t.amt)], forDocument: root)
         batch.commit(completion: report)
     }
 

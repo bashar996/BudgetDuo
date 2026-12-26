@@ -57,6 +57,9 @@ struct BillRow: Identifiable {
     var paidKey: String { String(due.prefix(7)) }
     /// "Nov"
     var monthShort: String { DateKit.monthName(paidKey, short: true) }
+    /// What it's planned at this month (Fix28Real: the month's own amount, else what the bill
+    /// stood at then; `BillAmount.planned`).
+    var planned: Double { BillAmount.planned(bill, ym: paidKey) }
 }
 
 struct DebtLine: Identifiable {
@@ -347,7 +350,7 @@ struct Ledger {
     }
 
     var unpaidBills: [BillRow] { billRows.filter { !$0.isPaid } }
-    var unpaidTotal: Double { unpaidBills.reduce(0) { $0 + $1.bill.amt } }
+    var unpaidTotal: Double { unpaidBills.reduce(0) { $0 + $1.planned } }
     var paidTotal: Double { billRows.filter(\.isPaid).reduce(0) { $0 + $1.bill.amt } }
 
     func billStatus(_ b: BillRow) -> String {

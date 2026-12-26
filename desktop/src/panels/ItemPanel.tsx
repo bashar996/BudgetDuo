@@ -54,8 +54,8 @@ export function ItemPanel({ L, kind, who, id }: { L: Ledger; kind: Kind; who?: W
     if (isNaN(amt)) return setErr('Add an amount.')
     const ex = parse(d.extra) || 0
     if (kind === 'income') act.setIncome(w, amt, clampDay(ex))
-    else if (kind === 'bill') act.saveBill({ id: bill?.id, name, amt, day: clampDay(ex), cat: d.cat || L.catOr('utilities'), sub: bill?.sub ?? false, paid: bill?.paid ?? {}, debtId: bill?.debtId ?? undefined })
-    else if (kind === 'planned') act.savePlanned({ id: plan?.id, createdAt: plan?.createdAt ?? undefined, name, cost: amt, A: plan?.A ?? false, B: plan?.B ?? false })
+    else if (kind === 'bill') act.saveBill({ ...(bill ?? {}), id: bill?.id, name, amt, day: clampDay(ex), cat: d.cat || L.catOr('utilities'), sub: bill?.sub ?? false, paid: bill?.paid ?? {}, debtId: bill?.debtId ?? undefined })
+    else if (kind === 'planned') act.savePlanned({ ...(plan ?? {}), id: plan?.id, createdAt: plan?.createdAt ?? undefined, name, cost: amt, A: plan?.A ?? false, B: plan?.B ?? false })
     else act.saveTrip({ id: trip?.id, createdAt: trip?.createdAt ?? undefined, name, budget: amt, when: d.extra.trim(), spent: trip?.spent ?? 0 })
     close()
   }

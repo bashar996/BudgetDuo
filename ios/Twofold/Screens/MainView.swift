@@ -112,6 +112,12 @@ struct MainView: View {
         .animation(Motion.pick(reduce), value: scene)
             .safeAreaPadding(.trailing, extra)
             .overlay(alignment: .bottomTrailing) { ShellToasts(wide: true).padding(.trailing, extra) }
+            // Fix28Undo (Duo): the Undo bar at the foot of the left half, 20 in, up to the hinge.
+            .overlay(alignment: .bottomLeading) {
+                UndoBarHost(sides: 0, bottom: 18)
+                    .frame(maxWidth: max(280, half - 34))
+                    .padding(.leading, 20)
+            }
             .environment(\.barInset, 0)
             .overlay(alignment: .trailing) {
                 // In the phone's strip the clock and battery sit at the top (about 104pt), so

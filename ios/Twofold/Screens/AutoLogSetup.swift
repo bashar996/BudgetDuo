@@ -13,6 +13,12 @@ import SwiftUI
 // dot per step, Back / Next, the iOS line and "Not heard yet". "Not heard yet" turns into
 // "Listening" once the steps are done and goes green when the first text or tap arrives on this
 // phone (`AutoInbox.heard`).
+//
+// Round 28 (Fix28Set): an "Open Shortcuts" button (shortcuts://), and the card above the sketch
+// shows one of three states for the kind picked (`AutoInbox.last`, read only after the text or
+// tap was read): 👂 Listening; ✅ "Heard it, logged 64" with its jar, card and the parts read;
+// 🤔 "Heard it, no amount", nothing logged, with "Type the amount" (Log spending with the place
+// filled in; a tap waiting for its amount goes to Just in instead). The steps stay as they were.
 
 /// One kind of automation.
 enum AutoSetupKind: String, CaseIterable, Identifiable {
@@ -112,9 +118,11 @@ struct AutoLogSetupView: View {
     init() {}
 
     @Environment(Router.self) private var router
+    @Environment(HouseholdStore.self) private var store
     @Environment(\.halfPane) private var halfPane
     @Environment(\.railShown) private var railShown
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.openURL) private var openURL
     @State private var kind: AutoSetupKind = .text
     @State private var step = 0
     @State private var old = !AutoSetup.isIOS27
@@ -132,8 +140,10 @@ struct AutoLogSetupView: View {
             if wide {
                 versionLine.rise(1)
                 stepList.rise(2)
+                openShortcuts.rise(3)
             }
         } detail: {
+            statusCard.rise(1)
             AutoSketch(key: steps[current].key)
                 .frame(maxWidth: .infinity)
                 .padding(.top, wide ? 0 : 2)
@@ -141,8 +151,10 @@ struct AutoLogSetupView: View {
             if !wide { dots }
             stepTitle
             buttons
-            if !wide { versionLine }
-            heardCard
+            if !wide {
+                versionLine
+                openShortcuts
+            }
             if kind == .pay {
                 SwitchRow(title: "Ask when an amount is missing", sub: "A notification on this phone, 2 minutes after a tap with no amount",
                           isOn: Binding<Bool>(get: { askMissing }, set: { (v: Bool) in setAskMissing(v) }), first: true)
@@ -342,49 +354,111 @@ struct AutoLogSetupView: View {
         AutoSetup.setSetUp(kind, false)
     }
 
-    // MARK: Not heard yet / Listening
+    // MARK: Open Shortcuts (Fix28Set)
 
-    private var heardCard: some View {
-        let heard: Date? = AutoInbox.shared.heardAt(kind.source)
+    private var openShortcuts: some View {
+        GlowButton("Open Shortcuts ↗", kind: .primary, full: true, height: 52, fontSize: 16) {
+            if let url = URL(string: "shortcuts://") { openURL(url) }
+        }
+        .accessibilityLabel("Open the Shortcuts app")
+    }
+
+    // MARK: Listening / Heard it, logged / Heard it, no amount (Fix28Set)
+
+    /// What this kind last brought, brought up to date: a tap that was waiting for its amount
+    /// and has since been logged (by its text, the notification or Just in) counts as logged;
+    /// one put away as "not a payment" as ignored.
+    private var heard: AutoHeard? {
+        let inbox: AutoInbox = AutoInbox.shared
+        guard var h = inbox.lastHeard(kind.source) else { return nil }
+        guard h.outcome == .waiting, let id = h.itemId, let i = inbox.item(id) else { return h }
+        switch i.state {
+        case .logged:
+            h.outcome = .logged
+            h.txId = i.txId
+            h.amount = i.amount
+        case .joined:
+            h.outcome = .logged
+            h.txId = i.twinId.flatMap { inbox.item($0)?.txId }
+        case .dismissed:
+            h.outcome = .ignored
+        case .needsAmount, .unsent:
+            break
+        }
+        return h
+    }
+
+    private func skipped(_ raw: String?) -> String {
+        switch raw.flatMap(AutoSkip.init(rawValue:)) {
+        case .code?: return "a one-time code"
+        case .declined?: return "a declined payment"
+        case .incoming?: return "money coming in"
+        case .withdrawal?: return "cash or a transfer"
+        case .noAmount?: return "no amount"
+        case .notMoney?, nil: return "not a payment"
+        }
+    }
+
+    private var statusCard: some View {
+        // Read so the card follows a tap whose 2 minutes are up (`AutoInbox.touch`).
+        let _: Int = AutoInbox.shared.tick
+        let h: AutoHeard? = heard
+        let state: AutoHeardState = AutoHeardState.of(h)
+        let L: Ledger? = store.ledger()
+        let tx: Tx? = h?.txId.flatMap { id in store.tx.first { $0.id == id } }
         let emoji: String
         let title: String
         let sub: String
-        if let heard {
-            emoji = "✅"
-            title = "Heard it"
-            sub = "Last one \(heardWhen(heard))"
-        } else if ok {
+        var parts: [AutoReadPart] = []
+        switch state {
+        case .listening:
             emoji = "👂"
             title = "Listening"
-            sub = kind == .pay ? "Pay for something small to test it" : "Your next spending text tests it"
-        } else {
-            emoji = "🧾"
-            title = "Not heard yet"
-            sub = "This turns green after the first one"
-        }
-        let green: Bool = heard != nil
-        return HStack(spacing: 12) {
-            Text(emoji).font(.system(size: 26)).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                Text(sub).font(.geist(12)).foregroundStyle(AutoLook.mute)
+            if let h, h.outcome == .ignored {
+                sub = "Last one \(heardWhen(h.at)), left alone: \(skipped(h.skip))"
+            } else if let at = AutoInbox.shared.heardAt(kind.source) {
+                sub = "Last one \(heardWhen(at))"
+            } else {
+                sub = kind == .pay ? "Waiting for the first tap" : kind == .app ? "Waiting for the first alert" : "Waiting for the first text"
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        case .logged:
+            emoji = "✅"
+            let amount: Double = tx?.amt ?? h?.amount ?? 0
+            title = h?.kind == .refund ? "Heard it, refund of \(fmt(amount))" : "Heard it, logged \(fmt(amount))"
+            if let tx, let L {
+                let jar: String = tx.type == .income ? "Money back" : L.categoryName(tx.cat)
+                sub = jar + " · " + JustIn.cardLabel(tx, L)
+            } else {
+                sub = "Saved on this phone: logs when Twofold opens"
+            }
+            parts = AutoLog.readParts(bank: h?.bank, currency: h?.currency ?? L?.household.currency, amount: amount,
+                                      merchant: h?.merchant ?? tx?.name, card: h?.card)
+        case .noAmount:
+            emoji = "🤔"
+            title = "Heard it, no amount"
+            sub = h?.outcome == .waiting ? "Nothing logged yet: waiting 2 minutes for the bank’s text" : "Nothing was logged"
+            parts = AutoLog.readParts(bank: h?.bank, currency: nil, amount: nil, merchant: h?.merchant, card: h?.card)
         }
-        .padding(.vertical, 10).padding(.horizontal, 14)
-        .frame(minHeight: 60)
-        .background {
-            if green {
-                RoundedRectangle(cornerRadius: 30, style: .continuous).fill(Tok.cap.opacity(0.14))
+        let typeIt: (() -> Void)? = state == .noAmount ? typeAmount(h) : nil
+        return AutoHeardCard(emoji: emoji, title: title, sub: sub, parts: parts, state: state, wide: wide, typeIt: typeIt)
+    }
+
+    /// "Type the amount": a text with no amount opens Log spending with its place filled in (and
+    /// its card's account, when known); a tap waiting for its amount opens Just in once it asks.
+    private func typeAmount(_ h: AutoHeard?) -> (() -> Void)? {
+        guard let h, let L = store.ledger() else { return nil }
+        if h.outcome == .waiting {
+            guard let id = h.itemId, let i = AutoInbox.shared.item(id), AutoLog.asksAmount(i, now: Date()) else { return nil }
+            return { router.openJustIn() }
+        }
+        let place: String = h.merchant.map(AutoLog.displayName) ?? ""
+        let match: AutoCardMatch = AutoLog.matchCard(h.card, accounts: L.accounts, memory: L.household.autoCards)
+        return {
+            router.add(store, L) { (d: inout EntryDraft) in
+                d.name = place
+                if case .found(let id) = match { d.acct = id }
             }
         }
-        .glassCard(padding: 0, radius: 30)
-        .overlay {
-            if green {
-                RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Tok.cap.opacity(0.6), lineWidth: 1.5)
-            }
-        }
-        .accessibilityElement(children: .combine)
     }
 
     private func heardWhen(_ d: Date) -> String {
@@ -405,6 +479,96 @@ struct AutoLogSetupView: View {
                 LocalReminders.set(.missingAmount, on: false)
             }
         }
+    }
+}
+
+// MARK: - What was heard (Fix28Set)
+
+/// Settings' status card (".ear"): the emoji in its circle (with three soft rings while it
+/// listens; Reduce Motion keeps them still), the state as a title, the line under it, the parts
+/// read, and "Type the amount" when there was no amount.
+struct AutoHeardCard: View {
+    var emoji: String
+    var title: String
+    var sub: String
+    var parts: [AutoReadPart]
+    var state: AutoHeardState
+    var wide: Bool
+    var typeIt: (() -> Void)?
+
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var pulse = false
+
+    private var stops: [UInt32] {
+        switch state {
+        case .logged: return [0xF6FFDD, 0xD3F59A, 0x8FE3C8]
+        case .noAmount: return [0xFFF8E6, 0xFFE2A6, 0xF7B973]
+        case .listening: return []
+        }
+    }
+
+    var body: some View {
+        let size: CGFloat = wide ? 116 : 92
+        VStack(spacing: 0) {
+            ZStack {
+                if state == .listening {
+                    ForEach(0..<3, id: \.self) { (k: Int) in
+                        let grow: CGFloat = 1 + 0.22 * CGFloat(k + 1)
+                        Circle().strokeBorder(Tok.cap.opacity(0.4), lineWidth: 1.5)
+                            .frame(width: size, height: size)
+                            .scaleEffect(pulse && !reduce ? grow : 1 + 0.1 * CGFloat(k))
+                            .opacity(pulse && !reduce ? 0 : 0.5 - 0.12 * Double(k))
+                    }
+                    Circle().fill(AutoLook.wash).frame(width: size, height: size)
+                        .overlay(Circle().strokeBorder(AutoLook.line, lineWidth: 1.5))
+                } else {
+                    let s: [UInt32] = stops
+                    Circle()
+                        .fill(RadialGradient(stops: [.init(color: Color(hex: s[0]), location: 0),
+                                                     .init(color: Color(hex: s[1]), location: 0.55),
+                                                     .init(color: Color(hex: s[2]), location: 1)],
+                                             center: UnitPoint(x: 0.4, y: 0.32), startRadius: 0, endRadius: size * 0.7))
+                        .frame(width: size, height: size)
+                        .shadow(color: Color(hex: s[1], opacity: 0.45), radius: 24)
+                }
+                Text(emoji).font(.system(size: size * 0.48))
+            }
+            .frame(height: size + 36)
+            .accessibilityHidden(true)
+            VStack(spacing: 5) {
+                Text(title).font(.geist(wide ? 26 : 22, .semibold)).tracking(em: -0.02, size: wide ? 26 : 22)
+                    .foregroundStyle(Tok.text).multilineTextAlignment(.center)
+                Text(sub).font(.geist(13)).foregroundStyle(AutoLook.mute).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
+            if !parts.isEmpty {
+                AutoReadStrip(parts: parts).padding(.top, 14)
+            }
+            if let typeIt {
+                GlowButton("Type the amount", kind: .primary, full: true, height: 52, fontSize: 16, action: typeIt)
+                    .accessibilityHint("Opens a keypad to type it, with the place filled in")
+                    .padding(.top, 12)
+            }
+        }
+        .padding(.vertical, 18).padding(.horizontal, 16)
+        .glassCard(padding: 0, radius: 30)
+        .onAppear { startPulse() }
+        .onChange(of: reduce) { _, _ in startPulse() }
+        .onChange(of: state) { _, _ in startPulse() }
+    }
+
+    private func startPulse() {
+        guard state == .listening, !reduce else {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { pulse = false }
+            return
+        }
+        pulse = false
+        withAnimation(.easeOut(duration: 2.4).repeatForever(autoreverses: false)) { pulse = true }
     }
 }
 

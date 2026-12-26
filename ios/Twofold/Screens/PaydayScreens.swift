@@ -19,8 +19,16 @@ import SwiftUI
 // jar's pour is the rent jar's 1st set-aside for the month (`rentIn`), and the left over going to
 // the studio puts it away for the next studio cheque.
 // Not on the boards: a short line under the left over choices saying what each one does, a
-// "Move to the studio" line on the bank checklist when the left over went there, Short by … when
-// the jars take more than came in, and a set-up card while no pay is set.
+// "Move to the studio" line on the bank checklist when the left over went there, and a set-up
+// card while no pay is set.
+//
+// Short (Fix28Pay): what came in is compared with the jars' total before anything splits. When
+// the jars take more, the pill says "Short by 320", the coin frowns in a card over "In … / Jars …"
+// and a striped bar, the jars sit in a "Tap a jar to trim it" card (− on the ones that can be
+// trimmed, 🔒 on bills, rents and debts) and "Take 320 from Other" stands where the hold button
+// goes: nothing pours until it fits. A trim is for that payday only (`PaydayRecord.trim`); while
+// nothing is poured yet, "Put it back" under the jars undoes it (not on the board). "All set"
+// only once every jar is full and the pay covers them.
 
 // MARK: Look
 
@@ -158,9 +166,11 @@ struct PayRing: View {
     }
 }
 
-/// The coin's face (178-unit box): two eyes, a smile (wider once every jar is full), pink cheeks.
+/// The coin's face (178-unit box): two eyes, a smile (wider once every jar is full, a frown
+/// while the pay is short), pink cheeks.
 struct PayFace: View {
     var happy: Bool
+    var sad: Bool = false
 
     var body: some View {
         Canvas { ctx, size in
@@ -171,7 +181,10 @@ struct PayFace: View {
                 ctx.fill(Path(ellipseIn: r), with: .color(ink))
             }
             var mouth = Path()
-            if happy {
+            if sad {
+                mouth.move(to: CGPoint(x: 77 * k, y: 92 * k))
+                mouth.addQuadCurve(to: CGPoint(x: 101 * k, y: 92 * k), control: CGPoint(x: 89 * k, y: 80 * k))
+            } else if happy {
                 mouth.move(to: CGPoint(x: 72 * k, y: 80 * k))
                 mouth.addQuadCurve(to: CGPoint(x: 106 * k, y: 80 * k), control: CGPoint(x: 89 * k, y: 100 * k))
             } else {
@@ -199,25 +212,42 @@ struct PayCoin: View {
     var lifted: Bool = false
     /// No glow or drop (a small coin on a card).
     var plain: Bool = false
+    /// The pay is short (Fix28Pay): a warm peach coin that frowns.
+    var short: Bool = false
     @Environment(\.colorScheme) private var scheme
+
+    /// The pearl: lime to cyan; short, white to #FFE2C0 to #F5A76B.
+    private var stops: [Gradient.Stop] {
+        if short {
+            return [Gradient.Stop(color: Color(hex: 0xFFFFFF), location: 0),
+                    Gradient.Stop(color: Color(hex: 0xFFE2C0), location: 0.45),
+                    Gradient.Stop(color: Color(hex: 0xF5A76B), location: 1)]
+        }
+        return [Gradient.Stop(color: Color(hex: 0xF6FFDD), location: 0),
+                Gradient.Stop(color: Color(hex: 0xD3F59A), location: 0.4),
+                Gradient.Stop(color: Color(hex: 0x8FE3C8), location: 0.7),
+                Gradient.Stop(color: Color(hex: 0x5CC3DA), location: 1)]
+    }
+
+    private func glow(_ paper: Bool) -> Color {
+        if plain { return .clear }
+        if short { return Color(hex: 0xF5A76B, opacity: lifted ? 0.6 : 0.4) }
+        return Color(hex: paper ? 0x5AD2AA : 0xBEF5AA, opacity: lifted ? 0.75 : 0.5)
+    }
 
     var body: some View {
         let paper = scheme == .light
         let font: CGFloat = max(10, size * 0.205)
         ZStack {
-            Circle().fill(RadialGradient(stops: [
-                Gradient.Stop(color: Color(hex: 0xF6FFDD), location: 0),
-                Gradient.Stop(color: Color(hex: 0xD3F59A), location: 0.4),
-                Gradient.Stop(color: Color(hex: 0x8FE3C8), location: 0.7),
-                Gradient.Stop(color: Color(hex: 0x5CC3DA), location: 1),
-            ], center: UnitPoint(x: 0.4, y: 0.32), startRadius: 0, endRadius: size * 0.907))
+            Circle().fill(RadialGradient(stops: stops, center: UnitPoint(x: 0.4, y: 0.32), startRadius: 0,
+                                         endRadius: size * 0.907))
             // inset 0 -14px 30px rgba(20,110,120,.35)
             Circle().fill(LinearGradient(colors: [Color(hex: 0x146E78, opacity: 0), Color(hex: 0x146E78, opacity: 0.3)],
                                          startPoint: UnitPoint(x: 0.5, y: 0.6), endPoint: .bottom))
             Circle().fill(RadialGradient(colors: [Color.white.opacity(0.98), Color.white.opacity(0)],
                                          center: UnitPoint(x: 0.32, y: 0.24), startRadius: 0, endRadius: size * 0.285))
             Circle().strokeBorder(Color.white.opacity(lifted ? 0.5 : 0.4), lineWidth: 6)
-            PayFace(happy: happy)
+            PayFace(happy: happy, sad: short)
             Text(amount)
                 .font(.geist(font, .semibold)).tracking(em: -0.045, size: font)
                 .monospacedDigit()
@@ -227,8 +257,7 @@ struct PayCoin: View {
                 .offset(y: size * 0.1525)
         }
         .frame(width: size, height: size)
-        .shadow(color: plain ? .clear : Color(hex: paper ? 0x5AD2AA : 0xBEF5AA, opacity: lifted ? 0.75 : 0.5),
-                radius: lifted ? 45 : 35)
+        .shadow(color: glow(paper), radius: lifted ? 45 : 35)
         .shadow(color: plain ? .clear : Color.black.opacity(paper ? 0.22 : 0.7), radius: lifted ? 30 : 23, y: lifted ? 40 : 26)
     }
 }
@@ -251,15 +280,60 @@ private struct PayFloat: ViewModifier {
     }
 }
 
+/// The short bar (Fix28Pay ".gap .ln"): 18 tall and round, striped warm past what came in
+/// (115°, 7 on 7 off), lime to cyan up to `fraction`.
+struct PayShortBar: View {
+    var fraction: Double
+
+    var body: some View {
+        GeometryReader { g in
+            let w: CGFloat = g.size.width
+            let fill: CGFloat = w * CGFloat(max(0, min(1, fraction)))
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color(hex: 0xF5A76B, opacity: 0.2))
+                Canvas { ctx, size in
+                    let stripe = Color(hex: 0xF5A76B, opacity: 0.55)
+                    let lean: CGFloat = size.height * 0.47
+                    var x: CGFloat = -lean
+                    while x < size.width + lean {
+                        var p = Path()
+                        p.move(to: CGPoint(x: x, y: size.height))
+                        p.addLine(to: CGPoint(x: x + 7, y: size.height))
+                        p.addLine(to: CGPoint(x: x + 7 + lean, y: 0))
+                        p.addLine(to: CGPoint(x: x + lean, y: 0))
+                        p.closeSubpath()
+                        ctx.fill(p, with: .color(stripe))
+                        x += 14
+                    }
+                }
+                .clipShape(Capsule())
+                Capsule().fill(Way25Ink.okGradient).frame(width: fill)
+            }
+        }
+        .frame(height: 18)
+        .accessibilityHidden(true)
+    }
+}
+
 // MARK: A jar
 
+/// The badge on a jar while the pay is short (Fix28Pay ".mns", ".lkk").
+enum PayTrimMark {
+    /// − : tap to take up to 100 off.
+    case minus
+    /// 🔒 : bills, rents and debts stay whole.
+    case lock
+}
+
 /// A jar (".pj .pb"): a 9pt neck 12 in from the sides, the glass body (18 / 26 corners, 2pt
-/// edge) with the liquid at 84% once poured, the emoji, and the ✓ badge at the top right.
+/// edge) with the liquid at 84% once poured, the emoji, and the ✓ badge at the top right (− or
+/// 🔒 instead while the pay is short).
 struct PayJarGlyph: View {
     var kind: PaydayJarKind
     var filled: Bool
     var over: Bool
     var sizes: PaySizes
+    var mark: PayTrimMark? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -298,7 +372,9 @@ struct PayJarGlyph: View {
         .frame(maxWidth: sizes.jarW)
         .frame(height: sizes.jarH)
         .overlay(alignment: .topTrailing) {
-            if filled {
+            if let mark {
+                trimBadge(mark)
+            } else if filled {
                 Text("✓").font(.geist(12, .semibold)).foregroundStyle(PayInk.lime)
                     .frame(width: 25, height: 25)
                     .background(Circle().fill(PayInk.ink))
@@ -309,6 +385,28 @@ struct PayJarGlyph: View {
         }
         .animation(reduce ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.9), value: filled)
         .accessibilityHidden(true)
+    }
+
+    /// ".mns": 28pt, the warm gradient, a 20pt − (Geist has no bold here: semibold); ".lkk": 24pt, the page colour, a thin
+    /// edge and 🔒.
+    @ViewBuilder
+    private func trimBadge(_ m: PayTrimMark) -> some View {
+        switch m {
+        case .minus:
+            Text("−").font(.geist(20, .semibold)).foregroundStyle(Way25Ink.warnText)
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(LinearGradient(colors: [Way25Ink.warnA, Way25Ink.warnB],
+                                                         startPoint: .top, endPoint: .bottom)))
+                .offset(x: 8, y: -7)
+                .transition(.opacity)
+        case .lock:
+            Text("🔒").font(.system(size: 12))
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(Way25Ink.page))
+                .overlay { Circle().strokeBorder(PayInk.line, lineWidth: 1.5) }
+                .offset(x: 5, y: -7)
+                .transition(.opacity)
+        }
     }
 
     private func glowColor(_ paper: Bool) -> Color {
@@ -373,14 +471,19 @@ struct PaydayView: View {
         let poured: Set<PaydayJarKind>
         var done: Bool { plan.isDone(poured) }
         var toSplit: Double { plan.toSplit(poured) }
+        /// The jars (as trimmed this month) take more than came in: nothing pours until it fits.
+        var short: Bool { plan.isShort }
+        /// Every jar is full and the pay covers them.
+        var allSet: Bool { plan.isAllSet(poured) }
     }
 
     private func now(_ L: Ledger) -> Now {
         let h = L.household
-        let plan = PaydayPlan(BudgetPayday.input(L))
         let payday = Payday.current(today: L.todayIso, h)
         let key = Payday.key(payday, h)
         let rec = Payday.record(h, key: key)
+        // This month's trims (when the pay was short) come off Budget's amounts here only.
+        let plan = PaydayPlan(BudgetPayday.input(L)).trimmed(rec.trim)
         let poured = Payday.poured(plan, record: rec, rentPut: Payday.rentPut(h, key: key))
         return Now(plan: plan, payday: payday, key: key, record: rec, poured: poured)
     }
@@ -389,19 +492,25 @@ struct PaydayView: View {
         let n = now(L)
         let hasPay = Payday.hasPay(L.household)
         return Way25Panes(title: "Payday", cap: router.backTitle) {
-            if hasPay { pill(n) }
+            if hasPay { pill(L, n) }
         } left: {
             if hasPay {
-                coinBlock(L, n).rise(0)
+                if n.short {
+                    shortCard(L, n).rise(0)
+                } else {
+                    coinBlock(L, n).rise(0)
+                }
                 under(L, n).rise(1)
             } else {
                 setupCard.rise(0)
             }
         } right: {
             if hasPay {
-                jarGrid(L, n).rise(1).padding(.top, 2)
+                jarSection(L, n).rise(1).padding(.top, 2)
                 if n.plan.jars.isEmpty {
                     emptyCard.rise(2)
+                } else if n.short {
+                    takeBlock(L, n).rise(2).padding(.top, 6)
                 } else if !n.done {
                     holdBlock(L, n).rise(2).padding(.top, 6)
                 } else {
@@ -423,19 +532,33 @@ struct PaydayView: View {
 
     // MARK: Header and left pane
 
-    /// ".zok": "💰 It’s in", "4 of 8", "✓ All set".
-    private func pill(_ n: Now) -> some View {
+    /// ".zok": "💰 It’s in" ("It all fits" once a trim made it fit), "4 of 8", "✓ All set" (only
+    /// once every jar is full and the pay covers them); ".zwarn": "Short by 320".
+    private func pill(_ L: Ledger, _ n: Now) -> some View {
         let total = n.plan.jars.count
         let count = n.plan.count(n.poured)
-        let text: String = n.done ? "✓ All set" : (count > 0 ? "\(count) of \(total)" : "💰 It’s in")
-        let say: String = n.done ? "All set" : (count > 0 ? "\(count) of \(total) jars filled" : "Your pay is in")
+        let gap: Double = n.plan.short
+        let fresh: String = n.plan.cutTotal >= 0.5 ? "It all fits" : "💰 It’s in"
+        let freshSay: String = n.plan.cutTotal >= 0.5 ? "It all fits: the pay covers every jar" : "Your pay is in"
+        let text: String
+        let say: String
+        if n.short {
+            text = "Short by \(L.money.num(gap))"
+            say = "Short by \(L.money.f(gap)): the jars take more than came in"
+        } else if n.allSet {
+            text = "✓ All set"
+            say = "All set"
+        } else {
+            text = count > 0 ? "\(count) of \(total)" : fresh
+            say = count > 0 ? "\(count) of \(total) jars filled" : freshSay
+        }
         return Text(text)
             .font(.geist(13, .semibold))
-            .foregroundStyle(PayInk.ink)
+            .foregroundStyle(n.short ? Way25Ink.warnText : PayInk.ink)
             .lineLimit(1).fixedSize()
             .padding(.horizontal, 12)
             .frame(height: 30)
-            .background(Capsule().fill(Way25Ink.okGradient))
+            .background(Capsule().fill(n.short ? Way25Ink.warnGradient : Way25Ink.okGradient))
             .contentTransition(.opacity)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(say)
@@ -455,6 +578,60 @@ struct PaydayView: View {
         }
         .frame(height: s.box)
         .padding(.bottom, 12)
+    }
+
+    /// The short coin's size (Fix28Pay "--fz": 260 / 88 / 106).
+    private var shortCoin: CGFloat {
+        if wide { return 260 }
+        return railShown ? 88 : 106
+    }
+
+    /// While the pay is short (Fix28Pay ".fc2"): the coin frowning in a card, what came in and
+    /// what the jars take, and the bar (lime to cyan up to what came in, striped past it).
+    private func shortCard(_ L: Ledger, _ n: Now) -> some View {
+        let m = L.money
+        let d: CGFloat = shortCoin
+        let income: Double = n.plan.income
+        let need: Double = n.plan.planned
+        // At most 94% so the striped part always shows.
+        let frac: Double = need > 0 ? max(0, min(0.94, income / need)) : 1
+        let say: String = "\(m.f(income)) came in, the jars need \(m.f(need))"
+        return VStack(spacing: 0) {
+            GeometryReader { g in
+                PayCoin(size: min(d, g.size.width), amount: "", happy: false, plain: !wide, short: true)
+                    .modifier(PayFloat(on: !reduce))
+                    .frame(width: g.size.width, height: d)
+            }
+            .frame(height: d)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Short by \(m.f(n.plan.short))")
+            .accessibilityAddTraits(.isImage)
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 4) {
+                        Text("In").font(.geist(14)).foregroundStyle(PayInk.sub)
+                        Text(m.num(income)).font(.geist(14, .semibold)).foregroundStyle(Tok.text)
+                    }
+                    Spacer(minLength: 8)
+                    HStack(spacing: 4) {
+                        Text("Jars").font(.geist(14)).foregroundStyle(PayInk.sub)
+                        Text(m.num(need)).font(.geist(14, .semibold)).foregroundStyle(Tok.text)
+                            .contentTransition(.numericText())
+                    }
+                }
+                .monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.8)
+                PayShortBar(fraction: frac)
+                    .animation(reduce ? nil : Motion.tint, value: frac)
+            }
+            .padding(.top, 14)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(say)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity)
+        .background { GlassCardBackground(radius: 34) }
+        .animation(reduce ? nil : Motion.tint, value: need)
     }
 
     private func coinSize(_ n: Now, scale: CGFloat) -> CGFloat {
@@ -573,6 +750,56 @@ struct PaydayView: View {
 
     // MARK: Jars
 
+    /// The jars; while the pay is short they sit in a card under "Tap a jar to trim it"
+    /// (Fix28Pay). "Put it back" follows when something was trimmed and nothing is poured yet.
+    @ViewBuilder
+    private func jarSection(_ L: Ledger, _ n: Now) -> some View {
+        if n.short {
+            VStack(alignment: .leading, spacing: 0) {
+                Cap("Tap a jar to trim it")
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 16)
+                jarGrid(L, n)
+                trimLine(L, n, top: 8)
+            }
+            .padding(.top, 16).padding(.horizontal, 14).padding(.bottom, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { GlassCardBackground(radius: 34) }
+        } else {
+            VStack(spacing: 0) {
+                jarGrid(L, n)
+                trimLine(L, n, top: 10)
+            }
+        }
+    }
+
+    /// "320 taken off this month · Put it back": the trims go back (the month may be short
+    /// again). Only while nothing is poured, so what's in the jars never changes under them.
+    @ViewBuilder
+    private func trimLine(_ L: Ledger, _ n: Now, top: CGFloat) -> some View {
+        let m = L.money
+        let total: Double = n.plan.cutTotal
+        if total >= 0.5 && n.plan.count(n.poured) == 0 {
+            Button {
+                store.removeHouseholdFields(["paydayLog.\(n.key).trim"])
+            } label: {
+                HStack(spacing: 6) {
+                    Text("\(m.num(total)) taken off this month").font(.geist(13)).foregroundStyle(PayInk.sub)
+                    Text("Put it back").font(.geist(13, .semibold)).foregroundStyle(Tok.text)
+                }
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(m.f(total)) taken off the jars this month")
+            .accessibilityHint("Puts it back. Budget's limits never changed.")
+            .accessibilityAddTraits(.isButton)
+            .padding(.top, top)
+        }
+    }
+
     /// ".pjs": 4 across, 14 down and 10 across apart (18 across upright).
     private func jarGrid(_ L: Ledger, _ n: Now) -> some View {
         let s = sizes
@@ -590,11 +817,20 @@ struct PaydayView: View {
         let filled: Bool = n.poured.contains(j.kind)
         let isOver: Bool = over == j.kind
         let m = L.money
+        // Short: a tap takes up to 100 off (bills, rents and debts are locked).
+        let step: Double = n.plan.trimStep(j.kind)
+        let mark: PayTrimMark? = n.short ? (j.kind.locked ? .lock : (step > 0 ? .minus : nil)) : nil
         return Button {
-            if filled { takeOut(j.kind, L, n) } else { pour(j.kind, L, n) }
+            if n.short {
+                if step > 0 { trim(j.kind, step, n) }
+            } else if filled {
+                takeOut(j.kind, L, n)
+            } else {
+                pour(j.kind, L, n)
+            }
         } label: {
             VStack(spacing: 0) {
-                PayJarGlyph(kind: j.kind, filled: filled, over: isOver, sizes: sizes)
+                PayJarGlyph(kind: j.kind, filled: filled, over: isOver, sizes: sizes, mark: mark)
                 Text(m.num(j.amount)).font(.geist(16, .semibold)).tracking(em: -0.02, size: 16)
                     .monospacedDigit()
                     .foregroundStyle(Tok.text)
@@ -614,9 +850,35 @@ struct PaydayView: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(j.kind.name), \(m.f(j.amount))\(filled ? ", filled" : "")")
-        .accessibilityHint(filled ? "Takes it back out" : "Fills it")
-        .accessibilityAddTraits(filled ? [.isButton, .isSelected] : .isButton)
+        .accessibilityLabel(jarLabel(L, n, j, filled: filled))
+        .accessibilityHint(jarHint(L, n, j, filled: filled))
+        .accessibilityAddTraits(jarTraits(n, j, filled: filled))
+    }
+
+    private func jarLabel(_ L: Ledger, _ n: Now, _ j: PaydayJar, filled: Bool) -> String {
+        let m = L.money
+        let cut: Double = n.plan.cut(j.kind)
+        var out: String = "\(j.kind.name), \(m.f(j.amount))"
+        if cut >= 0.5 { out += ", \(m.f(cut)) taken off this month" }
+        if filled { out += ", filled" }
+        if n.short && j.kind.locked { out += ", stays whole" }
+        return out
+    }
+
+    private func jarHint(_ L: Ledger, _ n: Now, _ j: PaydayJar, filled: Bool) -> String {
+        if n.short {
+            let step: Double = n.plan.trimStep(j.kind)
+            return step > 0 ? "Takes \(L.money.f(step)) off, for this month only" : ""
+        }
+        return filled ? "Takes it back out" : "Fills it"
+    }
+
+    private func jarTraits(_ n: Now, _ j: PaydayJar, filled: Bool) -> AccessibilityTraits {
+        if n.short {
+            guard n.plan.trimStep(j.kind) > 0 else { return filled ? .isSelected : [] }
+            return filled ? [.isButton, .isSelected] : .isButton
+        }
+        return filled ? [.isButton, .isSelected] : .isButton
     }
 
     // MARK: Hold
@@ -638,34 +900,51 @@ struct PaydayView: View {
         }
     }
 
+    /// While short (Fix28Pay): "Take 320 from Other" (or "Take 200 from Other and 120 from
+    /// Weekly") where the hold button goes, and "Bills, rents and debts stay whole". When the
+    /// locked jars alone take more than came in, trimming can't fix it: a line says so instead.
+    @ViewBuilder
+    private func takeBlock(_ L: Ledger, _ n: Now) -> some View {
+        let m = L.money
+        let takes: [PaydayTake] = n.plan.cover()
+        if takes.isEmpty {
+            Text("Bills, rents and debts stay whole, and they alone take more than came in. Lower one on Budget to make it fit.")
+                .font(.geist(14)).foregroundStyle(PayInk.sub)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+        } else {
+            let line: String = Payday.takeLine(takes) { (v: Double) -> String in m.num(v) }
+            VStack(spacing: 6) {
+                GlowButton(line, kind: .glass, full: true, height: 56, fontSize: 16) { take(takes, n) }
+                    .accessibilityHint("For this month only. Budget's limits stay as they are.")
+                Text("Bills, rents and debts stay whole").font(.geist(14)).foregroundStyle(PayInk.sub)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
     // MARK: Done
 
     /// "LEFT OVER · 5,513" and the three places it can go.
     private func leftCard(_ L: Ledger, _ n: Now) -> some View {
         let m = L.money
         let left: Double = n.plan.leftOver
+        let options: [PaydayLeft] = leftOptions(L, n)
+        // Never short here: a short month shows the trim instead, until it fits.
         return VStack(alignment: .leading, spacing: 0) {
-            if left < -0.5 {
-                Cap("Short by · \(m.num(-left))", color: Tok.hot)
-                Text("The jars take more than came in. Lower a limit on Budget, or take it from the bill buffer next month.")
-                    .font(.geist(14)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-            } else {
-                Cap("Left over · \(m.num(max(0, left)))")
-                let options: [PaydayLeft] = leftOptions(L, n)
-                HStack(spacing: 8) {
-                    ForEach(options, id: \.self) { (c: PaydayLeft) in
-                        leftButton(c, on: n.record.leftChoice == c) { pickLeft(c, L, n) }
-                    }
+            Cap("Left over · \(m.num(max(0, left)))")
+            HStack(spacing: 8) {
+                ForEach(options, id: \.self) { (c: PaydayLeft) in
+                    leftButton(c, on: n.record.leftChoice == c) { pickLeft(c, L, n) }
                 }
-                .padding(.top, 12)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Where the left over money goes")
-                Text(leftNote(L, n)).font(.geist(13)).foregroundStyle(PayInk.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
             }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Where the left over money goes")
+            Text(leftNote(L, n)).font(.geist(13)).foregroundStyle(PayInk.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -838,13 +1117,27 @@ struct PaydayView: View {
     }
 
     private func pour(_ k: PaydayJarKind, _ L: Ledger, _ n: Now) {
-        guard n.plan.has(k), !n.poured.contains(k) else { return }
+        guard !n.short, n.plan.has(k), !n.poured.contains(k) else { return }
         store.updateHousehold(pourFields(k, n))
     }
 
     private func pourNext(_ L: Ledger, _ n: Now) {
         guard let next = n.plan.next(n.poured) else { return }
         pour(next.kind, L, n)
+    }
+
+    /// Short: takes `amount` off a jar for this month (added to what it already had off).
+    private func trim(_ k: PaydayJarKind, _ amount: Double, _ n: Now) {
+        take([PaydayTake(kind: k, amount: amount)], n)
+    }
+
+    /// Short: "Take …" writes each jar's trim into the payday's record; Budget's limits stay.
+    private func take(_ takes: [PaydayTake], _ n: Now) {
+        guard n.short else { return }
+        let after: [PaydayJarKind: Double] = Payday.trimAfter(n.plan, takes: takes)
+        var f: [AnyHashable: Any] = [:]
+        for (k, v) in after { f["paydayLog.\(n.key).trim.\(k.rawValue)"] = v }
+        store.updateHousehold(f)
     }
 
     /// Takes a jar back out. When the left over had gone to the studio, that goes back too (the
@@ -868,7 +1161,7 @@ struct PaydayView: View {
     private func pourAll(_ L: Ledger, _ n: Now) {
         pourTask?.cancel()
         let rest: [PaydayJar] = n.plan.remaining(n.poured)
-        guard !rest.isEmpty else { return }
+        guard !n.short, !rest.isEmpty else { return }
         if reduce {
             var f: [AnyHashable: Any] = [:]
             for j in rest { f.merge(pourFields(j.kind, n)) { (_: Any, new: Any) -> Any in new } }
@@ -929,7 +1222,8 @@ struct PaydayView: View {
 // MARK: Today
 
 /// Today, on payday only: "It’s payday", what's in and Split it (opens the page; Back returns
-/// to Today). Once every jar is full: "Payday · all set" and what's left over.
+/// to Today). While the pay is short: "… short by 320, trim a jar to split" and a frowning coin.
+/// Only once every jar is full and the pay covers them: "Payday · all set" and what's left over.
 @MainActor
 struct TodayPaydayCard: View {
     var L: Ledger
@@ -938,18 +1232,26 @@ struct TodayPaydayCard: View {
     var body: some View {
         let h = L.household
         let m = L.money
-        let plan = PaydayPlan(BudgetPayday.input(L))
         let key = Payday.key(L.todayIso, h)
-        let poured = Payday.poured(plan, record: Payday.record(h, key: key), rentPut: Payday.rentPut(h, key: key))
-        let done: Bool = plan.isDone(poured)
+        let rec = Payday.record(h, key: key)
+        let plan = PaydayPlan(BudgetPayday.input(L)).trimmed(rec.trim)
+        let poured = Payday.poured(plan, record: rec, rentPut: Payday.rentPut(h, key: key))
+        let done: Bool = plan.isAllSet(poured)
+        let short: Bool = plan.isShort
         let count: Int = plan.count(poured)
         let title: String = done ? "Payday · all set" : "It’s payday"
-        let sub: String = done
-            ? "\(m.f(max(0, plan.leftOver))) left over"
-            : (count > 0 ? "\(count) of \(plan.jars.count) jars filled · \(m.f(plan.toSplit(poured))) to go"
-                         : "\(m.f(plan.income)) is in · your jars are ready to fill")
-        HStack(spacing: 14) {
-            PayCoin(size: 30, amount: "", happy: done, plain: true)
+        let sub: String
+        if short {
+            sub = "\(m.f(plan.income)) is in · short by \(m.f(plan.short)), trim a jar to split"
+        } else if done {
+            sub = "\(m.f(max(0, plan.leftOver))) left over"
+        } else if count > 0 {
+            sub = "\(count) of \(plan.jars.count) jars filled · \(m.f(plan.toSplit(poured))) to go"
+        } else {
+            sub = "\(m.f(plan.income)) is in · your jars are ready to fill"
+        }
+        return HStack(spacing: 14) {
+            PayCoin(size: 30, amount: "", happy: done, plain: true, short: short)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.geist(17, .semibold)).foregroundStyle(Tok.text)
@@ -969,7 +1271,8 @@ struct TodayPaydayCard: View {
 
 // MARK: Budget header
 
-/// "💰 Payday" beside Budget's title (lit on payday until every jar is full).
+/// "💰 Payday" beside Budget's title (lit on payday until every jar is full and the pay covers
+/// them).
 @MainActor
 struct BudgetPaydayChip: View {
     var L: Ledger
@@ -985,10 +1288,11 @@ struct BudgetPaydayChip: View {
     }
 
     private func pouredAll(_ h: Household) -> Bool {
-        let plan = PaydayPlan(BudgetPayday.input(L))
         let key = Payday.key(L.todayIso, h)
-        let poured = Payday.poured(plan, record: Payday.record(h, key: key), rentPut: Payday.rentPut(h, key: key))
-        return plan.isDone(poured)
+        let rec = Payday.record(h, key: key)
+        let plan = PaydayPlan(BudgetPayday.input(L)).trimmed(rec.trim)
+        let poured = Payday.poured(plan, record: rec, rentPut: Payday.rentPut(h, key: key))
+        return plan.isAllSet(poured)
     }
 }
 
@@ -999,16 +1303,20 @@ struct BudgetPaydayChip: View {
 /// the payday to its last day), and refreshed whenever Today or Payday shows. Never asks for
 /// permission here. Its buttons (`ReminderActions`): Split as Usual fills every jar still empty
 /// without opening the app, so each reminder carries that payday's jars and the rent jar's
-/// amount as they are now; Tonight asks again at 8 PM.
+/// amount as they are now, and how short the pay is (before any trim): while it's short and that
+/// payday's trims don't cover it, Split as Usual does nothing (the jars wait for a trim on
+/// Payday); Tonight asks again at 8 PM.
 @MainActor
 enum PaydayReminder {
     static let ids: [String] = ["\(LocalReminders.Kind.payday.rawValue).0", "\(LocalReminders.Kind.payday.rawValue).1"]
 
-    /// Changes when what Split as Usual would write changes (the jars, the rent jar's amount),
-    /// so the reminders are scheduled again.
+    /// Changes when what Split as Usual would write changes (the jars, the rent jar's amount,
+    /// how short the pay is), so the reminders are scheduled again.
     static func stamp(_ L: Ledger) -> String {
         let plan = PaydayPlan(BudgetPayday.input(L))
-        return plan.jars.map { (j: PaydayJar) -> String in j.kind.rawValue }.joined(separator: ",") + "|\(Int(plan.amount(.rent)))"
+        let jars: String = plan.jars.map { (j: PaydayJar) -> String in j.kind.rawValue }.joined(separator: ",")
+        let short: Int = Int(plan.short.rounded())
+        return jars + "|\(Int(plan.amount(.rent)))|\(short)"
     }
 
     static func refresh(_ L: Ledger) async {
@@ -1016,14 +1324,19 @@ enum PaydayReminder {
         guard LocalReminders.isOn(.payday) else { return }
         guard await LocalReminders.allowed() else { return }
         let plan = PaydayPlan(BudgetPayday.input(L))
-        // Every jar is full: "Tonight" has nothing left to ask.
+        // Every jar is full and the pay covers them: "Tonight" has nothing left to ask.
         let todayKey: String = Payday.key(L.todayIso, h)
+        let todayRec: PaydayRecord = Payday.record(h, key: todayKey)
+        let todayPlan: PaydayPlan = plan.trimmed(todayRec.trim)
         if Payday.isDay(L.todayIso, h),
-           plan.isDone(Payday.poured(plan, record: Payday.record(h, key: todayKey), rentPut: Payday.rentPut(h, key: todayKey))) {
+           todayPlan.isAllSet(Payday.poured(todayPlan, record: todayRec, rentPut: Payday.rentPut(h, key: todayKey))) {
             LocalReminders.cancel(ReminderActions.payTonightId)
         }
         let jars: String = plan.jars.map { (j: PaydayJar) -> String in j.kind.rawValue }.joined(separator: ",")
         let rent: String = String(plan.amount(.rent))
+        // How short Budget's plan is before any trim (0 when it fits): Split as Usual checks it
+        // against that payday's trims.
+        let short: String = String(plan.short)
         guard Payday.hasPay(h) else {
             for id in ids { LocalReminders.cancel(id) }
             return
@@ -1047,7 +1360,7 @@ enum PaydayReminder {
             when.day = p[2]
             when.hour = Payday.reminderHour
             when.minute = 0
-            let info: [String: String] = ["payKey": Payday.key(dates[i], h), "jars": jars, "rent": rent]
+            let info: [String: String] = ["payKey": Payday.key(dates[i], h), "jars": jars, "rent": rent, "short": short]
             LocalReminders.schedule(.payday, id: id, title: "It’s Payday", body: "Your jars are ready to fill.",
                                     when: when, repeats: false, link: "twofold://payday", info: info)
         }

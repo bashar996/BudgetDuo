@@ -5,8 +5,10 @@ import UniformTypeIdentifiers
 /// the statement's summary card ("2 to check"), the lines still waiting for a category, each
 /// its own card ("Pick a category"), and + Choose another file; before any import, the dashed
 /// drop card instead. The details: for the statement, what was read, sorted and skipped, the
-/// Auto-sort / Skip duplicates switches, then Add (dimmed until each line has a category),
-/// Undo import or See in Activity; for a line, its amount and the categories to pick from.
+/// Auto-sort / Skip duplicates switches, then Add (dimmed until each line has a category) or
+/// See in Activity; for a line, its amount and the categories to pick from. After an import the
+/// page stays on its result, with the shared Undo bar (Fix28Undo, `Router.imported`) until the
+/// page closes; Undo leaves it saying "Taken back out".
 /// A file can be dropped anywhere on the list. Picking a file opens the import full screen
 /// (`ImportFlowView`): which account (unless Activity was showing one), the PDF password, the
 /// column check and the review.
@@ -90,15 +92,12 @@ struct ImportPage: View {
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: ImportPage.statementTypes) { picked($0) }
         .fullScreenCover(item: $job, onDismiss: reopenPicker) { j in
-            ImportFlowView(job: j) { acctId, _ in
+            ImportFlowView(job: j) { _, _ in
                 sel = nil
                 // A new import: an item's page (open Duo, unfolded on it) no longer fits it.
                 leaveItemPages()
-                // Show what was just imported (Activity for that account), unless some lines
-                // still wait for a category: they're picked here.
-                if ImportRecap.shared.last?.left.isEmpty ?? true {
-                    router.swap(.activity(account: acctId))
-                }
+                // Fix28Undo: the result stays on this page ("42 added"), with the Undo bar until
+                // the page closes; See in Activity shows what came in.
             }
         }
         .sensoryFeedback(.success, trigger: addedTick)
@@ -164,10 +163,11 @@ struct ImportPage: View {
             siblingChips.padding(.bottom, 12)
             if let last {
                 let missing = last.left.filter { $0.cat == nil }.count
-                let big: String = missing > 0 ? "\(missing) to check"
+                let big: String = last.takenBack ? "0 added" : missing > 0 ? "\(missing) to check"
                     : last.left.isEmpty ? "\(last.added) added" : "\(last.left.count) ready"
                 MpOverviewCard(cap: "\(importAccountLabel(last.acctId, L.accounts)) statement", big: big,
-                               note: summaryNote(last), selected: wide && sel == nil) { pick(nil) }
+                               note: last.takenBack ? "Taken back out" : summaryNote(last),
+                               selected: wide && sel == nil) { pick(nil) }
                     .rise(0)
                 if !last.left.isEmpty {
                     MpGroupHead(title: "Pick a category", sum: missing > 0 ? "\(missing) left" : "done")
@@ -283,20 +283,25 @@ struct ImportPage: View {
     private func statementDetail(_ L: Ledger, _ last: ImportRecap.Last) -> some View {
         let missing = last.left.filter { $0.cat == nil }.count
         let ready = missing == 0
-        let undoable = router.importUndo != nil && router.importUndo == last.undo
         let rowsWord = last.rows == 1 ? "entry" : "entries"
-        let big: String = !ready ? "\(missing) to check"
+        let big: String = last.takenBack ? "0 added" : !ready ? "\(missing) to check"
             : last.left.isEmpty ? "\(last.added) added" : "\(last.left.count) \(last.left.count == 1 ? "entry" : "entries")"
+        let bigCap: String = last.takenBack ? "Taken back out"
+            : !ready ? "Almost ready" : last.left.isEmpty ? "Added to Activity" : "Ready to add"
         MpHeadCard(icon: "📥", title: "\(importAccountLabel(last.acctId, L.accounts)) statement",
                    sub: "\(DateKit.monthName(last.month)), \(last.rows) \(rowsWord) found",
-                   bigCap: !ready ? "Almost ready" : last.left.isEmpty ? "Added to Activity" : "Ready to add",
-                   big: big, bigColor: ready ? Tok.cap : Tok.text,
-                   facts: [MpFact(label: "Sorted on its own", value: "\(last.added)"),
+                   bigCap: bigCap,
+                   big: big, bigColor: ready && !last.takenBack ? Tok.cap : Tok.text,
+                   facts: [MpFact(label: "Sorted on its own", value: "\(last.takenBack ? 0 : last.added)"),
                            MpFact(label: "Skipped as duplicates", value: "\(last.dupes)")])
             .rise(0)
         switchesCard.rise(1)
         FlowRow(spacing: 8) {
-            if last.left.isEmpty {
+            if last.takenBack {
+                // Fix28Undo: nothing of it is in Activity any more; another file starts again.
+                Button("Choose another file") { picking = true }
+                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+            } else if last.left.isEmpty {
                 Button("See in Activity") { backToActivity(last.acctId) }
                     .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
             } else {
@@ -308,11 +313,6 @@ struct ImportPage: View {
                     .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18, kind: missing == 0 ? .primary : .glass))
                     .opacity(missing > 0 ? 0.55 : 1)
                     .accessibilityAddTraits(missing > 0 ? .isStaticText : [])
-            }
-            if undoable {
-                Button("Undo import") { undo(last.undo) }
-                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
-                    .accessibilityHint("Takes out every entry this import added")
             }
         }
         .rise(2)
@@ -384,20 +384,13 @@ struct ImportPage: View {
         let entries = last.left.map { ImportPlanner.entry($0, acctId: last.acctId) }
         let u = store.importEntries(entries)
         let merged = ImportUndo(txIds: last.undo.txIds + u.txIds, bills: last.undo.bills + u.bills)
-        router.imported(merged)
+        router.imported(merged, store)
         last.undo = merged
         last.added += entries.count
         last.left = []
         sel = nil
         withAnimation(Motion.spring) { recap.last = last }
         addedTick += 1
-    }
-
-    private func undo(_ u: ImportUndo) {
-        store.undoImport(u)
-        router.importUndo = nil
-        sel = nil
-        withAnimation(Motion.spring) { recap.last = nil }
     }
 
     // MARK: Picking the file

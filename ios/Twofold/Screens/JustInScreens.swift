@@ -19,6 +19,12 @@ import SwiftUI
 // After an answer: "✓ Filed", the ball turns lime, and Undo. Below everything, what came in today
 // with how it came ("💬 Bank text", "💳 Apple Pay", "💬 💳 Counted once", "✍️ By hand").
 // Reduce Motion: the ball doesn't bob.
+//
+// Round 28 (Fix28Card): every row names the card it went on, with its digits ("Shared ··0937"),
+// or "Not sure yet". A card no account has asks once, "Which card is this?": the parts read, a
+// dashed card with its digits, and the cards it could be plus "New card". The answer is kept
+// household-wide (`Household.autoCards`) and moves every entry asking about those digits. With
+// nothing to ask, the latest payment that logged itself shows on its card.
 
 /// Auto26's colours (`--zl`, `--zw`, `--zg`, `--zm`, the pills and the ball).
 enum AutoLook {
@@ -50,12 +56,15 @@ enum JustInAsk: Identifiable {
     case jar(Tx)
     /// A text and a card tap counted once, not confirmed yet.
     case twin(AutoItem, Tx)
+    /// Fix28Card: a card whose last four digits (these) no account has: which card is it?
+    case card(Tx, String)
 
     var id: String {
         switch self {
         case .amount(let i): return "amount-\(i.id)"
         case .jar(let t): return "jar-\(t.id)"
         case .twin(let i, _): return "twin-\(i.id)"
+        case .card(let t, _): return "card-\(t.id)"
         }
     }
 }
@@ -90,6 +99,13 @@ enum JustIn {
         let amounts: [AutoItem] = inbox.items.filter { AutoLog.asksAmount($0, now: now) }.sorted { $0.at > $1.at }
         for i in amounts { out.append(.amount(i)) }
         let from: String = DateKit.iso(now.addingTimeInterval(-14 * 86_400))
+        // Fix28Card: asked once per entry; one already answered (on the other phone, or by a new
+        // card with those digits) is moved by `JustInView.resolveCards`, not asked.
+        let memory: [String: String]? = store.household?.autoCards
+        for t in store.tx where t.date >= from {
+            guard let d = AutoLog.askedCard(t.ask) else { continue }
+            if AutoLog.answeredCard(t, accounts: store.accounts, memory: memory) == nil { out.append(.card(t, d)) }
+        }
         for t in store.tx where t.ask == "jar" && t.date >= from { out.append(.jar(t)) }
         for i in inbox.items where (i.askTwin ?? false) && i.state == .logged {
             if let id = i.txId, let t = store.tx.first(where: { $0.id == id }) { out.append(.twin(i, t)) }
@@ -137,6 +153,50 @@ enum JustIn {
         case nil: return "✍️"
         }
     }
+
+    // MARK: Cards (Fix28Card)
+
+    /// An account's last four digits: its own, else the ones this household picked it for.
+    static func digits(_ a: Account, _ L: Ledger) -> String? {
+        if let own = AutoLog.lastFour(a.last4) { return own }
+        let picked: [String] = (L.household.autoCards ?? [:]).filter { $0.value == a.id }.map(\.key).sorted()
+        return picked.first
+    }
+
+    /// "Shared ··0937", or the name alone when no digits are known.
+    static func cardName(_ a: Account, _ L: Ledger) -> String {
+        digits(a, L).map { a.name + " ··" + $0 } ?? a.name
+    }
+
+    /// The card an entry went on, for its row: "Shared ··0937", or "Not sure yet" while Just in
+    /// asks which card it was.
+    static func cardLabel(_ t: Tx, _ L: Ledger) -> String {
+        if AutoLog.askedCard(t.ask) != nil { return "Not sure yet" }
+        guard let a = L.accounts.first(where: { $0.id == t.acct }) else { return "No account" }
+        return cardName(a, L)
+    }
+
+    /// The same, for VoiceOver.
+    static func cardSpoken(_ t: Tx, _ L: Ledger) -> String {
+        if AutoLog.askedCard(t.ask) != nil { return "card not sure yet" }
+        guard let a = L.accounts.first(where: { $0.id == t.acct }) else { return "no account" }
+        return "on " + a.name + (digits(a, L).map { " ending " + $0 } ?? "")
+    }
+
+    /// The colours an account's card is drawn in (`PayCardPalette`): credit cards in their
+    /// order on Debts, then the other accounts.
+    static func palette(_ a: Account, _ L: Ledger) -> Int {
+        if let k = L.cards.firstIndex(where: { $0.id == a.id }) { return k }
+        return L.cards.count + (L.accounts.firstIndex(where: { $0.id == a.id }) ?? 0)
+    }
+
+    /// The parts read for an entry: from this phone's item when it has one (the bank, the
+    /// currency), else from the entry. `card` overrides the digits.
+    static func readParts(_ t: Tx, _ L: Ledger, item: AutoItem?, card: String?) -> [AutoReadPart] {
+        let twin: AutoItem? = item?.twinId.flatMap { AutoInbox.shared.item($0) }
+        return AutoLog.readParts(bank: item?.bank ?? twin?.bank, currency: item?.currency ?? L.household.currency,
+                                 amount: t.amt, merchant: item?.merchant ?? t.name, card: card ?? item?.card ?? twin?.card)
+    }
 }
 
 @MainActor
@@ -171,6 +231,11 @@ struct JustInView: View {
             }
         }
         .sensoryFeedback(.success, trigger: saves)
+        // Fix28Card: entries whose card was answered elsewhere (the other phone, or a new card
+        // added with those digits) move to it.
+        .onAppear { resolveCards() }
+        .onChange(of: store.accounts) { _, _ in resolveCards() }
+        .onChange(of: store.household?.autoCards) { _, _ in resolveCards() }
         // The 2-minute wait for a card tap's amount ends while the page is open.
         .task {
             while !Task.isCancelled {
@@ -184,7 +249,7 @@ struct JustInView: View {
         let asks: [JustInAsk] = JustIn.asks(store, inbox, now: now)
         let hero: JustInAsk? = done == nil ? asks.first : nil
         return SplitPage(title: "Just in", cap: "Today", route: .justIn, spacing: 14) {
-            pill(hero)
+            pill(L, hero)
         } list: {
             leftPart(L, hero, more: asks.count)
         } detail: {
@@ -197,7 +262,8 @@ struct JustInView: View {
     // MARK: Header pill
 
     @ViewBuilder
-    private func pill(_ hero: JustInAsk?) -> some View {
+    private func pill(_ L: Ledger, _ hero: JustInAsk?) -> some View {
+        let logged: Int = JustIn.autoToday(L).count
         if done != nil {
             JustInPill(text: "✓ Filed", warn: false)
         } else if let hero {
@@ -205,7 +271,12 @@ struct JustInView: View {
             case .amount: JustInPill(text: "No amount", warn: true)
             case .jar: JustInPill(text: "New place", warn: false)
             case .twin: JustInPill(text: "2 → 1", warn: false).accessibilityLabel("Two became one")
+            // Fix28Card: the board keeps the count while it asks.
+            case .card:
+                if logged > 0 { JustInPill(text: "\(logged) logged", warn: false) }
             }
+        } else if logged > 0 {
+            JustInPill(text: "\(logged) logged", warn: false)
         }
     }
 
@@ -220,7 +291,10 @@ struct JustInView: View {
             case .amount(let i): amountHero(L, i)
             case .jar(let t): jarHero(L, t)
             case .twin(let i, let t): twinHero(L, i, t)
+            case .card(let t, let d): cardAskHero(L, t, d)
             }
+        } else if let t = latestOnCard(L) {
+            cardHero(L, t)
         } else {
             emptyHero(L)
         }
@@ -314,6 +388,86 @@ struct JustInView: View {
             .rise(0)
     }
 
+    // MARK: The card (Fix28Card)
+
+    /// The latest entry that logged itself today on an account whose digits are known.
+    private func latestOnCard(_ L: Ledger) -> Tx? {
+        let today: [Tx] = JustIn.autoToday(L).sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+        guard let t = today.first, AutoLog.askedCard(t.ask) == nil,
+              let a = L.accounts.first(where: { $0.id == t.acct }), JustIn.digits(a, L) != nil else { return nil }
+        return t
+    }
+
+    /// Known card: the parts read, a line down, and the card it went on with the amount added.
+    private func cardHero(_ L: Ledger, _ t: Tx) -> some View {
+        let a: Account? = L.accounts.first { $0.id == t.acct }
+        let digits: String = a.flatMap { JustIn.digits($0, L) } ?? ""
+        let parts: [AutoReadPart] = JustIn.readParts(t, L, item: inbox.item(forTx: t.id), card: digits)
+        let refund: Bool = t.type == .income
+        let added: String = (refund ? "+" : "−") + fmt(t.amt)
+        let foot: String
+        if let a, a.type == .card {
+            foot = L.money.num(L.cardState(a).owedOnCard) + " owed"
+        } else if let a {
+            foot = L.money.num(L.balance(a)) + " in it"
+        } else {
+            foot = ""
+        }
+        let name: String = a?.name ?? "Card"
+        let change: String = refund ? "back" : "added"
+        let spoken: String = "\(name), ending \(digits), \(L.money.f(t.amt)) \(change), \(foot)"
+        return VStack(spacing: 0) {
+            AutoReadStrip(parts: parts)
+            JustInCardLink()
+            PayCardFace(name: name, tagLabel: "", tagValue: added, last4: digits, foot: foot, used: nil,
+                        palette: a.map { JustIn.palette($0, L) } ?? 0, height: 152)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
+            Button { router.openAutoLog() } label: {
+                Text("Automatic logging").font(.geist(14, .semibold)).foregroundStyle(Tok.cap)
+                    .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .rise(0)
+    }
+
+    /// New card: the parts read, a line down, the dashed card asking "Which card is this?", and
+    /// the cards it could be plus "New card". Asked once: the answer is kept for both phones.
+    private func cardAskHero(_ L: Ledger, _ t: Tx, _ digits: String) -> some View {
+        let parts: [AutoReadPart] = JustIn.readParts(t, L, item: inbox.item(forTx: t.id), card: digits)
+        let choices: [Account] = AutoLog.cardChoices(accounts: L.accounts)
+        return VStack(spacing: 0) {
+            AutoReadStrip(parts: parts)
+            JustInCardLink()
+            JustInCardAsk(amount: fmt(t.amt), digits: digits)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Which card is this? \(t.name), \(L.money.f(t.amt)), on a card ending \(digits). Asked once.")
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
+                ForEach(choices) { (a: Account) in
+                    JustInCardChoice(name: a.name, sub: JustIn.digits(a, L).map { "··" + $0 } ?? a.type.label) {
+                        pickCard(L, t, digits, a)
+                    }
+                    .accessibilityLabel(JustIn.digits(a, L).map { "\(a.name), ending \($0)" } ?? a.name)
+                    .accessibilityHint("Files every payment on the card ending \(digits) here, on both phones")
+                }
+                JustInCardChoice(name: "New card", sub: "+") {
+                    router.form = .newCardEnding(digits)
+                }
+                .accessibilityLabel("New card")
+                .accessibilityHint("Adds a card ending \(digits); its payments move to it")
+            }
+            .padding(.top, 12)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Pick the card")
+        }
+        .frame(maxWidth: .infinity)
+        .rise(0)
+    }
+
     // MARK: Right (or below): the details and today's list
 
     @ViewBuilder
@@ -328,6 +482,9 @@ struct JustInView: View {
                 }
             case .twin(let i, let t):
                 twinCard(L, i, t).rise(1)
+            case .card:
+                // Its row stays in today's list, as "Not sure yet".
+                EmptyView()
             }
         }
         logCard(L, skip: heroTx(hero)).rise(2)
@@ -339,6 +496,7 @@ struct JustInView: View {
         case .amount: return nil
         case .jar(let t): return t.id
         case .twin(_, let t): return t.id
+        case .card: return nil
         }
     }
 
@@ -422,13 +580,18 @@ struct JustInView: View {
             if !shown.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { k, t in
+                        let unsure: Bool = AutoLog.askedCard(t.ask) != nil
+                        let acct: Account? = L.accounts.first { $0.id == t.acct }
+                        // Fix28Card: the card, with its digits, then how it came.
+                        let sub: String = JustIn.cardLabel(t, L) + " · " + JustIn.viaLabel(t.via)
                         Button { router.edit(t) } label: {
                             JustInRow(emoji: Catalog.emoji(t.cat), tint: Tok.pastel(t.cat), name: t.name,
-                                      sub: JustIn.viaLabel(t.via), amount: fmt(t.amt), first: k == 0)
+                                      sub: sub, amount: fmt(t.amt), first: k == 0,
+                                      swatch: unsure ? nil : acct.map { JustIn.palette($0, L) }, unsure: unsure)
                         }
                         .buttonStyle(PressStyle(scale: 0.98))
                         .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(t.name), \(L.money.f(t.amt)), \(JustIn.viaSpoken(t.via))")
+                        .accessibilityLabel("\(t.name), \(L.money.f(t.amt)), \(JustIn.cardSpoken(t, L)), \(JustIn.viaSpoken(t.via))")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint("Double-tap to edit")
                     }
@@ -525,13 +688,50 @@ struct JustInView: View {
         }
     }
 
+    /// "Which card is this?" answered: every entry asking about those digits moves to the
+    /// account (then asks for its jar if the place is still new), and the answer is kept
+    /// household-wide so both phones file that card there from now on. Undo puts it all back.
+    private func pickCard(_ L: Ledger, _ t: Tx, _ digits: String, _ a: Account) {
+        let same: [Tx] = store.tx.filter { AutoLog.askedCard($0.ask) == digits }
+        for var o in same {
+            o.acct = a.id
+            o.ask = AutoLog.askAfterCard(o, places: L.household.autoCats)
+            store.save(o)
+        }
+        let old: String? = L.household.autoCards?[digits]
+        store.updateHousehold(["autoCards.\(digits)": a.id])
+        saves += 1
+        let before: [Tx] = same
+        let label: String = a.name + (AutoLog.lastFour(a.last4).map { " ··" + $0 } ?? "")
+        withAnimation(Motion.pick(reduce)) {
+            done = JustInDone(emoji: "💳", name: t.name, amount: fmt(t.amt), sub: "On \(label), and next time",
+                              source: JustIn.source(t.via)) {
+                // The answer goes first, so nothing moves the entries again on the way back.
+                if let old { store.updateHousehold(["autoCards.\(digits)": old]) } else { store.removeHouseholdFields(["autoCards.\(digits)"]) }
+                for o in before { store.save(o) }
+            }
+        }
+    }
+
+    /// Entries still asking about a card that now has an account (picked on the other phone, or
+    /// a new card added with its digits) move to it, without asking.
+    private func resolveCards() {
+        guard let L = store.ledger() else { return }
+        for var t in store.tx {
+            guard let id = AutoLog.answeredCard(t, accounts: L.accounts, memory: L.household.autoCards) else { continue }
+            t.acct = id
+            t.ask = AutoLog.askAfterCard(t, places: L.household.autoCats)
+            store.save(t)
+        }
+    }
+
     private func saveAmount(_ L: Ledger, _ i: AutoItem, _ amount: Double) {
         var item: AutoItem = i
         item.amount = (amount * 100).rounded() / 100
         item.currency = L.household.currency
         let via: String = item.twinId != nil ? "text+pay" : AutoLog.via([item.source])
         var t: Tx = AutoLogEngine.entry(item, amount: amount, via: via, household: L.household, who: store.me,
-                                        account: L.mainAccountId ?? "")
+                                        account: L.mainAccountId ?? "", accounts: L.accounts)
         t.id = AutoLogEngine.txId(item)
         store.save(t)
         item.state = .logged
@@ -858,6 +1058,110 @@ struct JustInReadCard: View {
     }
 }
 
+// MARK: - The card (Fix28Card)
+
+/// The parts read (".msg" with its marks): the amount in lime, the place in blue, the card's
+/// digits in lavender, a missing amount in amber. Rebuilt from the parsed fields; the text itself
+/// was never kept. VoiceOver reads it as one line.
+struct AutoReadStrip: View {
+    var parts: [AutoReadPart]
+
+    static let cardMark = Color(hex: 0xD9C8FF)
+    static let missingMark = Color(hex: 0xFFE2A6)
+
+    var body: some View {
+        FlowRow(spacing: 5) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
+                if let m = mark(p.mark) {
+                    Text(p.text).font(.geist(15, .semibold)).foregroundStyle(AutoLook.ink)
+                        .padding(.horizontal, 9).padding(.vertical, 3)
+                        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(m))
+                } else {
+                    Text(p.text).font(.geist(15)).foregroundStyle(AutoLook.mute).padding(.vertical, 3)
+                }
+            }
+        }
+        .padding(.horizontal, 17).padding(.vertical, 15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 26, style: .continuous).fill(AutoLook.wash))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(AutoLook.line, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("What Twofold read: " + parts.map(\.text).joined(separator: " ").replacingOccurrences(of: "··", with: "ending "))
+    }
+
+    private func mark(_ m: AutoReadPart.Mark) -> Color? {
+        switch m {
+        case .plain: return nil
+        case .amount: return AutoLook.lime
+        case .place: return AutoLook.placeMark
+        case .card: return Self.cardMark
+        case .missing: return Self.missingMark
+        }
+    }
+}
+
+/// The short line from the parts read down to the card (".lnk").
+struct JustInCardLink: View {
+    var body: some View {
+        Capsule().fill(AutoReadStrip.cardMark.opacity(0.7))
+            .frame(width: 3, height: 26)
+            .accessibilityHidden(true)
+    }
+}
+
+/// "Which card is this?" (".pcard.ask"): a dashed card with the amount, its digits and
+/// "Asked once".
+struct JustInCardAsk: View {
+    var amount: String
+    var digits: String
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text("Which card is this?").font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                    .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                Text(amount).font(.geist(26, .semibold)).foregroundStyle(Tok.text).lineLimit(1).fixedSize()
+            }
+            Spacer(minLength: 12)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("•••• " + digits)
+                    .font(.system(size: 15, weight: .medium, design: .monospaced))
+                    .tracking(em: 0.12, size: 15)
+                    .foregroundStyle(Tok.text).lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
+                Text("Asked once").font(.geist(12)).foregroundStyle(AutoLook.mute).lineLimit(1)
+            }
+        }
+        .padding(.vertical, 16).padding(.horizontal, 18)
+        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+        .background(shape.fill(AutoLook.wash))
+        .overlay(shape.strokeBorder(AutoLook.ghost, style: StrokeStyle(lineWidth: 1.5, dash: [7, 6])))
+    }
+}
+
+/// One card to pick (".pk button"): its name over its digits, or "New card" over "+".
+struct JustInCardChoice: View {
+    var name: String
+    var sub: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Text(name).font(.geist(15, .semibold)).foregroundStyle(Tok.text).lineLimit(1).minimumScaleFactor(0.8)
+                Text(sub).font(.geist(12)).foregroundStyle(AutoLook.mute).lineLimit(1)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(AutoLook.wash))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(AutoLook.line, lineWidth: 1.5))
+            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        }
+        .buttonStyle(PressStyle(scale: 0.94, animation: Motion.bounce))
+    }
+}
+
 /// A key on Just in's keypad (".kp button", ".qk button").
 struct JustInKey: View {
     var label: String
@@ -902,7 +1206,9 @@ struct JustInKeypad: View {
     }
 }
 
-/// A row on Just in's lists (".lg"): pastel tile, name and how it came, the amount.
+/// A row on Just in's lists (".lg"): pastel tile, name and how it came, the amount. Fix28Card:
+/// the card's colours in a small swatch before the line under the name (`swatch`, a
+/// `PayCardPalette` index), or a dashed one while the card is "Not sure yet" (`unsure`).
 struct JustInRow: View {
     var emoji: String
     var tint: Color
@@ -910,6 +1216,8 @@ struct JustInRow: View {
     var sub: String?
     var amount: String
     var first = false
+    var swatch: Int? = nil
+    var unsure = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -921,7 +1229,21 @@ struct JustInRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.geist(16, .medium)).foregroundStyle(Tok.text).lineLimit(1)
                 if let sub {
-                    Text(sub).font(.geist(12.5)).foregroundStyle(AutoLook.mute).lineLimit(1)
+                    HStack(spacing: 6) {
+                        if let swatch {
+                            let c: [Color] = PayCardPalette.colors(swatch)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(LinearGradient(colors: [c[0], c[2]], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 16, height: 11)
+                                .accessibilityHidden(true)
+                        } else if unsure {
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .strokeBorder(AutoLook.ghost, style: StrokeStyle(lineWidth: 1.2, dash: [2.5, 2]))
+                                .frame(width: 16, height: 11)
+                                .accessibilityHidden(true)
+                        }
+                        Text(sub).font(.geist(12.5)).foregroundStyle(AutoLook.mute).lineLimit(1)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -978,6 +1300,10 @@ struct TodayJustInCard: View {
             title = "Counted once at \(t.name)"
             emoji = Catalog.emoji(t.cat)
             badge = "💬"
+        case .card(let t, _)?:
+            title = "Which card at \(t.name)?"
+            emoji = "💳"
+            badge = JustIn.badge(JustIn.source(t.via))
         case nil:
             title = today == 1 ? "1 logged itself" : "\(today) logged themselves"
             emoji = "✓"

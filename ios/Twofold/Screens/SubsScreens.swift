@@ -10,10 +10,11 @@ import Observation
 // next charge on (paying that charge makes it the price), `icon` is its emoji.
 //
 // Paying a charge (hold to pay) logs its expense, as Bills does:
-// - monthly and yearly: `store.togglePaid` (the entry "bill-{id}-{yyyy-MM}" and `paid[yyyy-MM]`);
+// - monthly and yearly: the entry "bill-{id}-{yyyy-MM}" and `paid[yyyy-MM]`;
 // - weekly: the entry "bill-{id}-{yyyy-MM-dd}" (a week can't share a month key). A weekly
 //   charge is paid when an entry of the bill is dated that day.
-// Undo deletes the entry (with the Undo toast), which also marks a monthly or yearly one unpaid.
+// Both go through `BillPayKit` (Fix28Undo), with the one Undo bar. Tapping Paid deletes the
+// entry (marking a monthly or yearly one unpaid), and Undo on the bar puts that entry back.
 //
 // The page (list, then details): the Subscriptions jar on top (the same jar as Budget's, drawn
 // by the shared `SubJarView`): what's left of it ("AED 432 left of AED 560"), one icon slice per
@@ -421,9 +422,14 @@ enum SubPlan {
     }
 
     /// Pays one charge: its expense from the main account, in the bill's category. A price set
-    /// for the next charge becomes the price.
+    /// for the next charge becomes the price. With the router (Fix28Undo), through `BillPayKit`,
+    /// with the one Undo bar.
     @MainActor
-    static func pay(_ b: Bill, on date: String, _ L: Ledger, _ store: HouseholdStore) {
+    static func pay(_ b: Bill, on date: String, _ L: Ledger, _ store: HouseholdStore, _ router: Router? = nil) {
+        if let router {
+            BillPayKit.pay(b, due: date, weekly: cycle(b) == .week, L, store, router)
+            return
+        }
         var nb = b
         if let n = b.nextAmt {
             nb.amt = n
@@ -440,15 +446,11 @@ enum SubPlan {
         }
     }
 
-    /// Undoes a charge's payment: deletes its entry (Undo on the toast), which marks a monthly
-    /// or yearly one unpaid again.
+    /// Undoes a charge's payment: deletes its entry, which marks a monthly or yearly one unpaid
+    /// again. Fix28Undo: the one Undo bar puts that exact entry back.
     @MainActor
     static func unpay(_ b: Bill, on date: String, _ L: Ledger, _ store: HouseholdStore, _ router: Router) {
-        if let t = payment(b, date, L) {
-            router.delete(t, store)
-        } else if cycle(b) != .week {
-            store.togglePaid(BillRow(bill: b, due: date, isPaid: true), account: L.mainAccountId)
-        }
+        BillPayKit.unpay(b, due: date, weekly: cycle(b) == .week, payment: payment(b, date, L), L, store, router)
     }
 
     /// Sets how often it charges and its next charge: monthly on that day, weekly and yearly
@@ -1111,7 +1113,7 @@ struct SubscriptionsView: View {
                 ?? b.name + " charge"
             HoldButton(title, doneTitle: doneTitle, done: due == nil, holdingTitle: "Keep holding",
                        full: true, pulse: late, voiceLabel: voice, height: 52, fontSize: 15,
-                       onConfirm: { if let d = due { SubPlan.pay(b, on: d, L, store) } },
+                       onConfirm: { if let d = due { SubPlan.pay(b, on: d, L, store, router) } },
                        onUndo: { if let d = last { SubPlan.unpay(b, on: d, L, store, router) } })
                 .accessibilityHint(due == nil ? "Deletes the payment, with Undo" : "Logs the charge from your main account")
         }

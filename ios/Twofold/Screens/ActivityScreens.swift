@@ -6,21 +6,26 @@ import UniformTypeIdentifiers
 // MARK: - Activity
 
 /// Every entry of a budget month, as the list-and-details page (Duo5SplitActivity, Fold5Split,
-/// Up5Split). The list: the month's summary card, the search, then a glass card per entry under
-/// each day ("Today −AED 371"), and + Add an entry. The details: for the summary, the month
-/// (spent, came in, how many), who to show (All, each of you, Joint), the filters (category,
-/// account, amount and the month, each a menu on its chip), the biggest entries, Import a
-/// statement and Export CSV; for an entry, what it was, who, the account, the category, whether
-/// it's shared, the same place before, then Edit, Make it Joint ("Paid together, nothing owed":
-/// a Joint entry is left out of settling up) and Delete. An entry card can also be
-/// touched and held for Edit and Delete (with Undo). Opened for one account (Accounts), it starts
-/// filtered to that account. Open Duo: list left, details right (the month until you pick;
-/// picking the open entry again goes back to the month). Folded and upright: the list alone;
-/// picking an entry (or the month's summary card) opens its details as their own page
-/// (`Route.activityItem`, `ItemPage`, with the account and month the list showed), so there's one
-/// Back to the list: the rail's when folded, beside the title upright. The list and the pages it
-/// opens share one search and set of filters (`ActFilters`), so the month page's filters still
-/// filter the list; deleting the entry on its page goes back.
+/// Up5Split; Fix28Find). The list: Filter at the right of the title; ‹ December › beside the
+/// search (it changes the month); the month bars of one year (swipe sideways for another year;
+/// the shown month lights up, and tapping a bar opens that month); "86 in December" and what
+/// they spent; then a glass card per entry under each day ("Today −AED 371"), and + Add an entry.
+/// With a search it looks at place, note, jar and amount in every month (`ActivitySearch`): the
+/// month stepper steps aside, the months with a match light up, the line reads "3 found, all
+/// months" with their total, and the matches follow newest first, each with its date. The
+/// details: for the month (Filter opens it), what was spent, who to show (All, each of you,
+/// Joint), the filters (category, account and amount, each a menu on its chip), the biggest
+/// entries, Import a statement and Export CSV; for an entry, what it was, who, the account, the
+/// category, whether it's shared, the same place before, then Edit, Make it Joint ("Paid
+/// together, nothing owed": a Joint entry is left out of settling up) and Delete. An entry card
+/// can also be touched and held for Edit and Delete (with Undo). Opened for one account
+/// (Accounts), it starts filtered to that account. Open Duo: list left, details right (the month
+/// until you pick; picking the open entry again goes back to the month). Folded and upright: the
+/// list alone; picking an entry (or Filter) opens its details as their own page
+/// (`Route.activityItem`, `ItemPage`, with the account and month), so there's one Back to the
+/// list: the rail's when folded, beside the title upright. The list and the pages it opens share
+/// one search and set of filters (`ActFilters`), so the month page's filters still filter the
+/// list; deleting the entry on its page goes back.
 @MainActor
 struct ActivityView: View {
     var account: String?
@@ -38,6 +43,8 @@ struct ActivityView: View {
     @State private var sel: String?
     /// The route this view was opened on when it's an item's page (nil: the list).
     private let itemRoute: Route?
+    /// The year the month bars show (they swipe sideways, one year at a time).
+    @State private var barYear: Int?
 
     /// `month` set: the item's page (`Route.activityItem`), showing `item` (nil: the month's
     /// summary) for that account filter and budget month. Otherwise the list.
@@ -48,7 +55,9 @@ struct ActivityView: View {
         self.itemRoute = route
         _sel = State(initialValue: item)
         let shared: ActFilters? = route.flatMap { ActHandoff.filters[$0] }
-        _f = State(initialValue: shared ?? ActFilters(acct: account, month: month ?? DateKit.ym(Date()), seeded: month != nil))
+        let start: ActFilters = shared ?? ActFilters(acct: account, month: month ?? DateKit.ym(Date()), seeded: month != nil)
+        _f = State(initialValue: start)
+        _barYear = State(initialValue: DateKit.parts(start.month).0)
     }
 
     private var wide: Bool { router.isWide && !halfPane }
@@ -63,6 +72,8 @@ struct ActivityView: View {
     private var amount: ActAmount { get { f.amount } nonmutating set { f.amount = newValue } }
     /// The budget month shown (its key, "yyyy-MM"; see `Period`).
     private var month: String { get { f.month } nonmutating set { f.month = newValue } }
+    /// A search is typed: the list shows every month's matches.
+    private var searching: Bool { !ActivitySearch.key(query).isEmpty }
 
     var body: some View {
         if let L = store.ledger() {
@@ -79,9 +90,10 @@ struct ActivityView: View {
                         }
                     }
                 } else {
-                    SplitPage(title: "Activity", cap: "More", route: .activity(account: account),
-                              note: headNote(L, p, inMonth.count), spacing: 0) {
-                        listPane(L, p, inMonth, filtered(L, p), picked)
+                    SplitPage(title: "Activity", cap: "More", route: .activity(account: account), spacing: 0) {
+                        filterButton
+                    } list: {
+                        listPane(L, p, shown(L, p), picked)
                     } detail: {
                         // Folded and upright the details are their own page.
                         if wide { detailPane(L, p, inMonth, picked) }
@@ -119,23 +131,20 @@ struct ActivityView: View {
         return L.tx.contains { $0.id == item }
     }
 
-    /// "86 entries in December"
-    private func headNote(_ L: Ledger, _ p: Period, _ n: Int) -> String {
-        "\(n) \(n == 1 ? "entry" : "entries") in \(monthWord(L))"
-    }
-
     private func monthWord(_ L: Ledger) -> String {
         month.prefix(4) == L.ym.prefix(4) ? DateKit.monthName(month) : DateKit.monthLabel(month)
     }
 
-    private func pick(_ id: String?) {
+    /// `inMonth`: the budget month the entry is in, when it can be another than the one shown
+    /// (a search's match).
+    private func pick(_ id: String?, inMonth: String? = nil) {
         if wide {
             withAnimation(Motion.pick(reduce, Motion.quick)) {
                 sel = (id != nil && sel == id) ? nil : id
             }
         } else {
             // Folded and upright: the entry (or the month) on its own page, sharing these filters.
-            let r = Route.activityItem(account: acct, month: month, tx: id)
+            let r = Route.activityItem(account: acct, month: inMonth ?? month, tx: id)
             ActHandoff.filters = [r: f]
             withAnimation(Motion.pick(reduce)) { router.open(r) }
         }
@@ -143,31 +152,37 @@ struct ActivityView: View {
 
     // MARK: List
 
-    private func listPane(_ L: Ledger, _ p: Period, _ inMonth: [Tx], _ list: [Tx], _ picked: Tx?) -> some View {
-        let spent: Double = inMonth.filter { $0.type == .expense }.reduce(0) { $0 + $1.amt }
-        let cap: String = acct.map { "\(L.accountName($0)) · \(monthWord(L))" } ?? "Spent in \(monthWord(L))"
-        let n = inMonth.count
+    private func listPane(_ L: Ledger, _ p: Period, _ list: [Tx], _ picked: Tx?) -> some View {
+        let sum: ActivitySearch.Summary = ActivitySearch.summary(list, start: L.cycleStart)
         return VStack(alignment: .leading, spacing: 0) {
-            // Folded and upright nothing stays picked: each card opens its own page.
-            MpOverviewCard(cap: cap, big: L.money.f(spent), note: compareNote(L, p, spent), selected: wide && picked == nil) {
-                pick(nil)
-            }
-            .rise(0)
             if L.tx.isEmpty {
-                emptyCard.padding(.bottom, 10).rise(1)
+                emptyCard.padding(.bottom, 10).rise(0)
             } else {
-                SearchField(text: $f.query, prompt: "Search \(n) \(n == 1 ? "entry" : "entries")")
-                    .accessibilityLabel("Search entries")
-                    .padding(.bottom, 10)
-                    .rise(1)
+                searchRow(L).padding(.bottom, 12).rise(0)
+                yearCard(L, sum).padding(.bottom, 12).rise(1)
+                countLine(L, sum).rise(2)
                 if list.isEmpty {
-                    noMatchCard.padding(.bottom, 10).rise(2)
+                    Group {
+                        if searching { noneCard } else { noMatchCard }
+                    }
+                    .padding(.bottom, 10).rise(3)
                 }
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(actDays(list)) { d in
-                        MpGroupHead(title: dayTitle(d.id, L), sum: daySum(d, L))
-                        ForEach(d.entries) { t in
-                            ActEntryCard(tx: t, ledger: L, selected: wide && picked?.id == t.id) { pick(t.id) }
+                if searching {
+                    // Every month's matches, newest first, each with its date (and its note).
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(list) { t in
+                            let key: String = Period.key(t.date, start: L.cycleStart)
+                            ActEntryCard(tx: t, ledger: L, selected: wide && picked?.id == t.id,
+                                         when: whenLabel(t.date, L)) { pick(t.id, inMonth: key) }
+                        }
+                    }
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(actDays(list)) { d in
+                            MpGroupHead(title: dayTitle(d.id, L), sum: daySum(d, L))
+                            ForEach(d.entries) { t in
+                                ActEntryCard(tx: t, ledger: L, selected: wide && picked?.id == t.id) { pick(t.id) }
+                            }
                         }
                     }
                 }
@@ -176,6 +191,155 @@ struct ActivityView: View {
                 .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
                 .padding(.top, 4)
         }
+    }
+
+    /// How many of the filters behind Filter are set (who, category, account, amount).
+    private var filterCount: Int {
+        var n = 0
+        if who != nil { n += 1 }
+        if cat != nil { n += 1 }
+        if acct != nil { n += 1 }
+        if amount != .all { n += 1 }
+        return n
+    }
+
+    /// At the right of the title: opens the month's details, where who to show and the filters
+    /// are ("Filter · 2" once two are set). Open Duo: shows them on the right.
+    private var filterButton: some View {
+        let n = filterCount
+        return Button(n > 0 ? "Filter · \(n)" : "Filter") { pick(nil) }
+            .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 16))
+            .accessibilityLabel(n > 0 ? "Filter, \(n) on" : "Filter")
+            .accessibilityHint("Shows the month, who to show, the filters, Import a statement and Export CSV")
+    }
+
+    /// ‹ December › (no search only), then the search.
+    private func searchRow(_ L: Ledger) -> some View {
+        HStack(spacing: 8) {
+            if !searching {
+                monthStepper(L).transition(.opacity)
+            }
+            SearchField(text: $f.query, prompt: "Search every month")
+                .accessibilityLabel("Search every month")
+        }
+        .animation(reduce ? nil : Motion.quick, value: searching)
+    }
+
+    /// The month shown, with the previous and next month either side (back to the oldest month
+    /// with an entry, on to this month). VoiceOver: one adjustable "Month" element.
+    private func monthStepper(_ L: Ledger) -> some View {
+        let first: String = ActivitySearch.earliest(L.tx, start: L.cycleStart, latest: L.ym)
+        let canBack: Bool = month > first
+        let canNext: Bool = month < L.ym
+        let label: String = month.prefix(4) == L.ym.prefix(4) ? DateKit.monthName(month) : DateKit.monthLabel(month, short: true)
+        return HStack(spacing: 0) {
+            stepButton("chevron.left", on: canBack) { stepMonth(-1, L) }
+            Text(label).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                .lineLimit(1).fixedSize()
+                .frame(minWidth: 42)
+            stepButton("chevron.right", on: canNext) { stepMonth(1, L) }
+        }
+        .padding(.horizontal, 2)
+        .frame(height: 44)
+        .background(Capsule().fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06))
+            .overlay(Capsule().strokeBorder(Tok.fieldBorder, lineWidth: 1)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Month")
+        .accessibilityValue(DateKit.monthLabel(month))
+        .accessibilityHint("Swipe up or down to change the month")
+        .accessibilityAdjustableAction { dir in
+            switch dir {
+            case .increment: if canNext { stepMonth(1, L) }
+            case .decrement: if canBack { stepMonth(-1, L) }
+            @unknown default: break
+            }
+        }
+    }
+
+    private func stepButton(_ glyph: String, on: Bool, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            LineGlyph(name: glyph, size: 16, weight: 2.4)
+                .foregroundStyle(Tok.text)
+                .frame(width: 40, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 0.9))
+        .disabled(!on)
+        .opacity(on ? 1 : 0.35)
+    }
+
+    private func stepMonth(_ n: Int, _ L: Ledger) {
+        let next: String = Period.shift(month, n)
+        guard next <= L.ym else { return }
+        month = next
+    }
+
+    /// The month bars of one year. No search: the month shown lights up. A search: the months
+    /// with a match light up. Tapping a bar opens that month (and ends the search). The heights:
+    /// what each month spent, after the other filters.
+    private func yearCard(_ L: Ledger, _ sum: ActivitySearch.Summary) -> some View {
+        let keep = keeps()
+        let base: [Tx] = L.tx.filter { keep($0) }
+        let spent: [String: Double] = ActivitySearch.spentByMonth(base, start: L.cycleStart)
+        let years: [Int] = ActivitySearch.years(L.tx, start: L.cycleStart, latest: L.ym)
+        let lit: Set<String> = searching ? sum.months : [month]
+        let newest: String? = searching ? sum.newest : nil
+        return ActYearBars(years: years, spent: spent, lit: lit, latest: L.ym, searching: searching,
+                           money: L.money, year: $barYear) { k in
+            query = ""
+            month = k
+        }
+        .onChange(of: month) { _, m in
+            // Stepped into another year: the bars follow.
+            let y = DateKit.parts(m).0
+            if barYear != y { withAnimation(Motion.pick(reduce, Motion.quick)) { barYear = y } }
+        }
+        .onChange(of: newest) { _, k in
+            // A search with no match in the year on show: go to the year of the newest match.
+            guard let k else { return }
+            let y: Int = barYear ?? DateKit.parts(month).0
+            let shownKeys: [String] = ActivitySearch.monthKeys(y)
+            if !shownKeys.contains(where: { lit.contains($0) }) {
+                withAnimation(Motion.pick(reduce, Motion.quick)) { barYear = DateKit.parts(k).0 }
+            }
+        }
+        .onChange(of: searching) { _, on in
+            // The search ended: back to the year of the month shown.
+            if !on {
+                let y = DateKit.parts(month).0
+                if barYear != y { withAnimation(Motion.pick(reduce, Motion.quick)) { barYear = y } }
+            }
+        }
+    }
+
+    /// "12 in December" or "3 found, all months" (with the account when filtered to one), and
+    /// what they spent (what came in when nothing was spent).
+    private func countLine(_ L: Ledger, _ sum: ActivitySearch.Summary) -> some View {
+        let n = sum.count
+        var left: String = searching ? "\(n) found, all months" : "\(n) in \(monthWord(L))"
+        if let a = acct { left += " · " + L.accountName(a) }
+        let onlyIn: Bool = sum.spent < 0.5 && sum.cameIn >= 0.5
+        if !onlyIn && sum.cameIn >= 0.5 { left += " · +" + L.money.num(sum.cameIn) + " in" }
+        let right: String = onlyIn ? "+" + L.money.num(sum.cameIn) : L.money.num(sum.spent)
+        let spoken: String = onlyIn ? L.money.f(sum.cameIn) + " came in" : L.money.f(sum.spent) + " spent"
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(left).font(.geist(14)).foregroundStyle(Tok.sub)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Text(right).font(.geist(20, .semibold)).tracking(em: -0.02, size: 20).foregroundStyle(onlyIn ? Tok.cap : Tok.text)
+                .lineLimit(1).fixedSize()
+                .contentTransition(.numericText())
+        }
+        .padding(.horizontal, 4).padding(.top, 2).padding(.bottom, 10)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(left + ", " + spoken)
+    }
+
+    /// A match's date: "Oct 18", or "Mar 21, 2025" in another year.
+    private func whenLabel(_ iso: String, _ L: Ledger) -> String {
+        if iso == L.todayIso { return "Today" }
+        let day = shortDay(iso)
+        return iso.prefix(4) == L.todayIso.prefix(4) ? day : day + ", " + String(iso.prefix(4))
     }
 
     /// "AED 1,180 less than November so far" (this month, at the same point of last month), or
@@ -221,8 +385,15 @@ struct ActivityView: View {
 
     private var noMatchCard: some View {
         FlowNoteCard(icon: "🔎", title: "Nothing matches",
-                     text: "Try another month, or clear the search and filters.",
-                     button: "Clear search and filters") { clearAll() }
+                     text: "Try another month, or clear the filters.",
+                     button: "Clear filters") { clearAll() }
+    }
+
+    /// Fix28Find: a search with no match in any month.
+    private var noneCard: some View {
+        FlowNoteCard(icon: "🔍", title: "Nothing in any month",
+                     text: filterCount > 0 ? "Try another word, or clear the search and filters." : "Try another word: a place, a note or a jar.",
+                     button: filterCount > 0 ? "Clear search and filters" : "Clear search") { clearAll() }
     }
 
     // MARK: Details
@@ -244,25 +415,30 @@ struct ActivityView: View {
         let came: Double = inMonth.filter { $0.type == .income }.reduce(0) { $0 + $1.amt }
         let n = inMonth.count
         let title: String = month == L.ym ? "\(monthWord(L)) so far" : monthWord(L)
+        // Against the month before (it sat on the list's month card before Fix28Find).
+        let against: String = compareNote(L, p, spent)
+        let head: String = acct.map { L.accountName($0) } ?? ""
+        let sub: String = [head, against].filter { !$0.isEmpty }.joined(separator: " · ")
         MpHeadCard(icon: "🧾", title: title,
-                   sub: "\(n) \(n == 1 ? "entry" : "entries") · search by place, note or amount",
+                   sub: sub,
                    bigCap: "Spent", big: L.money.f(spent),
                    facts: [MpFact(label: "Came in", value: L.money.f(came)), MpFact(label: "Entries", value: "\(n)")])
             .rise(0)
-        filterCard(L, p).rise(1)
+        filterCard(L).rise(1)
         biggestCard(L, inMonth).rise(2)
     }
 
-    /// "Show entries by" (All, each of you, Joint) and "Filter" (category, account, amount,
-    /// date: each chip opens its menu and lights up once set), then Clear.
-    private func filterCard(_ L: Ledger, _ p: Period) -> some View {
+    /// "Show entries by" (All, each of you, Joint) and "Filter" (category, account and amount:
+    /// each chip opens its menu and lights up once set), then Clear. The month is no longer a
+    /// chip here: ‹ December › beside the search changes it (Fix28Find).
+    private func filterCard(_ L: Ledger) -> some View {
         let note: String
         if let w = who {
             note = w == .joint ? "Only Joint entries" : "Only \(L.name(w))’s entries"
         } else {
             note = "Everyone"
         }
-        let anyFilter = cat != nil || acct != nil || amount != .all || month != L.ym
+        let anyFilter = cat != nil || acct != nil || amount != .all
         return VStack(alignment: .leading, spacing: 0) {
             Cap("Show entries by")
             FlowRow(spacing: 8) {
@@ -280,9 +456,8 @@ struct ActivityView: View {
                 categoryMenu(L)
                 accountMenu(L)
                 amountMenu(L)
-                dateMenu(L, p)
                 if anyFilter {
-                    Button { withAnimation(Motion.fade) { clearFilters(L) } } label: { MpChipFace(text: "Clear", on: false) }
+                    Button { withAnimation(Motion.fade) { clearFilters() } } label: { MpChipFace(text: "Clear", on: false) }
                         .buttonStyle(PressStyle(scale: 0.94, animation: Motion.bounce))
                         .accessibilityLabel("Clear filters")
                 }
@@ -297,7 +472,9 @@ struct ActivityView: View {
     /// The month's three biggest spends, then Import a statement and Export CSV.
     private func biggestCard(_ L: Ledger, _ inMonth: [Tx]) -> some View {
         let top: [Tx] = Array(inMonth.filter { $0.type == .expense }.sorted { $0.amt > $1.amt }.prefix(3))
-        let shown = filtered(L, Period(key: month, start: L.cycleStart))
+        let shown: [Tx] = self.shown(L, Period(key: month, start: L.cycleStart))
+        let file: String = searching ? "twofold-search.csv" : "twofold-\(month).csv"
+        let what: String = searching ? "search" : DateKit.monthLabel(month)
         return MpRowsCard(title: "Biggest this month") {
             ForEach(Array(top.enumerated()), id: \.element.id) { k, t in
                 Button { pick(t.id) } label: {
@@ -317,8 +494,8 @@ struct ActivityView: View {
                 Button("Import a statement") { router.open(.importStatement) }
                     .buttonStyle(FlowPillStyle(height: 40, fontSize: 14, hPad: 16))
                     .accessibilityHint("Adds entries from a bank statement: CSV, Excel or PDF")
-                ShareLink(item: ReportFile(name: "twofold-\(month).csv", text: L.activityCSV(shown)),
-                          preview: SharePreview("Twofold entries · \(DateKit.monthLabel(month))")) {
+                ShareLink(item: ReportFile(name: file, text: L.activityCSV(shown)),
+                          preview: SharePreview("Twofold entries · \(what)")) {
                     Text("Export CSV")
                 }
                 .buttonStyle(FlowPillStyle(height: 40, fontSize: 14, hPad: 16))
@@ -455,29 +632,6 @@ struct ActivityView: View {
         .accessibilityValue(amount.title(L.money))
     }
 
-    /// The month: previous and next, or any of the last two years. Lit when it isn't this month.
-    private func dateMenu(_ L: Ledger, _ p: Period) -> some View {
-        let atLatest = month >= L.ym
-        let recent: [String] = (0..<24).map { Period.shift(L.ym, -$0) }
-        let other = month != L.ym
-        let label: String = other ? (p.start > 1 ? monthWord(L) + " (" + p.rangeLabel + ")" : monthWord(L)) : "Date"
-        return Menu {
-            Button { month = Period.shift(month, -1) } label: { Label("Previous month", systemImage: "chevron.left") }
-            if !atLatest {
-                Button { month = Period.shift(month, 1) } label: { Label("Next month", systemImage: "chevron.right") }
-            }
-            Divider()
-            ForEach(recent, id: \.self) { m in
-                Button { month = m } label: { actMenuItem(DateKit.monthLabel(m), on: m == month) }
-            }
-        } label: {
-            MpChipFace(text: label, on: other)
-        }
-        .accessibilityLabel("Month")
-        .accessibilityValue(DateKit.monthLabel(month))
-        .accessibilityHint("Shows another month")
-    }
-
     // MARK: Data
 
     private func dayTitle(_ iso: String, _ L: Ledger) -> String {
@@ -501,11 +655,10 @@ struct ActivityView: View {
         }
     }
 
-    private func clearFilters(_ L: Ledger) {
+    private func clearFilters() {
         cat = nil
         acct = nil
         amount = .all
-        month = L.ym
     }
 
     private func clearAll() {
@@ -516,32 +669,27 @@ struct ActivityView: View {
         amount = .all
     }
 
-    /// The budget month's entries after the search and filters, newest day first (as the
-    /// Mac's `filtered`); entries of one day keep their order.
-    private func filtered(_ L: Ledger, _ p: Period) -> [Tx] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+    /// The filters behind Filter (who, category, account, amount): everything but the search and
+    /// the month.
+    private func keeps() -> (Tx) -> Bool {
         let who: Who? = self.who, cat: String? = self.cat, acct: String? = self.acct, amount: ActAmount = self.amount
-        let list = L.tx.filter { (t: Tx) -> Bool in
-            if !p.contains(t.date) { return false }
+        return { (t: Tx) -> Bool in
             if let who, t.who != who { return false }
             if let cat, t.cat != cat { return false }
             if let acct, t.acct != acct && t.to != acct { return false }
-            if !amount.fits(t.amt) { return false }
-            if q.isEmpty { return true }
-            let note: String = t.note ?? ""
-            let text: String = [t.name, note, L.categoryName(t.cat), L.money.num(t.amt), fmtAmount(t.amt)].joined(separator: " ")
-            return text.lowercased().contains(q)
+            return amount.fits(t.amt)
         }
-        let indexed: [(offset: Int, element: Tx)] = Array(list.enumerated())
-        let sorted = indexed.sorted { a, b in
-            a.element.date != b.element.date ? a.element.date > b.element.date : a.offset < b.offset
-        }
-        return sorted.map { $0.element }
     }
 
-    /// "1250" or "1250.5": so "1250" and "1,250" both find an amount.
-    private func fmtAmount(_ x: Double) -> String {
-        x == x.rounded() ? String(Int(x)) : String(x)
+    /// What the list shows, after the filters, newest day first (entries of one day keep their
+    /// order, as the Mac's `filtered`). A search: its matches in every month (`ActivitySearch`:
+    /// place, note, jar or amount). No search: the budget month's entries.
+    private func shown(_ L: Ledger, _ p: Period) -> [Tx] {
+        let keep = keeps()
+        if searching {
+            return ActivitySearch.run(L.tx, query: query, money: L.money, jar: { L.categoryName($0) }, keep: keep)
+        }
+        return ActivitySearch.newestFirst(L.tx.filter { p.contains($0.date) && keep($0) })
     }
 }
 
@@ -585,18 +733,21 @@ private func actIcon(_ t: Tx) -> String {
 /// One entry as its own glass card (Duo5SplitActivity): the tile, the name, "category · who"
 /// (and "☁️ waiting to sync" until it syncs, Duo5StatesOffline), and a signed figure ("−64",
 /// money in "+18,500" in the caption colour). Tap shows its details; touch and hold for Edit
-/// and Delete.
+/// and Delete. A search's match (`when` set) also names its note ("Ikea · Shelf and lamps") and
+/// starts its line with the date ("Oct 18 · Shopping · Bashar"), as matches come from every month.
 @MainActor
 private struct ActEntryCard: View {
     var tx: Tx
     var ledger: Ledger
     var selected: Bool
+    /// A search's match: its date ("Oct 18", "Mar 21, 2025").
+    var when: String? = nil
     var action: () -> Void
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
 
     var body: some View {
-        MpItemCard(icon: actIcon(tx), title: tx.name, sub: sub, amount: amount,
+        MpItemCard(icon: actIcon(tx), title: title, sub: sub, amount: amount,
                    amountColor: tx.type == .income ? Tok.cap : Tok.text, selected: selected, action: action)
             .contextMenu {
                 Button { router.edit(tx) } label: { Label("Edit", systemImage: "pencil") }
@@ -614,6 +765,12 @@ private struct ActEntryCard: View {
         }
     }
 
+    private var title: String {
+        let note: String = (tx.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard when != nil, !note.isEmpty else { return tx.name }
+        return tx.name + " · " + note
+    }
+
     private var sub: String {
         var base: String
         if tx.type == .transfer {
@@ -623,6 +780,7 @@ private struct ActEntryCard: View {
         } else {
             base = ledger.categoryName(tx.cat) + " · " + ledger.name(tx.who)
         }
+        if let when { base = when + " · " + base }
         if store.pendingTx.contains(tx.id) { base += " · ☁️ waiting to sync" }
         return base
     }
@@ -643,6 +801,129 @@ private func actDays(_ list: [Tx]) -> [ActDay] {
         by[t.date, default: []].append(t)
     }
     return order.sorted(by: >).map { ActDay(id: $0, entries: by[$0] ?? []) }
+}
+
+/// Fix28Find's month bars: one year a page, January to December, each bar as tall as what the
+/// month spent (after the filters). Lit bars (the lime-to-sky glow, a bold name, no edge): the
+/// month shown, or with a search the months with a match. Swipe sideways for another year (the
+/// year, with ‹ › when there are more, sits above the bars). Tapping a bar opens that month;
+/// months after this one stay dim unless a match is in them. VoiceOver reads each bar ("March
+/// 2026, has a match" / "December 2026, shown, AED 2,400 spent").
+@MainActor
+private struct ActYearBars: View {
+    var years: [Int]
+    /// Spent per budget month, "yyyy-MM".
+    var spent: [String: Double]
+    var lit: Set<String>
+    /// This budget month.
+    var latest: String
+    var searching: Bool
+    var money: Money
+    @Binding var year: Int?
+    var open: (String) -> Void
+
+    private static let barsHeight: CGFloat = 84
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                ForEach(years, id: \.self) { y in
+                    page(y)
+                        .containerRelativeFrame(.horizontal)
+                        .id(y)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $year)
+        // Until the binding places it, the last page (this year) shows.
+        .defaultScrollAnchor(.trailing)
+        .scrollIndicators(.hidden)
+        .frame(height: ActYearBars.barsHeight + 26)
+        .glassCard(vertical: 14, horizontal: 16)
+    }
+
+    private func page(_ y: Int) -> some View {
+        let keys: [String] = ActivitySearch.monthKeys(y)
+        let values: [Double] = keys.map { spent[$0] ?? 0 }
+        let top: Double = max(1, values.max() ?? 0)
+        let hits: Int = keys.filter { lit.contains($0) }.count
+        let earlier: Bool = (years.first ?? y) < y
+        let later: Bool = (years.last ?? y) > y
+        let months: String = hits == 1 ? "month" : "months"
+        let hitLine: String = hits == 0 ? "No match this year" : "\(hits) \(months) with a match"
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                if earlier { LineGlyph(name: "chevron.left", size: 10, weight: 2.4).foregroundStyle(Tok.sub) }
+                Text(String(y)).font(.geist(12, .semibold)).foregroundStyle(Tok.sub)
+                if later { LineGlyph(name: "chevron.right", size: 10, weight: 2.4).foregroundStyle(Tok.sub) }
+                Spacer(minLength: 8)
+                if searching {
+                    Text(hitLine)
+                        .font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
+                }
+            }
+            .frame(height: 18)
+            .accessibilityHidden(true)
+            HStack(alignment: .bottom, spacing: 5) {
+                ForEach(0..<12, id: \.self) { i in
+                    bar(keys[i], values[i] / top, values[i])
+                }
+            }
+            .frame(height: ActYearBars.barsHeight)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Months of \(y)")
+        .accessibilityHint(years.count > 1 ? "Scroll sideways for another year" : "")
+    }
+
+    private func bar(_ key: String, _ ratio: Double, _ amount: Double) -> some View {
+        let on: Bool = lit.contains(key)
+        let ahead: Bool = key > latest && !on
+        let h: CGFloat = 8 + CGFloat(min(1, max(0, ratio))) * 56
+        let name: String = DateKit.monthName(key, short: true)
+        let spoken: String = DateKit.monthLabel(key) + barState(on, amount)
+        return Button { open(key) } label: {
+            VStack(spacing: 7) {
+                Spacer(minLength: 0)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(on ? AnyShapeStyle(ActYearBars.litFill) : AnyShapeStyle(ActYearBars.offFill))
+                    .overlay {
+                        if !on {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(ActYearBars.offLine, lineWidth: 1)
+                        }
+                    }
+                    .shadow(color: on ? Color(hex: 0xBEF5AA, opacity: 0.35) : .clear, radius: 8)
+                    .frame(height: h)
+                Text(name).font(.geist(11, on ? .semibold : .medium))
+                    .foregroundStyle(on ? Tok.text : Tok.sub)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 0.94))
+        .disabled(ahead)
+        .opacity(ahead ? 0.45 : 1)
+        .accessibilityLabel(spoken)
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityHint(ahead ? "" : "Opens this month")
+    }
+
+    /// ", has a match" / ", no match" with a search; ", shown, AED 2,400 spent" without.
+    private func barState(_ on: Bool, _ amount: Double) -> String {
+        if searching { return on ? ", has a match" : ", no match" }
+        let what: String = amount >= 0.5 ? money.f(amount) + " spent" : "nothing spent"
+        return (on ? ", shown, " : ", ") + what
+    }
+
+    /// The board's lit bar (#D8F59A to #8FE3F0, the same in Night and Paper).
+    private static let litFill = LinearGradient(colors: [Color(hex: 0xD8F59A), Color(hex: 0x8FE3F0)],
+                                                startPoint: .top, endPoint: .bottom)
+    private static let offFill = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06)
+    private static let offLine = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.13)
 }
 
 private enum ActAmount: CaseIterable, Identifiable {

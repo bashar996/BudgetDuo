@@ -247,6 +247,9 @@ enum FormSheet: Identifiable {
     case newCategory, debt(Debt?), planned(Planned?), trip(Trip?)
     /// The account form for a new credit card.
     case newCard
+    /// Fix28Card: Just in's "New card": the account form for a new card, its last four digits
+    /// filled in (the payments asking about them move to it once it's saved).
+    case newCardEnding(String)
     /// The account form for a new investment (Net worth → + Add investment).
     case newInvestment
     /// A home, car, gold … on Net worth.
@@ -268,6 +271,7 @@ enum FormSheet: Identifiable {
         case .planned(let p): return "planned-\(p?.id ?? "new")"
         case .trip(let t): return "trip-\(t?.id ?? "new")"
         case .newCard: return "new-card"
+        case .newCardEnding(let d): return "new-card-\(d)"
         case .newInvestment: return "new-investment"
         case .asset(let a): return "asset-\(a?.id ?? "new")"
         case .tripSpend(let t): return "trip-spend-\(t.id)"
@@ -325,6 +329,11 @@ final class Router {
     /// Round 28 (Fix28Saved): what Log spending just saved, for the 4-second bar on the page it
     /// closed to ("64 in Dining out, 156 left, by Bashar"). It has no Undo.
     var saved: SavedNote?
+    /// Round 28 (Fix28Undo): the one Undo bar ("Phone bills paid · Undo"), after paying or
+    /// un-paying a bill, putting money aside or taking it back out, or an import. It stays, with
+    /// no countdown, until the page it was made on is left (`UndoOffer.fits`) or the next thing
+    /// is done (another Undo, Log spending, a form; `UndoBarHost`).
+    var undoOffer: UndoOffer?
 
     /// Picks a tab. Picking the tab you're on goes back to its first page.
     func select(_ t: AppTab) {
@@ -456,19 +465,65 @@ final class Router {
     /// Deletes an entry and offers Undo for a few seconds.
     func delete(_ t: Tx, _ store: HouseholdStore) {
         store.deleteEntry(t)
-        importUndo = nil; settleUndo = nil
+        dropUndo()
+        settleUndo = nil
         undo = t
     }
 
-    /// After a statement import: offers Undo for those entries.
-    func imported(_ u: ImportUndo) {
-        undo = nil; settleUndo = nil
+    /// After a statement import (Fix28Undo): "42 entries added · Undo" on the Import page (and
+    /// the statement's own page over it) until that page closes. Undo takes out every entry it
+    /// added and marks unpaid the bills it marked paid; the page then says it was taken back out.
+    func imported(_ u: ImportUndo, _ store: HouseholdStore) {
+        var scope: [Route] = path
+        while case .importItem? = scope.last { scope.removeLast() }
+        let n: Int = u.count
+        offerUndo(text: "\(n) \(n == 1 ? "entry" : "entries") added",
+                  hint: "Takes out every entry this import added", scope: scope, deeper: true) {
+            store.undoImport(u)
+            ImportRecap.shared.takenBack(u)
+        }
         importUndo = u
     }
 
     /// Settles up this month and offers Undo.
     func settle(_ s: SettleUp, ym: String, _ store: HouseholdStore) {
-        undo = nil; importUndo = nil
+        undo = nil
+        dropUndo()
         settleUndo = store.setSettled(ym: ym, amount: s.owe)
+    }
+
+    // MARK: The Undo bar (Fix28Undo)
+
+    /// Shows the Undo bar for what was just done, on this page (`scope`: the page stack it
+    /// belongs to; `deeper`: pages opened over it keep it). It replaces any Undo before it.
+    func offerUndo(_ icon: UndoOffer.Icon = .done, text: String, hint: String, scope: [Route]? = nil,
+                   deeper: Bool = false, run: @escaping @MainActor () -> Void) {
+        undo = nil; settleUndo = nil; importUndo = nil
+        undoOffer = UndoOffer(icon: icon, text: text, hint: hint, tab: tab, scope: scope ?? path, deeper: deeper, run: run)
+    }
+
+    /// The Undo bar to show: the offer, while its page is the one showing.
+    var shownUndo: UndoOffer? {
+        guard let o = undoOffer, o.fits(tab, path) else { return nil }
+        return o
+    }
+
+    /// Puts the Undo bar away (and with it an import's Undo on its page).
+    func dropUndo() {
+        undoOffer = nil
+        importUndo = nil
+    }
+
+    /// The page the Undo bar was made on has been left: it goes for good (coming back doesn't
+    /// bring it back).
+    func dropUndoIfLeft() {
+        if let o = undoOffer, !o.fits(tab, path) { dropUndo() }
+    }
+
+    /// Undo pressed: takes back what was done, once.
+    func runUndo(_ o: UndoOffer) {
+        guard undoOffer?.id == o.id else { return }
+        dropUndo()
+        o.run()
     }
 }

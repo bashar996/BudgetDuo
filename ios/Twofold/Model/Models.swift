@@ -151,6 +151,10 @@ struct Household: Codable, Equatable {
     /// jar?"): `AutoLog.merchantKey` ("KARAK HOUSE") → category id. Kept household-wide, so a
     /// place either of you filed files itself on both phones next time (missing = none yet).
     var autoCats: [String: String]?
+    /// Round 28 (Fix28Card): the account picked for a card whose last four digits no account
+    /// has (Just in's "Which card is this?"): digits ("2210") → account id. Kept household-wide,
+    /// so both phones file that card's payments there next time (missing = none yet).
+    var autoCards: [String: String]?
     // MARK: Month in a jar (Month27)
     /// "Try it": the jar to use fewer times, under the budget month it's for ("yyyy-MM"), saved
     /// for both of you. Budget shows it as dots on that jar. Missing = nothing picked.
@@ -254,8 +258,10 @@ struct Tx: Codable, Identifiable, Equatable {
     /// Auto26: how an automatic entry arrived, for its Just in row: "text" (a bank text), "pay"
     /// (a tapped card) or "text+pay" (both, counted once). Nil: logged by hand.
     var via: String?
-    /// Auto26: what Just in still asks about this entry: "jar" (a new place: which category?).
-    /// Cleared once someone answers, on either phone. Nil: nothing.
+    /// Auto26: what Just in still asks about this entry: "jar" (a new place: which category?),
+    /// or (Round 28) "card:2210" (a card no account has: "Which card is this?", shown as "Not
+    /// sure yet"; the jar is asked after it). Cleared once someone answers, on either phone.
+    /// Nil: nothing.
     var ask: String?
 
     var month: String { String(date.prefix(7)) }
@@ -316,6 +322,14 @@ struct Bill: Codable, Identifiable, Equatable {
     var nextAmt: Double?
     /// An emoji for its tile and its coin on the calendar.
     var icon: String?
+
+    // Round 28 (Fix28Real, `BillAmount`): the real amount typed on a bill's page. Optional, so
+    // older documents still read.
+    /// "yyyy-MM" → that month's own amount ("Just December"); other months keep theirs.
+    var amts: [String: Double]?
+    /// "yyyy-MM" → what the bill was before "Every month" changed it from that month on, so the
+    /// months before still show what they were.
+    var amtBefore: [String: Double]?
 }
 
 /// A savings pot (`households/{code}/goals/{id}`). Like accounts, what's saved is
