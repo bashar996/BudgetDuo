@@ -14,6 +14,9 @@ struct TwofoldApp: App {
         NotificationLinks.install()
         // The Home and Lock Screen widgets follow the ledger.
         WidgetBridge.install()
+        // Reminders follow the ledger (no nudge once something is logged today) and plan the
+        // next days again when the app comes back. Never asks for permission.
+        LocalReminders.install()
     }
 
     var body: some Scene {
