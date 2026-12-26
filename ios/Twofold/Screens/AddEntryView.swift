@@ -792,6 +792,10 @@ struct AddEntryView: View {
                             declined: L.household.billAskNo ?? [])
             : nil
         store.save(t)
+        // Wait26: a wait-list item bought and logged comes off the list.
+        if existing == nil, let w = d.waitId, !w.isEmpty {
+            store.removeHouseholdFields(["waitList.\(w)"])
+        }
         if let ask {
             router.undo = nil; router.importUndo = nil; router.settleUndo = nil
             router.billAsk = BillAskPrompt(match: ask)

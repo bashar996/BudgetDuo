@@ -131,6 +131,10 @@ struct Household: Codable, Equatable {
     var moneyDateMinute: Int?
     /// Who has tapped their coin for each money date: "yyyy-MM-dd:A" / "yyyy-MM-dd:B" → true.
     var moneyDateSeen: [String: Bool]?
+    // MARK: Wait list (Wait26)
+    /// Things you'd like but haven't bought, parked for a while first: id → item, waiting or let
+    /// go (kept for the month's "stayed yours"). See `WaitList`. Missing = nothing parked.
+    var waitList: [String: WaitItem]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]

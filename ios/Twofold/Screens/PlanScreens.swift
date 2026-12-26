@@ -16,6 +16,8 @@ import UIKit
 ///   spending), the next 30 days with the cushion dashed, then Planned buys: the month bar
 ///   (bills, budget, each buy's set-aside and what's left), a row per buy (icon, NEED or WANT,
 ///   saved so far, the monthly set-aside and its month) and Plan a buy. A buy opens its sheet.
+///   Under them: the Wait list (Wait26, things not bought yet, waiting a few days) and Studio
+///   cheques, each a link card opening its page.
 /// Open Duo: two columns, the left one ending on the hinge, each scrolling on its own (the
 /// shell gives this tab the whole width); the buy sheet slides in over the right column.
 /// Folded and upright: one column in the same order; the buy sheet is a bottom sheet.
@@ -248,7 +250,29 @@ struct PlanAheadView: View {
         forYouTwo(L)
         PlanForecastCard(L: L, fc: fc).padding(.top, 12).rise(3)
         PlanBuysCard(L: L, open: openBuy).padding(.top, 12).rise(4)
-        studioLine(L).padding(.top, 12).rise(5)
+        waitLine(L).padding(.top, 12).rise(5)
+        studioLine(L).padding(.top, 12).rise(6)
+    }
+
+    /// Wait list (Wait26), beside the planned buys: how many things are waiting, the one ready
+    /// to ask (or asking next) and how many are ready; opens the Wait list page.
+    private func waitLine(_ L: Ledger) -> some View {
+        let today = L.todayIso
+        let list: [WaitItem] = WaitList.waiting(L.household)
+        let ready: [WaitItem] = list.filter { WaitList.isReady($0, today: today) }
+        let title: String = list.isEmpty ? "Wait list" : "Wait list · \(list.count) waiting"
+        let sub: String
+        if let r = ready.first {
+            sub = "Ready: \(r.name). Still want it?"
+        } else if let n = list.first {
+            sub = "\(n.name) asks \(WaitList.dayWord(n.due, today: today))"
+        } else {
+            sub = "Want something? Park it for a few days before you buy it"
+        }
+        let label: String? = ready.isEmpty ? nil : "\(ready.count) ready"
+        let readyWord: String = label.map { ". \($0)" } ?? ""
+        return PlanLinkCard(icon: "❄️", title: title, sub: sub, label: label, aria: "\(title). \(sub)\(readyWord)",
+                            hint: "Opens the wait list") { router.open(.waitList(nil)) }
     }
 
     /// Studio cheques (Chq25), beside the planned buys: the next cheque's date and amount, what

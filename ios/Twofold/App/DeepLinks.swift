@@ -8,6 +8,7 @@ import UserNotifications
 /// - twofold://today, budget, plan, savings, more open that tab (at its first page)
 /// - twofold://bills, subs, debts, activity, accounts, reports, us, settings open that page
 ///   under More, and twofold://pots, worth under Savings
+/// - twofold://wait opens Plan ahead › Wait list; twofold://wait/<id> opens it on that item
 /// Anything else just opens the app.
 enum TwofoldLink: Equatable {
     case log
@@ -21,6 +22,8 @@ enum TwofoldLink: Equatable {
     /// check (twofold://match, twofold://renewal/<bill id>).
     case matchBank
     case renewal(String)
+    /// Plan ahead › Wait list, on an item when it names one (twofold://wait/<id>, Wait26).
+    case wait(String?)
 
     static let scheme = "twofold"
 
@@ -55,6 +58,10 @@ enum TwofoldLink: Equatable {
             let id: String = host.isEmpty ? (parts.dropFirst().first ?? "") : (parts.first ?? "")
             guard !id.isEmpty else { return nil }
             self = .renewal(id)
+        case "wait", "waitlist":
+            let parts: [String] = url.pathComponents.filter { $0 != "/" }
+            let id: String = host.isEmpty ? (parts.dropFirst().first ?? "") : (parts.first ?? "")
+            self = .wait(id.isEmpty ? nil : id)
         default: return nil
         }
     }
@@ -115,6 +122,8 @@ final class DeepLinks {
             router.openMatchBank()
         case .renewal(let id):
             router.openRenewal(id)
+        case .wait(let id):
+            router.openWait(id)
         }
     }
 }

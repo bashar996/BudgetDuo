@@ -46,6 +46,8 @@ struct MainView: View {
         .background(ShellKeyCommands())
         // Match your bank and renewal reminders, and opening a tapped one.
         .background(ReminderSyncHost())
+        // Wait26: "Still want it?" when a wait-list item's wait is over.
+        .background(WaitReminderHost())
         .fullScreenCover(item: $router.entry) { AddEntryView(draft: $0) }
         .sheet(item: $router.form) { f in FormHost(form: f) }
         // Today, checked every minute, so the numbers and card plan billing move on at midnight
@@ -254,6 +256,7 @@ struct RouteView: View {
         case .matchBank: MatchBankView()
         case .renewal(let id): RenewalCheckView(billId: id).id(id)
         case .moneyDate: MoneyDateView()
+        case .waitList(let id): WaitListView(focus: id).id(id ?? "")
         case .subs: SubscriptionsView()
         case .export: ExportView()
         case .loan(let id): LoanPage(id: id)

@@ -56,6 +56,9 @@ enum Route: Hashable {
     /// Today › Money date (Date25*): this week's jars, the bills and debt payments ahead, the
     /// debts stepping down, then each of you taps your own coin. Opened from Today on the day.
     case moneyDate
+    /// Plan ahead › Wait list (Wait26*): things not bought yet, frozen for 2 days, a week or until
+    /// payday, then "Still want it?". The id picks an item (its reminder opens it); nil: the first.
+    case waitList(String?)
 
     /// The page's title.
     var title: String {
@@ -81,6 +84,7 @@ enum Route: Hashable {
         case .matchBank: return "Match your bank"
         case .renewal: return "Renewal check"
         case .moneyDate: return "Money date"
+        case .waitList: return "Wait list"
         case .loan: return "Loan"
         case .pots: return "Goals"
         case .worth: return "Net worth"
@@ -95,6 +99,7 @@ enum Route: Hashable {
         case .pots, .worth: return .savings
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
         case .rentJar, .studio, .matchBank, .renewal, .moneyDate: return nil
+        case .waitList: return nil
         }
     }
 
@@ -138,6 +143,8 @@ struct EntryDraft: Identifiable, Equatable {
     /// Loan payments keep their loan link when edited.
     var debtId: String?
     var debtPart: String?
+    /// Wait26: logging a wait-list item; saving the new entry takes it off the list.
+    var waitId: String?
     var error = ""
 
     init(who: Who, acct: String) {
@@ -279,6 +286,12 @@ final class Router {
     /// Back returns to Plan ahead.
     func openStudio() {
         go(.plan, .studio)
+    }
+
+    /// The wait list lives under Plan ahead (Way26Map), so Back returns there; from its reminder
+    /// it opens on that item.
+    func openWait(_ id: String? = nil) {
+        go(.plan, .waitList(id))
     }
 
     /// Match your bank, from its reminder: under More › Accounts, so Back returns to Accounts.
