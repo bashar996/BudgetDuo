@@ -662,48 +662,25 @@ struct Ledger {
         let series: [Double]
         let events: [ForecastEvent]
         let cash: Double
+        /// Everything behind it: every payment (counted or not), the daily spending, the lowest day.
+        var ahead: AheadForecast? = nil
     }
 
-    /// Cash in current and cash accounts over the next 30 days: scheduled bills
-    /// and pay, minus the average daily everyday spending of the last 60 days.
+    /// Cash in current and cash accounts over the next 30 days: every dated payment once (see
+    /// `MoneyAhead`), minus the average daily everyday spending of the last 60 days. `events` are
+    /// the payments that move the balance.
     func forecast() -> Forecast {
-        let cal = DateKit.cal
-        let cash = accounts.filter { $0.type == .current || $0.type == .cash }.map(balance).reduce(0, +)
-        let since = DateKit.iso(cal.date(byAdding: .day, value: -60, to: today) ?? today)
-        let daily = tx.filter { Ledger.isEveryday($0) && $0.date >= since }.reduce(0) { $0 + $1.amt } / 60
-        var events: [ForecastEvent] = []
-        for k in 0...30 {
-            let dt = cal.date(byAdding: .day, value: k, to: today) ?? today
-            let m = DateKit.ym(dt), dd = DateKit.day(dt), dm = DateKit.daysIn(m)
-            for b in bills where !billEnded(b) {
-                if b.sub && (b.cycle ?? "month") != "month" || b.sub && b.paused == true {
-                    // Weekly and yearly subscriptions on their own charge days (nothing while paused).
-                    if k > 0, Ledger.subCharges(b, on: DateKit.iso(dt)) {
-                        events.append(ForecastEvent(offset: k, date: dt, name: b.name, amt: -(b.nextAmt ?? b.amt)))
-                    }
-                    continue
-                }
-                if b.sub, let stop = b.stopAfter, DateKit.iso(dt) > stop { continue }
-                let bd = min(b.day, dm)
-                if !(b.paid[m] ?? false) && (bd == dd || (k == 0 && bd < dd)) {
-                    events.append(ForecastEvent(offset: k, date: dt, name: b.name, amt: -b.amt))
-                }
-            }
-            if k > 0 {
-                for inc in household.incomes where inc.amt > 0 && min(inc.day, dm) == dd {
-                    events.append(ForecastEvent(offset: k, date: dt, name: name(inc.who) + "’s salary", amt: inc.amt))
-                }
-            }
+        let a = MoneyAhead.forecast(self)
+        let events: [ForecastEvent] = a.items.filter(\.counted).map { (it: AheadItem) -> ForecastEvent in
+            let k = Swift.max(0, Period.daysBetween(todayIso, it.iso))
+            return ForecastEvent(offset: k, date: DateKit.date(it.iso), name: it.name, amt: it.amt)
         }
-        var bal = cash
-        var series: [Double] = []
-        for k in 0...30 {
-            for e in events where e.offset == k { bal += e.amt }
-            if k > 0 { bal -= daily }
-            series.append(bal)
-        }
-        return Forecast(series: series, events: events, cash: cash)
+        return Forecast(series: a.series, events: events, cash: a.cash, ahead: a)
     }
+
+    /// Every payment from today through `end` ("yyyy-MM-dd"), as the forecast counts them
+    /// (Plan ahead's Coming up).
+    func ahead(through end: String) -> [AheadItem] { MoneyAhead.items(self, through: end) }
 
     /// "Fits in this month’s safe-to-spend", or how long to save for it.
     func verdict(_ p: Planned) -> String {
