@@ -7,6 +7,7 @@ import { cardWithPlans, isPlan, loanState, minPayment, planState, type CardPlanS
 import { addDays, addM, dim, isoOf, ymOf } from '../lib/dates'
 import { billDue, cycleStartOf, dayIndex, periodKey, periodLabel, periodRange, rangeLabel } from '../lib/period'
 import { fmt, num, sum } from '../lib/money'
+import { payoff, type PayoffPlan } from './payoff'
 
 export interface Row {
   id: string
@@ -27,7 +28,13 @@ export interface Row {
 
 /** A bill in the selected period: `due` is its date there, `pm` the calendar month its `paid` flag is keyed by. */
 export interface BillRow extends Bill { d: number; due: string; pm: string; isPaid: boolean }
-export interface DebtLine { id: string; name: string; balance: number; apr: number; min: number; card?: Account; loan?: boolean }
+export interface DebtLine {
+  id: string; name: string; balance: number; apr: number; min: number; card?: Account; loan?: boolean
+  /** "yyyy-MM" of the last installment as agreed (loans and card plans) */
+  endsYm?: string | null
+  /** this month's payment is still to make */
+  dueThisMonth?: boolean
+}
 /** A loan with everything worked out today, its payment entries and its bill. */
 export interface LoanLine { doc: Debt; st: LoanState; payments: Tx[]; bill?: Bill }
 /** A card installment plan: the loan maths plus what's billed, what's left and what's next. */
@@ -39,31 +46,19 @@ export interface CardLine { acct: Account & { balance: number }; cs: CardPlanSta
 export function loanPayments(tx: Tx[], id: string): LoanPayment[] {
   return tx.filter((t) => t.debtId === id && t.debtPart !== 'fee').map((t) => ({ date: t.date, amt: t.amt, part: t.debtPart === 'extra' ? 'extra' : 'installment' }))
 }
-export interface DebtPlan { months: number; interest: number; done: Record<string, number>; series: number[]; order: string[] }
+/** months count from this calendar month: 0 is this month (see payoff.ts) */
+export type DebtPlan = PayoffPlan
 export interface CashEvent { i: number; d: Date; name: string; amt: number; late?: boolean; inc?: boolean }
 
 export type Ledger = ReturnType<typeof makeLedger>
 
-/** Debt payoff month by month: interest = balance × APR / 12, pay the minimums,
- *  then the extra plus freed-up minimums go to the first debt in order. */
-export function simDebt(debts: DebtLine[], extra: number, strat: string): DebtPlan {
-  const ds = debts.map((d) => ({ id: d.id, b: d.balance, apr: d.apr, min: d.min }))
-  const order = [...ds].sort(strat === 'snowball' ? (a, b) => a.b - b.b : (a, b) => b.apr - a.apr)
-  let months = 0, interest = 0
-  const done: Record<string, number> = {}, series = [ds.reduce((a, d) => a + d.b, 0)]
-  while (ds.some((d) => d.b > 0.01) && months < 720) {
-    months++
-    let pool = extra
-    ds.forEach((d) => {
-      if (d.b > 0.01) { const i = (d.b * d.apr) / 1200; interest += i; d.b += i; const p = Math.min(d.b, d.min); d.b -= p; pool += d.min - p }
-      else pool += d.min
-    })
-    for (const d of order) { if (pool <= 0) break; if (d.b > 0.01) { const p = Math.min(d.b, pool); d.b -= p; pool -= p } }
-    ds.forEach((d) => { if (d.b <= 0.01 && !done[d.id]) done[d.id] = months })
-    series.push(ds.reduce((a, d) => a + Math.max(0, d.b), 0))
-  }
-  return { months, interest, done, series, order: order.map((d) => d.id) }
+/** Debt payoff month by month (payoff.ts, the same maths as the iPhone and Mac apps).
+ *  `rollover`: freed payments go to the next debt (the faster plan); off, each debt pays only
+ *  its own installment or minimum and loans and plans end on their agreed month. */
+export function simDebt(debts: DebtLine[], extra: number, strat: string, nowYm: string, rollover = true): DebtPlan {
+  return payoff(debts, { extra, strategy: strat, rollover, nowYm })
 }
+
 
 /**
  * @param data   everything synced for the household
@@ -208,13 +203,20 @@ export function makeLedger(data: Data, ym: string, today = new Date()) {
   // at the minimum on that (the plans' installments are already their own lines).
   const allDebts: DebtLine[] = loans.filter((l) => l.st.balance > 0.005).map((l): DebtLine => ({
     id: l.doc.id, name: l.doc.name, balance: l.st.balance, apr: l.st.effectiveRate, min: l.st.installment, loan: true,
+    endsYm: l.st.endsYm, dueThisMonth: !!l.st.nextDue?.startsWith(calYm),
   })).concat(plans.filter((p) => p.ps.remaining > 0.005).map((p): DebtLine => ({
     id: p.doc.id, name: p.doc.name, balance: p.ps.remaining, apr: p.st.effectiveRate, min: p.st.installment, loan: true,
+    endsYm: p.ps.endsYm, dueThisMonth: !!p.ps.next?.date.startsWith(calYm),
   }))).concat(cards.filter((c) => c.cs.owedOnCard > 0).map((c) => ({
     id: c.acct.id, name: c.acct.name, balance: c.cs.owedOnCard, apr: c.cs.apr, min: minPayment(c.cs.owedOnCard, c.acct), card: data.accounts.find((x) => x.id === c.acct.id),
+    // still to pay this month: due this month and nothing sent to the card yet this month
+    dueThisMonth: !!c.cs.nextDue?.startsWith(calYm) && !data.tx.some((t) => t.type === 'xfer' && t.to === c.acct.id && t.date.startsWith(calYm)),
   })))
   const strat = H.strat ?? 'avalanche', extra = H.extra ?? 0
-  const debtPlan = simDebt(allDebts, extra, strat)
+  // "Debt-free by" is the normal plan: each debt on its own payment, nothing rolled over.
+  const debtPlan = simDebt(allDebts, 0, strat, calYm, false)
+  // The faster plan: freed payments and the extra go to the next debt.
+  const debtFaster = simDebt(allDebts, extra, strat, calYm, true)
 
   // Bills and pay over the next n days (from real today).
   const events = (n: number): CashEvent[] => {
@@ -257,7 +259,7 @@ export function makeLedger(data: Data, ym: string, today = new Date()) {
     mtx, exp, inc, spent, pExp, pSpent, income, goalsMo,
     rows, tAvail, tSpent, tLimit, billsM, unpaid, safe, leftAssign,
     todayIso, loans, loanBy, plans, planBy, cards, cardBy,
-    assets, liab, holdings, holdSum, ownGroups, investments, invGain, allDebts, strat, extra, debtPlan,
+    assets, liab, holdings, holdSum, ownGroups, investments, invGain, allDebts, strat, extra, debtPlan, debtFaster,
     events, forecast, roundUps, roundUpPot,
   }
 }

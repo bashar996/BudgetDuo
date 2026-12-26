@@ -65,13 +65,18 @@ struct DebtLine: Identifiable {
     let balance: Double
     let apr: Double
     let min: Double
+    /// "yyyy-MM" of the last installment as agreed (loans and card plans); nil for cards.
+    var endsYm: String? = nil
+    /// This month's payment is still to make (it pays in month 0 of the payoff plan).
+    var dueThisMonth: Bool = false
 }
 
 struct DebtPlan {
-    /// Months until everything is paid off (720 = gave up).
+    /// Months from this calendar month until everything is paid off: 0 = this month
+    /// (720 = never at this rate).
     let months: Int
     let interest: Double
-    /// debt id → month it's cleared
+    /// debt id → the month it's cleared (0 = this month)
     let done: [String: Int]
     /// ids in payoff order
     let order: [String]
@@ -510,17 +515,24 @@ struct Ledger {
         let owingLoans: [DebtLine] = loans.compactMap { (d: Debt) -> DebtLine? in
             let st = loanState(d)
             guard st.balance > 0.005 else { return nil }
-            return DebtLine(id: d.id, name: d.name, balance: st.balance, apr: st.effectiveRate, min: st.installment)
+            return DebtLine(id: d.id, name: d.name, balance: st.balance, apr: st.effectiveRate, min: st.installment,
+                            endsYm: st.endsYm, dueThisMonth: st.nextDue.map { $0.hasPrefix(calendarYm) } ?? false)
         }
         let owingPlans: [DebtLine] = plans.compactMap { (p: Debt) -> DebtLine? in
             let ps = planState(p)
             guard ps.remaining > 0.005 else { return nil }
-            return DebtLine(id: p.id, name: p.name, balance: ps.remaining, apr: ps.st.effectiveRate, min: ps.st.installment)
+            return DebtLine(id: p.id, name: p.name, balance: ps.remaining, apr: ps.st.effectiveRate, min: ps.st.installment,
+                            endsYm: ps.endsYm, dueThisMonth: ps.next.map { $0.date.hasPrefix(calendarYm) } ?? false)
         }
         let owingCards: [DebtLine] = cards.compactMap { (a: Account) -> DebtLine? in
             let cs = cardState(a)
             guard cs.owedOnCard > 0 else { return nil }
-            return DebtLine(id: a.id, name: a.name, balance: cs.owedOnCard, apr: cs.apr, min: Loans.minPayment(cs.owedOnCard, a))
+            // The minimum is still to pay this month when it falls due this month and nothing
+            // has gone to the card yet this month.
+            let paidIn: Bool = tx.contains { $0.type == .transfer && $0.to == a.id && $0.date.hasPrefix(calendarYm) }
+            let due: Bool = (cs.nextDue.map { $0.hasPrefix(calendarYm) } ?? false) && !paidIn
+            return DebtLine(id: a.id, name: a.name, balance: cs.owedOnCard, apr: cs.apr, min: Loans.minPayment(cs.owedOnCard, a),
+                            dueThisMonth: due)
         }
         return owingLoans + owingPlans + owingCards
     }
@@ -528,45 +540,108 @@ struct Ledger {
     var strategy: String { household.strat ?? "avalanche" }
     var extraPayment: Double { household.extra ?? 0 }
 
-    /// Month-by-month payoff: interest = balance × APR / 12, pay the minimums,
-    /// then the extra plus freed-up minimums go to the first debt in order.
-    func debtPlan() -> DebtPlan {
-        var ds = allDebts.map { (id: $0.id, b: $0.balance, apr: $0.apr, min: $0.min) }
-        let order = ds.sorted { strategy == "snowball" ? $0.b < $1.b : $0.apr > $1.apr }.map { $0.id }
-        var months = 0, interest = 0.0
+    /// Normal: each debt pays only its own installment or minimum and nothing rolls over; loans
+    /// and card plans end on their own agreed month, so this matches each loan's page. This is
+    /// the date shown first wherever "Debt-free by" appears.
+    var payoffNormal: DebtPlan { debtPlan(rollover: false, extra: 0) }
+
+    /// Faster: when a debt ends, its payment goes to the next one in order, and the extra goes to
+    /// the first debt still owing ("keep paying `fasterMonthly` a month").
+    var payoffFaster: DebtPlan { debtPlan(rollover: true, extra: extraPayment) }
+
+    /// What the faster plan pays every month until the end: the set payments plus the extra.
+    var fasterMonthly: Double { debtMonthly + extraPayment }
+
+    /// The payoff plan for this household's debts, strategy and today (see `Ledger.payoff`).
+    func debtPlan(rollover: Bool, extra: Double) -> DebtPlan {
+        Ledger.payoff(allDebts, extra: extra, strategy: strategy, rollover: rollover, nowYm: calendarYm)
+    }
+
+    /// Whole months from one "yyyy-MM" to another.
+    static func monthsBetween(_ from: String, _ to: String) -> Int {
+        let fy = Int(from.prefix(4)) ?? 0, fm = Int(from.dropFirst(5).prefix(2)) ?? 1
+        let ty = Int(to.prefix(4)) ?? 0, tm = Int(to.dropFirst(5).prefix(2)) ?? 1
+        return (ty - fy) * 12 + (tm - fm)
+    }
+
+    /// Debt payoff, month by month. The same maths as `payoff` in desktop/src/data/payoff.ts
+    /// (tested there): keep the two in step.
+    ///
+    /// Months count from this calendar month (`nowYm`): 0 is this month. A debt whose payment for
+    /// this month is still due pays in month 0; one already paid this month starts next month,
+    /// so a payment made this month never pushes a date a month out. Each month: interest =
+    /// balance × APR / 12, then each debt pays its installment or minimum. With `rollover`, a
+    /// debt's unused or freed payment joins the pool for the next debt in order (avalanche:
+    /// highest rate first; snowball: smallest balance first); the extra always joins the pool.
+    /// Loans and card plans (`endsYm`) keep their agreed end month in the normal view, and never
+    /// end later than it in the faster one.
+    static func payoff(_ debts: [DebtLine], extra: Double, strategy: String, rollover: Bool, nowYm: String) -> DebtPlan {
+        let never = 720
+        var ds = debts.map { (d: DebtLine) -> (id: String, b: Double, apr: Double, min: Double, start: Int, ends: Int?) in
+            let ends: Int? = d.endsYm.map { Swift.max(0, monthsBetween(nowYm, $0)) }
+            return (id: d.id, b: d.balance, apr: d.apr, min: d.min, start: d.dueThisMonth ? 0 : 1, ends: ends)
+        }
+        let snowball = strategy == "snowball"
+        let order: [String] = ds.sorted { snowball ? $0.b < $1.b : $0.apr > $1.apr }.map { $0.id }
+        var interest = 0.0
         var done: [String: Int] = [:]
-        while ds.contains(where: { $0.b > 0.01 }) && months < 720 {
-            months += 1
-            var pool = extraPayment
-            for i in ds.indices {
+        var k = 0
+        while ds.contains(where: { $0.b > 0.01 }) && k < never {
+            var pool = extra
+            for i in ds.indices where k >= ds[i].start {
                 if ds[i].b > 0.01 {
                     let int = ds[i].b * ds[i].apr / 1200
                     interest += int
                     ds[i].b += int
-                    let p = min(ds[i].b, ds[i].min)
+                    let p = Swift.min(ds[i].b, ds[i].min)
                     ds[i].b -= p
-                    pool += ds[i].min - p
-                } else {
+                    if rollover { pool += ds[i].min - p }
+                } else if rollover {
                     pool += ds[i].min
                 }
             }
             for id in order {
                 guard pool > 0 else { break }
-                if let i = ds.firstIndex(where: { $0.id == id }), ds[i].b > 0.01 {
-                    let p = min(ds[i].b, pool)
+                if let i = ds.firstIndex(where: { $0.id == id }), k >= ds[i].start, ds[i].b > 0.01 {
+                    let p = Swift.min(ds[i].b, pool)
                     ds[i].b -= p
                     pool -= p
                 }
             }
-            for d in ds where d.b <= 0.01 && done[d.id] == nil { done[d.id] = months }
+            for d in ds where d.b <= 0.01 && done[d.id] == nil { done[d.id] = k }
+            k += 1
         }
+        let normal = !rollover && extra <= 0
+        for d in ds {
+            guard let ends = d.ends else { continue }
+            if normal {
+                done[d.id] = ends
+            } else if let sim = done[d.id] {
+                done[d.id] = Swift.min(sim, ends)
+            } else {
+                done[d.id] = ends
+            }
+        }
+        let isNever = ds.contains { done[$0.id] == nil }
+        let months: Int = isNever ? never : ds.reduce(0) { Swift.max($0, done[$1.id] ?? 0) }
         return DebtPlan(months: months, interest: interest, done: done, order: order)
     }
 
+    /// "Mar 2029" for a payoff plan's months, or "Not at this rate".
+    func payoffLabel(_ months: Int) -> String {
+        months >= 720 ? "Not at this rate" : DateKit.monthLabel(DateKit.addMonths(calendarYm, months), short: true)
+    }
+
+    /// "Debt-free by": the normal date (each debt on its own payment, nothing rolled over).
     var debtFreeLabel: String {
         if allDebts.isEmpty { return "Debt-free" }
-        let plan = debtPlan()
-        return plan.months >= 720 ? "Not at this rate" : DateKit.monthLabel(DateKit.addMonths(calendarYm, plan.months), short: true)
+        return payoffLabel(payoffNormal.months)
+    }
+
+    /// The faster date, for "Faster: keep paying AED X a month".
+    var debtFreeFasterLabel: String {
+        if allDebts.isEmpty { return "Debt-free" }
+        return payoffLabel(payoffFaster.months)
     }
 
     // MARK: Plan ahead

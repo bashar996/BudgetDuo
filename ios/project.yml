@@ -127,3 +127,20 @@ targets:
         # Firebase Auth stores the signed-in user in the keychain.
         keychain-access-groups:
           - $(AppIdentifierPrefix)app.tandem.budget
+
+  # Unit tests for the shared money maths (Twofold/Model, Foundation only): no app host and no
+  # Firebase, so it runs on the Mac with Cmd-U in the TwofoldModelTests scheme.
+  TwofoldModelTests:
+    type: bundle.unit-test
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: TwofoldTests
+      - path: Twofold/Model
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.tandem.budget.modeltests
+        GENERATE_INFOPLIST_FILE: YES
+    scheme:
+      testTargets:
+        - TwofoldModelTests
