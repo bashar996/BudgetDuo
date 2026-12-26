@@ -19,6 +19,10 @@ struct MainView: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     /// Offline for 2 seconds or more (a moment's blip at launch doesn't show a banner).
     @State private var offlineShown = false
+    /// Fix 22: how tall the Undo bar and the toasts over the foot of the page stand right now
+    /// (`ShellBarsHeight`; 0 when none shows). The pages get it as extra safe area at their
+    /// bottom, so every scrolling page pads its end by it and its last row clears the bar.
+    @State private var barsHeight: CGFloat = 0
 
     var body: some View {
         @Bindable var router = router
@@ -108,16 +112,36 @@ struct MainView: View {
             }
             ShellTabContent()
                 .frame(maxWidth: .infinity)
+                // Fix 22: while a bar shows, the pages (not the still scene) end above it.
+                .safeAreaPadding(.bottom, barsHeight)
+                .animation(Motion.pick(reduce, Motion.quick), value: barsHeight)
         }
         .animation(Motion.pick(reduce), value: scene)
             .safeAreaPadding(.trailing, extra)
-            .overlay(alignment: .bottomTrailing) { ShellToasts(wide: true).padding(.trailing, extra) }
-            // Fix28Undo (Duo): the Undo bar at the foot of the left half, 20 in, up to the hinge.
+            // Fix28Saved, Ask25Duo, fix 22: the toasts at the foot of the right half, 19 in and at
+            // most 350 wide, so they never cross the fold. Where the still scene shows (its Log
+            // spending at the foot of the left half), the Undo bar joins them there, under them.
             .overlay(alignment: .bottomLeading) {
-                UndoBarHost(sides: 0, bottom: 18)
-                    .frame(maxWidth: max(280, half - 34))
-                    .padding(.leading, 20)
+                VStack(alignment: .leading, spacing: 0) {
+                    ShellToasts(wide: true)
+                    if scene { UndoBarHost(sides: 0, bottom: 18) }
+                }
+                .frame(maxWidth: 350)
+                .reportsBarsHeight()
+                .padding(.leading, (scene ? max(300, half) : half) + 19)
+                .padding(.trailing, extra + 12)
             }
+            // Fix28Undo (Duo): on pages that span the width, the Undo bar at the foot of the left
+            // half, 20 in, up to the hinge.
+            .overlay(alignment: .bottomLeading) {
+                if !scene {
+                    UndoBarHost(sides: 0, bottom: 18)
+                        .frame(maxWidth: max(280, half - 34))
+                        .reportsBarsHeight()
+                        .padding(.leading, 20)
+                }
+            }
+            .onPreferenceChange(ShellBarsHeight.self) { h in barsHeight = h }
             .environment(\.barInset, 0)
             .overlay(alignment: .trailing) {
                 // In the phone's strip the clock and battery sit at the top (about 104pt), so
@@ -148,10 +172,15 @@ struct MainView: View {
         let extra: CGFloat = strip > 0 ? max(0, ShellRail.foldedReserve - strip) : ShellRail.foldedReserve
         ShellTabContent()
             .environment(\.railShown, true)
+            // Fix 22: while a bar shows, the pages end above it (and the gap under it).
+            .safeAreaPadding(.bottom, barsHeight > 0
+                             ? barsHeight + ShellFoldedBottom.bottomGap(homeIndicator: homeIndicator) : 0)
+            .animation(Motion.pick(reduce, Motion.quick), value: barsHeight)
             .overlay(alignment: .bottom) {
                 ShellFoldedBottom(homeIndicator: homeIndicator)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
             }
+            .onPreferenceChange(ShellBarsHeight.self) { h in barsHeight = h }
             .safeAreaPadding(.trailing, extra)
             .overlay(alignment: .trailing) {
                 ShellRail(offline: offlineShown, folded: true)
@@ -171,12 +200,23 @@ struct MainView: View {
     /// Log spending's round plus just above the bar on the right, on every tab.
     @ViewBuilder
     private func uprightShell(homeIndicator: Bool) -> some View {
+        // Fix 22: the bars share the plus's row, which `barInset` already clears; only what
+        // stands taller than the plus (the subscription question) is added, as safe area.
+        // Fix 21: a focused page (Want to buy › Add) has no bar or plus under it, so it pads only
+        // for a toast at its foot.
+        let focused: Bool = ShellActions.focused(router)
+        let rowFoot: CGFloat = ShellBottom.rowGap + ShellBottom.bottomGap(homeIndicator: homeIndicator)
+        let alone: CGFloat = barsHeight > 0 ? max(0, barsHeight + rowFoot) : 0
+        let taller: CGFloat = focused ? alone : max(0, barsHeight - 62)
         ShellTabContent()
-            .environment(\.barInset, ShellBottom.inset(homeIndicator: homeIndicator))
+            .environment(\.barInset, focused ? 0 : ShellBottom.inset(homeIndicator: homeIndicator))
+            .safeAreaPadding(.bottom, taller)
+            .animation(Motion.pick(reduce, Motion.quick), value: taller)
             .overlay(alignment: .bottom) {
                 ShellBottom(homeIndicator: homeIndicator)
                     .ignoresSafeArea(.keyboard, edges: .bottom)
             }
+            .onPreferenceChange(ShellBarsHeight.self) { h in barsHeight = h }
     }
 }
 

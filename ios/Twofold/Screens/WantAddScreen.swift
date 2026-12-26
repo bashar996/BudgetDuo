@@ -6,9 +6,12 @@ import SwiftUI
 // Ready in Mar" +, one coin a month) or 🛍️ Buy now ("Opens Log spending, filled in"). The button
 // says what happens: Put it on ice, Start saving or Log it now.
 //
-// Open Duo: the form left, the keypad and the button right; the rail's Back is × (`Route.closes`).
-// Folded: one column with no row of pictures (the picture in the name field picks one). Upright: ×
-// beside the title, then everything in one column. Nothing is saved until the button; Buy now
+// A focused page like Log spending (fix 21): no tabs and no plus around it (the shell hides them
+// for a page that `Route.closes`), only ×, and the last button always in view.
+// Open Duo: the form left, the keypad and the button right; the rail keeps only ×. Folded: one
+// column with no row of pictures (the picture in the name field picks one). Upright: × beside the
+// title. Folded and upright, the form scrolls and the keypad and the button stay at the foot (the
+// keyboard takes the keypad's place while naming). Nothing is saved until the button; Buy now
 // saves nothing itself: once Log spending saves the entry, it's on the Bought list.
 
 /// The one question.
@@ -100,22 +103,35 @@ struct WantAddView: View {
         }
     }
 
-    /// Folded (16 left, 8 before the rail) and upright (18 each side): one column.
+    /// Folded (16 left, 8 before the rail) and upright (18 each side): one column. Fix 21: the form
+    /// scrolls; the keypad and the button stay at the foot, as on Log spending, so the last button
+    /// is always in view. While the name is typed the keyboard takes the keypad's place.
     private func narrowBody(_ L: Ledger) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                form(L)
-                keypad
+        let lead: CGFloat = railShown ? 16 : 18
+        let trail: CGFloat = railShown ? 8 : 18
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) { form(L) }
+                    .padding(.top, 18)
+                    .padding(.leading, lead)
+                    .padding(.trailing, trail)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            VStack(spacing: 10) {
+                if !naming {
+                    keypad.transition(.opacity)
+                }
                 saveButton(L)
             }
-            .padding(.top, 18)
-            .padding(.leading, railShown ? 16 : 18)
-            .padding(.trailing, railShown ? 8 : 18)
+            .padding(.leading, lead)
+            .padding(.trailing, trail)
             .padding(.bottom, (railShown ? 24 : 20) + barInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(Motion.pick(reduce, Motion.quick), value: naming)
         }
-        .scrollIndicators(.hidden)
-        .scrollDismissesKeyboard(.interactively)
     }
 
     @ViewBuilder
