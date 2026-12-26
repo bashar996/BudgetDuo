@@ -1331,7 +1331,7 @@ struct BudgetView: View {
         let pill: String = jar?.status ?? "On track"
         let onTrack: Bool = behind == 0 && jar?.dueToday == nil
         let big: String = jar.map { m.f($0.inJar) } ?? (book.map { "\($0.count) of 12" } ?? "")
-        let word: String = jar.map { "in of \(m.num($0.amt))" } ?? (book == nil ? "" : "parents' cheques paid")
+        let word: String = jar.map { "of \(m.num($0.amt))" } ?? (book == nil ? "" : "parents' cheques paid")
         let parents: String = book.map { " · parents' cheque \($0.count) of 12" } ?? ""
         let sub: String
         if let j = jar {

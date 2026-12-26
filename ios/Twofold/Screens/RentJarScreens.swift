@@ -762,19 +762,35 @@ private struct RentBigJar: View {
                 shouldBe(height: h, at: CGFloat(e))
             }
             shine(width: w, height: h)
-            VStack(spacing: 2) {
-                Text(amount).font(.geist(15, .semibold)).tracking(em: -0.03, size: 15)
-                    .contentTransition(.numericText())
-                Text(of).font(.geist(13, .medium))
-            }
-            .foregroundStyle(Way25Ink.ink)
-            .padding(.bottom, 26)
+            // The page's text colour where the glass is empty, the dark ink where the liquid is
+            // behind the words (to the middle of the wave), so an empty jar reads in Night too.
+            let wet: CGFloat = max(0, h * lvl + 4 - 26)
+            words(width: w)
+                .foregroundStyle(Tok.text)
+                .overlay {
+                    words(width: w)
+                        .foregroundStyle(Way25Ink.ink)
+                        .mask(alignment: .bottom) { Rectangle().frame(height: wet) }
+                }
+                .padding(.bottom, 26)
         }
         .frame(width: w, height: h)
         .clipShape(shape)
         .overlay(shape.stroke(Way25Ink.edge, lineWidth: 2.5))
         .shadow(color: Way25Ink.jarShadow, radius: 18, x: 0, y: 18)
         .animation(Motion.pick(reduce, Motion.grow), value: level)
+    }
+
+    /// The amount (38/600, -0.03em) over "of 19,500" (13/500), 2 apart (".rjar .amt").
+    private func words(width w: CGFloat) -> some View {
+        VStack(spacing: 2) {
+            Text(amount).font(.geist(38, .semibold)).tracking(em: -0.03, size: 38)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
+            Text(of).font(.geist(13, .medium)).lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: w)
     }
 
     private var liquidFill: LinearGradient {
