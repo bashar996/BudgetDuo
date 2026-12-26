@@ -107,6 +107,8 @@ struct BillsView: View {
                         .toolbar(.hidden, for: .navigationBar)
                 }
             }
+            // Fix 27: the usual green, at 42% (Fix28Bill), on the panes and a charge's page.
+            .environment(\.pageGlow, .green)
             .confirmationDialog("Delete \(deleting?.name ?? "this bill")?",
                                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible, presenting: deleting) { b in
@@ -402,7 +404,7 @@ struct BillsView: View {
 
     // MARK: List side
 
-    /// Open Duo: the right pane's title (12pt caption over 22pt), then the picked charge (the
+    /// Open Duo: the right pane's title (12pt caption over 26pt), then the picked charge (the
     /// next one to pay until one is picked).
     @ViewBuilder
     private func rightPane(_ L: Ledger, _ M: BillsMonth) -> some View {
@@ -420,7 +422,7 @@ struct BillsView: View {
     private func paneTitle(cap: String, title: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Cap(cap)
-            Text(title).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
+            Text(title).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
         }

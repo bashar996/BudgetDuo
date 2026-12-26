@@ -170,6 +170,38 @@ struct PageGlow: Equatable {
     var x: CGFloat = 0.4
 }
 
+/// Fix 27: each page's own light, as the boards' ".zapp" draws it:
+/// radial-gradient(90% 55% at 38% 0%, its colour, transparent 72%), the colour at 42% in Night
+/// and 50% in Paper. Set with `.environment(\.pageGlow, .goals)` on the page.
+extension PageGlow {
+    static func own(night: UInt32, paper: UInt32) -> PageGlow {
+        PageGlow(color: Color.dyn(night, paper, night: 0.42, paper: 0.5), fade: 0.72, height: 1.1, x: 0.38)
+    }
+
+    /// The usual green, stronger (Fix28Plan, Fix28Jar, Fix28Bill): Plan ahead, Budget, Bills.
+    static let green = own(night: 0x3C5A4B, paper: 0x96D7B4)
+    /// Goal25Duo: rgb(95,70,130) / rgb(235,205,225).
+    static let goals = own(night: 0x5F4682, paper: 0xEBCDE1)
+    /// Studio cheques: rgb(45,95,115) / rgb(165,215,225).
+    static let studio = own(night: 0x2D5F73, paper: 0xA5D7E1)
+    /// Want to buy, the list and one thing: rgb(60,90,105) / rgb(160,215,235).
+    static let want = own(night: 0x3C5A69, paper: 0xA0D7EB)
+    /// Spending calendar: rgb(120,55,50) / rgb(250,205,175).
+    static let spending = own(night: 0x783732, paper: 0xFACDAF)
+    /// Renew25Duo: rgb(95,75,40) / rgb(245,220,165).
+    static let renewal = own(night: 0x5F4B28, paper: 0xF5DCA5)
+    /// Match25Duo: rgb(90,50,50) / rgb(245,200,185).
+    static let match = own(night: 0x5A3232, paper: 0xF5C8B9)
+    /// Rent25Duo, on track: rgb(70,110,60) / rgb(190,225,150).
+    static let rentOnTrack = own(night: 0x466E3C, paper: 0xBEE196)
+    /// Rent25DuoLate, behind: rgb(120,75,35) / rgb(245,205,150).
+    static let rentBehind = own(night: 0x784B23, paper: 0xF5CD96)
+    /// Pay26Duo, the pay covers the jars: rgb(75,105,45) / rgb(205,230,150).
+    static let payOnTrack = own(night: 0x4B692D, paper: 0xCDE696)
+    /// Fix28Pay, short: rgb(120,86,40) / rgb(240,205,150).
+    static let payShort = own(night: 0x785628, paper: 0xF0CD96)
+}
+
 private struct PageGlowKey: EnvironmentKey {
     static let defaultValue: PageGlow? = nil
 }
@@ -396,7 +428,7 @@ struct PageTitle: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let cap { Cap(cap) }
-            Text(title).font(.geist(24, .semibold)).tracking(em: -0.02, size: 24).foregroundStyle(Tok.text)
+            Text(title).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26).foregroundStyle(Tok.text)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
         }

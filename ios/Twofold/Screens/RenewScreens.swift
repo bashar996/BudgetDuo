@@ -76,10 +76,11 @@ struct RenewalCheckView: View {
 
     var body: some View {
         if let L = store.ledger() {
+            // Fix 27: the renewal check's own warm light (Renew25Duo).
             if let b = L.bills.first(where: { $0.id == billId }), let r = RenewalPlan.renewal(b, L) {
-                page(L, b, r)
+                page(L, b, r).environment(\.pageGlow, .renewal)
             } else {
-                gone(L)
+                gone(L).environment(\.pageGlow, .renewal)
             }
         }
     }

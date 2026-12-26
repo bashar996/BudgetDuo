@@ -917,7 +917,7 @@ struct ExportView: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Cap("Export for planning")
-                        Text("What Claude gets").font(.geist(24, .semibold)).tracking(em: -0.02, size: 24)
+                        Text("What Claude gets").font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
                             .foregroundStyle(Tok.text)
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .accessibilityAddTraits(.isHeader)
@@ -1025,10 +1025,10 @@ struct ExportView: View {
         .accessibilityHint(B.none ? "Pick at least one part first" : "Opens the share sheet with " + B.data.fileName)
     }
 
-    /// The six parts and the note, in rows of `columns` (10 apart; rows 22 apart, as the
-    /// board's 10pt gap plus each card's 12pt margin), 12 below.
+    /// The six parts in rows of `columns` (10 apart; rows 22 apart, as the board's 10pt gap plus
+    /// each card's 12pt margin), then the note as one full-width row under them (fix 33j), 12 below.
     private func tiles(_ B: ExportBuild, columns: Int) -> some View {
-        let items: [ExportTileItem] = B.data.sections.map { ExportTileItem.part($0) } + [ExportTileItem.never]
+        let items: [ExportTileItem] = B.data.sections.map { ExportTileItem.part($0) }
         let n: Int = max(1, columns)
         let rows: [[ExportTileItem]] = stride(from: 0, to: items.count, by: n).map { (i: Int) -> [ExportTileItem] in
             Array(items[i..<min(i + n, items.count)])
@@ -1045,6 +1045,7 @@ struct ExportView: View {
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
+            tile(.never).rise(rows.count + 1)
         }
         .padding(.bottom, 12)
     }
@@ -1082,12 +1083,12 @@ struct ExportView: View {
 
     // MARK: Preview
 
-    /// Open Duo's right pane: "Preview" over "What Claude gets" (22pt), 4 in and 12 below.
+    /// Open Duo's right pane: "Preview" over "What Claude gets" (26pt), 4 in and 12 below.
     private func previewColumn(_ B: ExportBuild) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Cap("Preview")
-                Text("What Claude gets").font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
+                Text("What Claude gets").font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
                     .foregroundStyle(Tok.text)
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .accessibilityAddTraits(.isHeader)
@@ -1493,18 +1494,22 @@ private struct ExportTile: View {
     }
 }
 
-/// The note tile (".xt.never"): not a button, a dashed edge and no glass.
+/// The note (".xt.never"): not a button, a dashed edge and no glass. Fix 33j: one full-width row
+/// under the six tiles, the lock beside "Never in it" (14pt semibold) over the note (12pt).
 private struct ExportNeverTile: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        HStack(alignment: .center, spacing: 12) {
             ExportIcon(icon: "🔒", color: ExportTok.k5)
-            Text("Never in it").font(.geist(14, .semibold)).foregroundStyle(Tok.text)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("Card and account numbers").font(.geist(12)).foregroundStyle(Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Never in it").font(.geist(14, .semibold)).foregroundStyle(Tok.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Card and account numbers").font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
-        .frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
         .background { ExportTileGlass(dashed: true, filled: false) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Never in the file: card numbers and account numbers")

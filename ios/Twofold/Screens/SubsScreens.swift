@@ -699,11 +699,11 @@ struct SubscriptionsView: View {
         }
     }
 
-    /// "SUBSCRIPTION" over its name (22pt).
+    /// "SUBSCRIPTION" over its name (26pt, fix 33a).
     private func detailHeader(_ r: SubRow?) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Cap(r == nil ? "Subscriptions" : "Subscription")
-            Text(r?.bill.name ?? "Pick one").font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
+            Text(r?.bill.name ?? "Pick one").font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
                 .foregroundStyle(Tok.text)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)

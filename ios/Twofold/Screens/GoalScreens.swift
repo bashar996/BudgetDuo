@@ -389,6 +389,8 @@ struct GoalsView: View {
                     page(L)
                 }
             }
+            // Fix 27: Goals' own lilac-pink light (Goal25Duo), on the grid and a goal's page.
+            .environment(\.pageGlow, .goals)
             .onAppear {
                 takeOpenId(L)
                 if gone { leaveItem() }
