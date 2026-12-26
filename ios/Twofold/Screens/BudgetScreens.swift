@@ -648,10 +648,12 @@ enum BudgetPayday {
 // MARK: - Budget
 
 /// Budget (Bud6). The list: left to spend this month (tap it for the month), the bills as a
-/// checklist ("3 of 5 paid · AED 4,108 to go"), the spending jars (the weekly jar first, then
-/// one per budget item: what's left in large type, "spent … of …", the bar with today's line,
-/// the pace word and left per day; with many items, search and filters above them), the
-/// legend. The details:
+/// checklist ("3 of 5 paid · AED 4,108 to go"), the spending jars (the weekly jar first as a
+/// row: what's left in large type, "spent … of …", the bar with today's line, the pace word and
+/// left per day; the rent jar; then every budget item as a glass jar in a grid (Fix28Jar), filled
+/// to what's left, with what's left "of" its limit, its name, "about AED 82 a day" and the pace
+/// word; with many items, search and filters above them), the legend. "+ Jar" at the top and
+/// "+ New category" under the jars add one. The details:
 /// - a jar (one category): what's left and its pace, the bar with today's line, what it means
 ///   per day; move money in (100 a tap, from other jars with room to spare or the bill
 ///   buffer); recent spending (tap one to edit it); Edit limit (straight to that category's
@@ -896,6 +898,7 @@ struct BudgetView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     // Payday (Pay26): from the Budget header.
                     if Payday.hasPay(L.household) { BudgetPaydayChip(L: L) }
+                    addJarButton
                 }
                 .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
                 if !store.limitConflicts.isEmpty || !kept.isEmpty {
@@ -945,6 +948,7 @@ struct BudgetView: View {
                         SyncIssueLine()
                         Spacer(minLength: 0)
                         if Payday.hasPay(L.household) { BudgetPaydayChip(L: L) }
+                        addJarButton
                     }
                 }
                 headCard(L, B)
@@ -956,6 +960,15 @@ struct BudgetView: View {
             jarList(L, B).rise(2)
             if !B.jars.isEmpty { legend(L).rise(3) }
         }
+    }
+
+    /// Fix28Jar: "+ Jar" (".gg" 44pt, 14pt, 16pt sides) at the top right: a new budget item (the
+    /// same sheet as "+ New category" under the jars: its own jar, part of the weekly jar, or a bill).
+    private var addJarButton: some View {
+        GlowButton("+ Jar", compact: true, height: 44, fontSize: 14, hPad: 16) { router.form = .newCategory }
+            .fixedSize()
+            .accessibilityLabel("Add a jar")
+            .accessibilityHint("Adds a budget item: its own jar, part of the weekly jar, or a bill")
     }
 
     /// "3 of 5 paid · AED 4,108 to go", "All paid".
@@ -1186,9 +1199,9 @@ struct BudgetView: View {
 
     // MARK: Jars
 
-    /// The weekly jar first, then one jar per budget item (12pt apart, the list scrolls). With
-    /// many items, search and All / Over budget / Near limit sit above them; looking hides the
-    /// weekly jar so only matching items show.
+    /// The weekly jar first (a row), the rent jar, then one glass jar per budget item in a grid
+    /// (Fix28Jar). With many items, search and All / Over budget / Near limit sit above them;
+    /// looking hides the weekly jar and the rent jar so only matching items show.
     @ViewBuilder
     private func jarList(_ L: Ledger, _ B: Blend) -> some View {
         if B.jars.isEmpty {
@@ -1204,7 +1217,8 @@ struct BudgetView: View {
                 if many { jarFinder(B) }
                 if !looking, let w = B.weekly { jarRow(L, B, w) }
                 if !looking { rentRow(L) }
-                ForEach(shown) { j in jarRow(L, B, j) }
+                // Fix28Jar: the jars as a grid of glass jars.
+                if !shown.isEmpty { jarGrid(L, B, shown) }
                 if shown.isEmpty {
                     Text("No jars match.").font(.geist(14)).foregroundStyle(Tok.sub)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1406,6 +1420,134 @@ struct BudgetView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(aria + (conflict ? ", two edits to a limit, pick one" : ""))
         .accessibilityAddTraits(on(s, B) ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// Fix28Jar (".jg"): the jars as glass jars, four across on a phone (at least 76pt each, 8
+    /// apart, rows 12 apart), in one card (14 inside, 18 below).
+    private func jarGrid(_ L: Ledger, _ B: Blend, _ jars: [BlendJar]) -> some View {
+        let cols: [GridItem] = [GridItem(.adaptive(minimum: 76), spacing: 8, alignment: .top)]
+        return LazyVGrid(columns: cols, alignment: .center, spacing: 12) {
+            ForEach(jars) { (j: BlendJar) in
+                jarTile(L, B, j)
+            }
+        }
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity)
+        .glassCard(vertical: 14, horizontal: 14)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Jars")
+    }
+
+    /// What a jar's small line says: "about AED 82 a day" (the jar's daily amount), "Move money
+    /// in" once it's over, "No limit yet"; the Subscriptions jar: what's still coming (and "open
+    /// to fund it" while its limit is short); "● Two edits, pick one" while two edits clash.
+    private func tileLine(_ m: Money, _ g: BudGauge, subs: BudSubs?, limit: Double, conflict: Bool) -> String {
+        if conflict { return "● Two edits, pick one" }
+        if let x = subs {
+            let coming: String = m.f(x.jar.coming) + " coming"
+            return x.target - limit >= 1 ? coming + " · open to fund it" : coming
+        }
+        if g.limit <= 0 && g.spent <= 0 { return "No limit yet" }
+        if g.pace == .over { return "Move money in" }
+        return "about " + m.f(g.perDay) + " a day"
+    }
+
+    /// A jar on the grid (".jt"): the glass jar with its lid, filled to what's left in the jar's
+    /// own colour, its emoji in the middle (red edge when over; picked on the open Duo, the
+    /// 2.5pt ring); what's left (17pt semibold, "−120" in red once over) with "of 900" beside it
+    /// (or under it when there's no room); the name (13pt medium); Month in a jar's try dots;
+    /// the daily amount (11pt, soft); the pace word in its colour (11pt semibold), so the pace
+    /// never rests on colour alone. Tap: the jar's details (its own page when folded or upright,
+    /// beside the list on the open Duo). Touch and hold: Open, Edit jar.
+    private func jarTile(_ L: Ledger, _ B: Blend, _ j: BlendJar) -> some View {
+        let m = L.money
+        let g = B.gauge(j)
+        let p = g.pace
+        let over: Bool = p == .over
+        let s: BlendSel = .jar(j.id)
+        let picked: Bool = on(s, B)
+        let conflict: Bool = j.cats.contains { conflicted($0.id) }
+        let subs: BudSubs? = j.subs ? B.subs : nil
+        let big: String = m.num(g.left)
+        let ofText: String = "of " + m.num(g.limit)
+        let line: String = tileLine(m, g, subs: subs, limit: j.limit, conflict: conflict)
+        let word: String = subs?.word.text ?? p.word
+        let wordColor: Color = subs?.word.color ?? p.color
+        let trying: (aim: Int, used: Int)? = BudTryDots.counts(L, cat: j.id)
+        let pocket: Bool = Catalog.isPocketMoney(j.id)
+        let editTitle: String = pocket ? "Edit limit" : "Edit jar"
+        // VoiceOver: name, what's left (or over), the limit, the daily amount, spent, the pace.
+        let overBy: String = m.f(g.spent - g.limit) + " over its limit of " + m.f(g.limit)
+        let leftOf: String = m.f(g.left) + " left of " + m.f(g.limit)
+        let leftAria: String = over ? overBy : leftOf
+        let dailyAria: String = (subs == nil && !over && g.limit > 0) ? ", about " + m.f(g.perDay) + " a day" : ""
+        let subsAria: String = subs.map { ". " + m.f($0.jar.gone) + " gone, " + m.f($0.jar.coming) + " coming" } ?? ""
+        let tryAria: String = trying.map { ". " + BudTryDots.aria($0.aim, $0.used) } ?? ""
+        let overAria: String = over ? ". Move money in to cover it" : ""
+        let conflictAria: String = conflict ? ". Two edits to a limit, pick one" : ""
+        let ariaHead: String = j.name + ", " + leftAria + dailyAria + ". " + m.f(g.spent) + " spent. " + word
+        let ariaTail: String = subsAria + tryAria + overAria + conflictAria
+        let aria: String = ariaHead + ariaTail
+        let hint: String = wide ? "Shows the jar beside the list" : "Opens the jar"
+        return Button { pick(s) } label: {
+            VStack(spacing: 0) {
+                BudGlassJar(level: g.level, hue: BudHue.of(j.id), emoji: Catalog.emoji(j.id), over: over, picked: picked)
+                    .frame(maxWidth: 104)
+                    .padding(.top, 10)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        tileAmount(big, over: over)
+                        tileOf(ofText)
+                    }
+                    VStack(spacing: 1) {
+                        tileAmount(big, over: over)
+                        tileOf(ofText)
+                    }
+                }
+                .padding(.top, 8)
+                Text(j.name).font(.geist(13, .medium)).foregroundStyle(Tok.text)
+                    .lineLimit(2).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 3)
+                if let t = trying {
+                    BudTryDots(aim: t.aim, used: t.used, most: 6).padding(.top, 5)
+                }
+                Text(line).font(.geist(11)).foregroundStyle(Tok.sub)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+                Text(word).font(.geist(11, .semibold)).foregroundStyle(wordColor)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 3)
+                    .animation(.easeOut(duration: 0.25), value: word)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .top)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .contextMenu {
+            Button { pick(s) } label: { Label("Open \(j.name)", systemImage: "arrow.up.forward") }
+            Button { router.form = .budget(j.id) } label: { Label(editTitle, systemImage: "pencil") }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint(hint)
+        .accessibilityAddTraits(picked ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(named: editTitle) { router.form = .budget(j.id) }
+    }
+
+    /// What's left on a tile (17pt semibold, −0.02em; red once over).
+    private func tileAmount(_ text: String, over: Bool) -> some View {
+        Text(text).font(.geist(17, .semibold)).tracking(em: -0.02, size: 17)
+            .foregroundStyle(over ? Tok.hot : Tok.text)
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .contentTransition(.numericText())
+    }
+
+    /// "of 900" on a tile (11pt, soft).
+    private func tileOf(_ text: String) -> some View {
+        Text(text).font(.geist(11)).foregroundStyle(Tok.sub).lineLimit(1)
     }
 
     /// ".legend": the 3 × 14 ink mark and "The white line on each bar is where spending would
@@ -2934,6 +3076,141 @@ private struct BlendJarView: View {
     }
 }
 
+/// A jar's own colour on Budget's grid (Fix28Jar): light at the top, deeper at the bottom, the
+/// same in Night and Paper. The board's colours for the usual categories; any other (your own
+/// categories) takes one from the same set by its id, so it keeps its colour.
+private struct BudHue {
+    var top: Color
+    var bottom: Color
+
+    var liquid: LinearGradient { LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom) }
+
+    private static let named: [String: (UInt32, UInt32)] = [
+        "groceries": (0x9FE8CF, 0x4FBF9A),
+        "dining": (0xFFD0B8, 0xF08C68),
+        "transport": (0xFBE98B, 0xE0B63C),
+        "kids": (0xF6C1E4, 0xC873B4),
+        "fun": (0xCDB0FF, 0x8C6BD8),
+        "shopping": (0xA9E6F5, 0x3FA5C4),
+        "health": (0xC9F7A8, 0x76B53F),
+        "allowA": (0xFFB5B9, 0xD8616B),
+        "allowB": (0xFFD9A8, 0xE0954A),
+        "travel": (0xB9D3FF, 0x5B8FD8),
+        "gifts": (0xFFC6DA, 0xE06C93),
+        "subs": (0xD9D2FF, 0x7F74D0),
+    ]
+
+    private static let cycle: [(UInt32, UInt32)] = [
+        (0x9FE8CF, 0x4FBF9A), (0xFFD0B8, 0xF08C68), (0xFBE98B, 0xE0B63C), (0xF6C1E4, 0xC873B4),
+        (0xCDB0FF, 0x8C6BD8), (0xA9E6F5, 0x3FA5C4), (0xC9F7A8, 0x76B53F), (0xFFB5B9, 0xD8616B),
+    ]
+
+    static func of(_ id: String) -> BudHue {
+        let pair: (UInt32, UInt32)
+        if let p = named[id] {
+            pair = p
+        } else {
+            // A steady number from the id (not `hashValue`, which changes every launch).
+            var n: Int = 0
+            for u in id.unicodeScalars { n = (n &* 31 &+ Int(u.value)) & 0xFFFF }
+            pair = cycle[n % cycle.count]
+        }
+        return BudHue(top: Color(hex: pair.0), bottom: Color(hex: pair.1))
+    }
+}
+
+/// A glass jar on Budget's grid (Fix28Jar ".gj", 76 × 88 on the board, growing with its column):
+/// faint glass rounded 22 (in proportion), a 1.5pt edge (red when over), the lid above (72% wide,
+/// 9pt, 10 up); inside (3pt in), the liquid in the jar's colour fills from the bottom to what's
+/// left (10pt round on top, at least a sliver while anything is left), gliding over .7s
+/// (cubic-bezier(.2,.8,.2,1); Reduce Motion: straight to the new level); the category's emoji
+/// in the middle (28pt in proportion). Picked (open Duo): a 2.5pt ring outside the edge, lime
+/// with a soft glow (Paper: ink green, no glow).
+private struct BudGlassJar: View {
+    var level: Double
+    var hue: BudHue
+    var emoji: String
+    var over = false
+    var picked = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    private static let ring = Color.dyn(0xD8F59A, 0x1B6B52)
+    private static let glow = Color(hex: 0xD8F59A, opacity: 0.35)
+
+    var body: some View {
+        let paper: Bool = scheme == .light
+        let lvl: Double = Money.pct(level)
+        let shown: CGFloat = lvl > 0.001 ? CGFloat(max(0.06, lvl)) : 0
+        GeometryReader { (g: GeometryProxy) in
+            let w: CGFloat = g.size.width
+            let h: CGFloat = g.size.height
+            let k: CGFloat = w / 76
+            let r: CGFloat = 22 * k
+            let inner: CGFloat = max(0, r - 3)
+            let liquidH: CGFloat = max(0, h - 6) * shown
+            let top: CGFloat = 10 * k
+            ZStack {
+                RoundedRectangle(cornerRadius: r, style: .continuous).fill(glass(paper))
+                ZStack(alignment: .bottom) {
+                    Color.clear
+                    UnevenRoundedRectangle(topLeadingRadius: top, bottomLeadingRadius: 0, bottomTrailingRadius: 0,
+                                           topTrailingRadius: top, style: .continuous)
+                        .fill(hue.liquid)
+                        .frame(height: liquidH)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: inner, style: .continuous))
+                .padding(3)
+                Text(emoji).font(.system(size: 28 * k))
+                    .shadow(color: Color.black.opacity(0.35), radius: 2, x: 0, y: 2)
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .strokeBorder(edge(paper), lineWidth: 1.5)
+                if picked {
+                    RoundedRectangle(cornerRadius: r + 2.5, style: .continuous)
+                        .strokeBorder(BudGlassJar.ring, lineWidth: 2.5)
+                        .padding(-2.5)
+                        .shadow(color: paper ? Color.clear : BudGlassJar.glow, radius: 13)
+                }
+                // The lid (".gj::before").
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(lid(paper))
+                    .frame(width: w * 0.72, height: 9)
+                    .position(x: w / 2, y: -5.5)
+            }
+        }
+        .aspectRatio(76.0 / 88.0, contentMode: .fit)
+        .animation(reduce ? nil : Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.7), value: lvl)
+        .animation(.easeOut(duration: 0.2), value: picked)
+        .accessibilityHidden(true)
+    }
+
+    /// linear-gradient(90deg, white .12, white .03 30%, white .08); Paper: white to white .5.
+    private func glass(_ paper: Bool) -> LinearGradient {
+        if paper {
+            return LinearGradient(colors: [Color.white, Color.white.opacity(0.5)], startPoint: .leading, endPoint: .trailing)
+        }
+        let stops: [Gradient.Stop] = [
+            Gradient.Stop(color: Color.white.opacity(0.12), location: 0),
+            Gradient.Stop(color: Color.white.opacity(0.03), location: 0.3),
+            Gradient.Stop(color: Color.white.opacity(0.08), location: 1),
+        ]
+        return LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing)
+    }
+
+    /// White .3 (Paper: ink .22); over: the over colour.
+    private func edge(_ paper: Bool) -> Color {
+        if over { return Tok.hot }
+        return paper ? Color(hex: 0x16201B, opacity: 0.22) : Color.white.opacity(0.3)
+    }
+
+    /// White .5 to .18 (Paper: #C9D3CD to #A9B7B0), top to bottom.
+    private func lid(_ paper: Bool) -> LinearGradient {
+        let c: [Color] = paper ? [Color(hex: 0xC9D3CD), Color(hex: 0xA9B7B0)]
+                               : [Color.white.opacity(0.5), Color.white.opacity(0.18)]
+        return LinearGradient(colors: c, startPoint: .top, endPoint: .bottom)
+    }
+}
+
 /// The boards' glass pills in their exact sizes (".gg", ".go" with inline sizes).
 private struct TabPillStyle: ButtonStyle {
     var kind: GlowKind = .glass
@@ -3199,11 +3476,12 @@ private struct BudgetConflictCard: View {
 
 /// Month in a jar's "Try it" on a jar (Month27 Try): `aim` small dots, one filled per entry in
 /// the category so far this budget month (bills and loan payments aside, as the month's jar
-/// counts them). Used more times than aimed: every dot filled, in the over colour. Past 10
-/// dots: "1 of 12" instead.
+/// counts them). Used more times than aimed: every dot filled, in the over colour. Past `most`
+/// dots (10; 6 on a jar of the grid, so they fit its width): "1 of 12" instead.
 fileprivate struct BudTryDots: View {
     var aim: Int
     var used: Int
+    var most: Int = 10
 
     /// The try saved for this budget month on this category: how many times, and used so far.
     static func counts(_ L: Ledger, cat: String) -> (aim: Int, used: Int)? {
@@ -3228,7 +3506,7 @@ fileprivate struct BudTryDots: View {
                 // "Not at all this month": no dots to fill, so the count says it.
                 Text(used == 0 ? "None yet" : "\(used) of 0").font(.geist(12, .medium)).foregroundStyle(ink)
                     .lineLimit(1)
-            } else if aim <= 10 {
+            } else if aim <= most {
                 HStack(spacing: 4) {
                     ForEach(0..<aim, id: \.self) { i in
                         Circle()
