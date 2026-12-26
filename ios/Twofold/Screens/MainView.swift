@@ -44,6 +44,8 @@ struct MainView: View {
         .background(PageBackground())
         // ⌘1…⌘5, ⌘N, ⌘[ (behind everything, so they never take a tap).
         .background(ShellKeyCommands())
+        // Match your bank and renewal reminders, and opening a tapped one.
+        .background(ReminderSyncHost())
         .fullScreenCover(item: $router.entry) { AddEntryView(draft: $0) }
         .sheet(item: $router.form) { f in FormHost(form: f) }
         // Today, checked every minute, so the numbers and card plan billing move on at midnight
@@ -249,6 +251,8 @@ struct RouteView: View {
         case .spending: SpendingCalendarView()
         case .rentJar: RentJarView()
         case .studio: StudioChequesView()
+        case .matchBank: MatchBankView()
+        case .renewal(let id): RenewalCheckView(billId: id).id(id)
         case .subs: SubscriptionsView()
         case .export: ExportView()
         case .loan(let id): LoanPage(id: id)

@@ -116,6 +116,14 @@ struct Household: Codable, Equatable {
     /// Cheques for a place you're buying (paid in instalments to the developer): id → cheque.
     /// See `StudioPlan`.
     var studio: [String: StudioCheque]?
+    // MARK: Match25
+    /// Match your bank, once a month: calendar month ("yyyy-MM") → the bank balances you typed,
+    /// the gap left and whether it matched (see `MatchBank`). Missing = never checked.
+    var matchLog: [String: MatchRecord]?
+    // MARK: Renew25
+    /// The renewal check: subscription (bill) id → the renewal ("yyyy-MM-dd") you said you'd keep
+    /// it for, so neither phone asks again for that renewal ("" = undone; see `RenewalCheck`).
+    var renewKept: [String: String]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]

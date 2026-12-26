@@ -8,6 +8,8 @@ struct TwofoldApp: App {
     init() {
         // Needs GoogleService-Info.plist in Twofold/Resources (see ios/README.md).
         FirebaseApp.configure()
+        // Taps on local reminders (Match your bank, renewal checks) open their page.
+        ReminderTaps.install()
         _session = State(initialValue: Session())
     }
 

@@ -47,6 +47,12 @@ enum Route: Hashable {
     /// Plan ahead › Studio cheques (Chq25*): the cheques for a place you're buying, what to put
     /// away each month and whether it fits.
     case studio
+    /// Accounts › Match your bank (Match25*): type each bank balance once a month and log what's
+    /// missing until the app agrees. Back returns to Accounts.
+    case matchBank
+    /// Subscriptions › Renewal check (Renew25*) for one subscription, by bill id: keep it or
+    /// cancel it in two steps, 7 days before it renews. Back returns to Subscriptions.
+    case renewal(String)
 
     /// The page's title.
     var title: String {
@@ -69,6 +75,8 @@ enum Route: Hashable {
         case .spending: return "Spending calendar"
         case .rentJar: return "Rent jar"
         case .studio: return "Studio cheques"
+        case .matchBank: return "Match your bank"
+        case .renewal: return "Renewal check"
         case .loan: return "Loan"
         case .pots: return "Goals"
         case .worth: return "Net worth"
@@ -82,7 +90,7 @@ enum Route: Hashable {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
-        case .rentJar, .studio: return nil
+        case .rentJar, .studio, .matchBank, .renewal: return nil
         }
     }
 
@@ -267,6 +275,17 @@ final class Router {
     /// Back returns to Plan ahead.
     func openStudio() {
         go(.plan, .studio)
+    /// Match your bank, from its reminder: under More › Accounts, so Back returns to Accounts.
+    func openMatchBank() {
+        tab = .more
+        paths[.more] = [.accounts, .matchBank]
+    }
+
+    /// One subscription's renewal check, from its reminder: under More › Subscriptions, so Back
+    /// returns to Subscriptions.
+    func openRenewal(_ billId: String) {
+        tab = .more
+        paths[.more] = [.subs, .renewal(billId)]
     }
 
     /// Debts › Payoff timeline, starting from the saved plan.

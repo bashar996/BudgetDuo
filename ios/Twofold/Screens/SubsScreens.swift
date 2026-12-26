@@ -29,6 +29,9 @@ import Observation
 // one, from its entries).
 // Open Duo: list beside details, each scrolling on its own (Back is on the rail). Folded and
 // upright: the list; a tile opens its details in place of the list, with Back beside the title.
+// The renewal check (Renew25, RenewScreens.swift): while a yearly one renews within 7 days and
+// hasn't been answered, a card above the jar opens it; a yearly one's details also have
+// "✂️ Renewal check".
 
 // MARK: - Numbers
 
@@ -717,6 +720,7 @@ struct SubscriptionsView: View {
         return VStack(alignment: .leading, spacing: 0) {
             listHeader.padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
             VStack(alignment: .leading, spacing: 12) {
+                renewalCard(L)
                 jarCard(L, rows).rise(0)
                 if !on.isEmpty { timelineCard(L, on).rise(1) }
                 if on.contains(where: { $0.cycle == .year }) { fillCard(L, on).rise(2) }
@@ -737,6 +741,17 @@ struct SubscriptionsView: View {
                 editing = SubEdit(bill: nil)
             }
             .padding(.top, 12)
+        }
+    }
+
+    /// A renewal check waiting (Renew25: 7 days before a yearly one renews): opens it.
+    @ViewBuilder
+    private func renewalCard(_ L: Ledger) -> some View {
+        let due: [(bill: Bill, renewal: String)] = RenewalPlan.due(L)
+        if let c = due.first {
+            RenewalDueCard(name: c.bill.name, days: RenewalCheck.daysLeft(today: L.todayIso, renewal: c.renewal),
+                           more: due.count - 1) { router.open(.renewal(c.bill.id)) }
+                .rise(0)
         }
     }
 
@@ -1127,6 +1142,12 @@ struct SubscriptionsView: View {
                 editing = SubEdit(bill: b)
             }
             .accessibilityHint("Name, icon, price, how often, next charge, or delete it")
+            if r.cycle == .year && !r.paused {
+                GlowButton("✂️ Renewal check", compact: true, height: 44, fontSize: 14, hPad: 16) {
+                    router.open(.renewal(b.id))
+                }
+                .accessibilityHint("Keep it or cancel it before it renews")
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
