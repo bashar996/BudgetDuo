@@ -10,7 +10,8 @@ import SwiftUI
 //
 // Open Duo: the picks and the new loan on the left, what changes on the right. Folded and
 // upright: the verdict first as three pills, then the picks, the new loan, Before and after
-// and When each one ends. Reduce Motion: no falling dots, no glow.
+// and When each one ends; the verdict stays pinned at the top on a solid card while the rest
+// scrolls under it (Buyout10Fold / Buyout10Up ".vst"). Reduce Motion: no falling dots, no glow.
 
 @MainActor
 struct BuyoutView: View {
@@ -18,6 +19,8 @@ struct BuyoutView: View {
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.halfPane) private var halfPane
+    @Environment(\.railShown) private var railShown
+    @Environment(\.barInset) private var barInset
     /// The debts to clear (nil: the default, every debt but the biggest).
     @State private var picks: Set<String>?
     /// Borrowed on top of what clearing them needs, in cash.
@@ -66,29 +69,92 @@ struct BuyoutView: View {
 
     // MARK: Layout
 
+    @ViewBuilder
     private func page(_ L: Ledger) -> some View {
         let b = test(L)
         let none = L.allDebts.isEmpty
-        return SplitPage(title: "Buyout test", cap: "Payoff timeline", route: .buyout, spacing: 12) {
+        if !wide && !none {
+            narrowPage(b, L)
+        } else {
+            splitPage(b, L, none: none)
+        }
+    }
+
+    /// Open Duo (and the empty note in every posture): the two panes.
+    private func splitPage(_ b: BuyoutTest, _ L: Ledger, none: Bool) -> some View {
+        SplitPage(title: "Buyout test", cap: "Payoff timeline", route: .buyout, spacing: 12) {
             if none {
                 BuyoutNote()
             } else if wide {
                 picksCard(b, L).padding(.top, 12).rise(0)
                 flows(b, L)
                 loanCard(b, L).rise(1)
-            } else {
-                verdictPills(b, L).rise(0)
-                picksCard(b, L).rise(1)
-                flows(b, L)
-                loanCard(b, L).rise(2)
-                compareCard(b, L, title: "Before and after").rise(3)
-                BuyoutEnds(test: b, ledger: L).rise(4)
             }
         } detail: {
             if wide && !none {
                 compareCard(b, L, title: b.verdict).padding(.top, 12).rise(0)
                 BuyoutEnds(test: b, ledger: L).rise(1)
             }
+        }
+    }
+
+    /// Folded and upright (Buyout10Fold / Buyout10Up): SplitPage's one-column page, with the
+    /// verdict as a pinned section header: under the title at first, then held at the top on its
+    /// solid card while the picks, the new loan, Before and after and When each one ends scroll
+    /// under it. The title scrolls away as on the boards (".vst { position: sticky; top: 0 }").
+    private func narrowPage(_ b: BuyoutTest, _ L: Ledger) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                narrowHeader.padding(.bottom, 12)
+                Section {
+                    // One child, so the cards are made together (and rise once).
+                    VStack(alignment: .leading, spacing: 12) {
+                        picksCard(b, L).rise(1)
+                        flows(b, L)
+                        loanCard(b, L).rise(2)
+                        compareCard(b, L, title: "Before and after").rise(3)
+                        BuyoutEnds(test: b, ledger: L).rise(4)
+                    }
+                } header: {
+                    verdictPills(b, L)
+                        .padding(.bottom, 12)
+                        .rise(0)
+                }
+            }
+            .padding(.top, 18)
+            .padding(.leading, railShown ? 16 : 18)
+            .padding(.trailing, railShown ? 8 : 18)
+            .padding(.bottom, (railShown ? 24 : 20) + barInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden)
+        .pageBackground()
+        .foregroundStyle(Tok.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// SplitPage's folded and upright header: upright, Back (the 50pt nav-glass circle) beside
+    /// the caption and title; folded, Back is the rail's.
+    private var narrowHeader: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if !router.isWide && !railShown && router.canGoBack {
+                Button { withAnimation(Motion.pick(reduce)) { router.back() } } label: {
+                    LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
+                        .foregroundStyle(Tok.text)
+                        .frame(width: 50, height: 50)
+                        .navGlass(radius: 25)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressStyle(scale: 0.94))
+                .accessibilityLabel("Back")
+                .accessibilityHint("Back to \(router.backTitle)")
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                PageTitle(cap: "Payoff timeline", title: "Buyout test")
+                SyncIssueLine()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minHeight: !router.isWide && !railShown && router.canGoBack ? 50 : 0)
         }
     }
 
@@ -285,10 +351,12 @@ struct BuyoutView: View {
         return [pay, end, cost]
     }
 
-    /// Folded and upright: the verdict (17pt semibold) and the three changes as pills.
+    /// Folded and upright, pinned at the top (".card.vst"): the verdict (16pt semibold) and the
+    /// three changes as pills, 8 under it; 12 × 16 inside, on a solid card (#101614 Night,
+    /// #FBFAF5 Paper) so what scrolls under it doesn't show through.
     private func verdictPills(_ b: BuyoutTest, _ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(b.verdict).font(.geist(17, .semibold)).foregroundStyle(Tok.text)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(b.verdict).font(.geist(16, .semibold)).tracking(em: -0.01, size: 16).foregroundStyle(Tok.text)
                 .accessibilityAddTraits(.isHeader)
             if b.any {
                 FlowRow(spacing: 8) {
@@ -299,9 +367,18 @@ struct BuyoutView: View {
                 }
             }
         }
-        .padding(.vertical, 14).padding(.horizontal, 16)
+        .padding(.vertical, 12).padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background { GlassCardBackground(radius: 34) }
+        .background {
+            RoundedRectangle(cornerRadius: 34, style: .continuous)
+                .fill(BuyoutVerdictInk.solid)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 34, style: .continuous)
+                        .strokeBorder(Tok.cardBorder, lineWidth: 1)
+                }
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        .accessibilityElement(children: .contain)
     }
 
     /// The changes, before and after (grey bar now, pink with the new loan), each with its
@@ -338,6 +415,11 @@ struct BuyoutView: View {
 }
 
 // MARK: Pieces
+
+/// The pinned verdict card's solid fill (the boards' --pbg): #101614 Night, #FBFAF5 Paper.
+private enum BuyoutVerdictInk {
+    static let solid = Color.dyn(0x101614, 0xFBFAF5)
+}
 
 /// A debt to pick (".dt2"): its emoji (23pt), short name (12pt) and what's left (12pt
 /// semibold); dashed while not picked, ringed in its colour on its colour when picked, with a
