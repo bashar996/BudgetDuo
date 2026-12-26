@@ -11,17 +11,35 @@ import UserNotifications
 enum LocalReminders {
     /// The reminders this app schedules; each has a per-phone switch (UserDefaults, default on).
     enum Kind: String, CaseIterable {
-        /// The money date, weekly (Date25).
+        /// The money date, weekly (Date25). Off unless turned on (Rem26).
         case moneyDate = "reminder.moneyDate"
-        /// Match your bank, on the 1st (Match25).
+        /// Match your bank, on the 1st (Match25). Off unless turned on (Rem26).
         case matchBank = "reminder.matchBank"
-        /// A subscription renews in 7 days (Renew25).
+        /// A subscription renews in 7 days (Renew25). On by default.
         case renewal = "reminder.renewal"
+        /// The evening nudge to log today's spending (Rem26), 9 PM, skipped once anything is
+        /// logged that day. On by default.
+        case nudge = "reminder.nudge"
+        /// Payday (Pay26). On by default.
+        case payday = "reminder.payday"
+        /// "Still want it?" when a wait-list item's wait is over (Wait26). On by default.
+        case stillWant = "reminder.stillWant"
+        /// An automatically logged payment came with no amount (Auto26). Off unless turned on;
+        /// the only kind not limited to one a day.
+        case missingAmount = "reminder.missingAmount"
+
+        /// Rem26: what each switch is until this phone changes it.
+        var defaultOn: Bool {
+            switch self {
+            case .renewal, .nudge, .payday, .stillWant: return true
+            case .moneyDate, .matchBank, .missingAmount: return false
+            }
+        }
     }
 
-    /// This phone's switch for a kind of reminder (on unless turned off).
+    /// This phone's switch for a kind of reminder (its `defaultOn` until changed).
     nonisolated static func isOn(_ k: Kind) -> Bool {
-        UserDefaults.standard.object(forKey: k.rawValue) as? Bool ?? true
+        UserDefaults.standard.object(forKey: k.rawValue) as? Bool ?? k.defaultOn
     }
 
     static func set(_ k: Kind, on: Bool) {
