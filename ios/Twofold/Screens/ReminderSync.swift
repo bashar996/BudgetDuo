@@ -40,29 +40,9 @@ final class ReminderLink {
     }
 }
 
-/// Receives taps on the app's local reminders and shows them while the app is open. Installed
-/// at launch (`TwofoldApp.init`), as the system asks, before the app finishes launching.
-final class ReminderTaps: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = ReminderTaps()
-
-    static func install() {
-        UNUserNotificationCenter.current().delegate = shared
-    }
-
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                withCompletionHandler completionHandler: @escaping () -> Void) {
-        let link: String? = response.notification.request.content.userInfo["link"] as? String
-        Task { @MainActor in
-            if let link { ReminderLink.shared.link = link }
-        }
-        completionHandler()
-    }
-
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .list, .sound])
-    }
-}
+// Taps on these reminders arrive through `NotificationLinks` (App/DeepLinks.swift), the one
+// notification delegate, which hands their link to `DeepLinks` (twofold://match,
+// twofold://renewal/<id>).
 
 /// What each renewal check needs from a subscription (yearly ones only; see `RenewalCheck`).
 enum RenewalPlan {

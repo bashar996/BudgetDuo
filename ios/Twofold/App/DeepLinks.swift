@@ -17,6 +17,10 @@ enum TwofoldLink: Equatable {
     case debts
     /// A page on a tab.
     case page(AppTab, Route)
+    /// A reminder's own page: More › Accounts › Match your bank, or a subscription's renewal
+    /// check (twofold://match, twofold://renewal/<bill id>).
+    case matchBank
+    case renewal(String)
 
     static let scheme = "twofold"
 
@@ -43,6 +47,13 @@ enum TwofoldLink: Equatable {
         case "settings": self = .page(.more, .settings)
         case "pots": self = .page(.savings, .pots)
         case "worth": self = .page(.savings, .worth)
+        case "match": self = .matchBank
+        case "renewal":
+            // twofold://renewal/<id>: the id is the first path part after the host.
+            let parts: [String] = url.pathComponents.filter { $0 != "/" }
+            let id: String = host.isEmpty ? (parts.dropFirst().first ?? "") : (parts.first ?? "")
+            guard !id.isEmpty else { return nil }
+            self = .renewal(id)
         default: return nil
         }
     }
@@ -99,6 +110,10 @@ final class DeepLinks {
             router.openDebts()
         case .page(let t, let r):
             router.go(t, r)
+        case .matchBank:
+            router.openMatchBank()
+        case .renewal(let id):
+            router.openRenewal(id)
         }
     }
 }
