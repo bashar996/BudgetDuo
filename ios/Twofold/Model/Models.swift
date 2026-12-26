@@ -151,6 +151,10 @@ struct Household: Codable, Equatable {
     /// jar?"): `AutoLog.merchantKey` ("KARAK HOUSE") → category id. Kept household-wide, so a
     /// place either of you filed files itself on both phones next time (missing = none yet).
     var autoCats: [String: String]?
+    /// Round 28 (Fix28Card): the account picked for a card whose last four digits no account
+    /// has (Just in's "Which card is this?"): digits ("2210") → account id. Kept household-wide,
+    /// so both phones file that card's payments there next time (missing = none yet).
+    var autoCards: [String: String]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]
@@ -250,8 +254,10 @@ struct Tx: Codable, Identifiable, Equatable {
     /// Auto26: how an automatic entry arrived, for its Just in row: "text" (a bank text), "pay"
     /// (a tapped card) or "text+pay" (both, counted once). Nil: logged by hand.
     var via: String?
-    /// Auto26: what Just in still asks about this entry: "jar" (a new place: which category?).
-    /// Cleared once someone answers, on either phone. Nil: nothing.
+    /// Auto26: what Just in still asks about this entry: "jar" (a new place: which category?),
+    /// or (Round 28) "card:2210" (a card no account has: "Which card is this?", shown as "Not
+    /// sure yet"; the jar is asked after it). Cleared once someone answers, on either phone.
+    /// Nil: nothing.
     var ask: String?
 
     var month: String { String(date.prefix(7)) }

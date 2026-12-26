@@ -31,6 +31,9 @@ final class AutoInbox {
     private(set) var items: [AutoItem] = []
     /// When each source was last heard on this phone (Set26's "Listening"): "text", "pay".
     private(set) var heard: [String: Date] = [:]
+    /// What each source last brought (Fix28Set's three states): "text", "pay" → the parsed
+    /// fields only, never the text.
+    private(set) var last: [String: AutoHeard] = [:]
     /// Moved on when something becomes due without the queue changing (a card tap's 2 minutes
     /// are up), so Today's card asks.
     private(set) var tick = 0
@@ -38,6 +41,7 @@ final class AutoInbox {
     private var defaults: UserDefaults { AutoLogEngine.defaults }
     private static let itemsKey = "auto.inbox.v1"
     private static let heardKey = "auto.heard.v1"
+    private static let lastKey = "auto.last.v1"
 
     init() { load() }
 
@@ -51,6 +55,11 @@ final class AutoInbox {
             heard = v
         } else {
             heard = [:]
+        }
+        if let d = defaults.data(forKey: Self.lastKey), let v = try? JSONDecoder().decode([String: AutoHeard].self, from: d) {
+            last = v
+        } else {
+            last = [:]
         }
     }
 
@@ -80,10 +89,26 @@ final class AutoInbox {
 
     func heardAt(_ s: AutoSource) -> Date? { heard[s.rawValue] }
 
+    /// Fix28Set: a source was heard, and read. Only called once the text (or the tap) has been
+    /// read, so an empty run never counts as heard.
+    func noteHeard(_ s: AutoSource, _ h: AutoHeard) {
+        markHeard(s, at: h.at)
+        last[s.rawValue] = h
+        saveLast()
+    }
+
+    func lastHeard(_ s: AutoSource) -> AutoHeard? { last[s.rawValue] }
+
     /// Signed out or left the household: nothing of the last household stays on this phone.
     func clear() {
         items = []
         save()
+        last = [:]
+        saveLast()
+    }
+
+    private func saveLast() {
+        if let d = try? JSONEncoder().encode(last) { defaults.set(d, forKey: Self.lastKey) }
     }
 
     private func save() {
@@ -139,6 +164,8 @@ enum AutoLogEngine {
         let household: Household
         let who: Who
         let account: String
+        /// Fix28Card: every account, to find the card's.
+        let accounts: [Account]
     }
 
     static func context() async -> Context? {
@@ -162,18 +189,26 @@ enum AutoLogEngine {
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
         let main: String = (accounts.first { $0.type == .current } ?? accounts.first)?.id ?? ""
         let who: Who = Who(rawValue: h.memberWho[uid] ?? "A") ?? .a
-        return Context(db: db, householdId: householdId, household: h, who: who, account: main)
+        return Context(db: db, householdId: householdId, household: h, who: who, account: main, accounts: accounts)
     }
 
     // MARK: The two actions
 
-    /// "Log from Bank Text": reads the text here and keeps only what it found.
+    /// "Log from Bank Text": reads the text here and keeps only what it found. Heard only once
+    /// it has been read (Fix28Set).
     static func receiveText(_ text: String?) async -> String {
         let now = Date()
-        AutoInbox.shared.markHeard(.text, at: now)
         guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "Nothing to read" }
         switch BankText.read(text) {
         case .skip(let why):
+            if why == .noAmount {
+                // "Heard it, no amount": nothing is logged; Settings offers "Type the amount".
+                let r: BankRead? = BankText.readWithoutAmount(text)
+                AutoInbox.shared.noteHeard(.text, AutoHeard(outcome: .noAmount, at: now, kind: r?.kind, merchant: r?.merchant,
+                                                            bank: r?.bank, card: r?.card))
+            } else {
+                AutoInbox.shared.noteHeard(.text, AutoHeard(outcome: .ignored, at: now, skip: why.rawValue))
+            }
             return skipLine(why)
         case .read(let r):
             let item = AutoItem(source: .text, kind: r.kind, amount: r.amount, currency: r.currency,
@@ -182,15 +217,22 @@ enum AutoLogEngine {
         }
     }
 
-    /// "Log Card Payment": the amount and place Wallet passes (either may be missing).
-    static func receivePayment(amount: String?, merchant: String?) async -> String {
+    /// "Log Card Payment": the amount and place Wallet passes (either may be missing), and
+    /// (Fix28Card, optional) the card's name, of which only its last four digits are kept.
+    static func receivePayment(amount: String?, merchant: String?, card: String? = nil) async -> String {
         let now = Date()
-        AutoInbox.shared.markHeard(.pay, at: now)
         let money: AutoMoney? = AutoLog.amount(fromShortcut: amount)
         let trimmed: String = (merchant ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let place: String? = trimmed.isEmpty ? nil : String(trimmed.prefix(48))
-        let item = AutoItem(source: .pay, kind: .spend, amount: money?.value, currency: money?.currency, merchant: place, at: now)
+        let item = AutoItem(source: .pay, kind: .spend, amount: money?.value, currency: money?.currency, merchant: place,
+                            card: AutoLog.cardDigits(fromName: card), at: now)
         return await receive(item, read: nil)
+    }
+
+    /// What Settings shows for an item just read (Fix28Set).
+    private static func heard(_ i: AutoItem, _ outcome: AutoHeard.Outcome, txId: String?) -> AutoHeard {
+        AutoHeard(outcome: outcome, at: i.at, kind: i.kind, amount: i.amount ?? i.foreign, currency: i.currency,
+                  merchant: i.merchant, bank: i.bank, card: i.card, txId: txId, itemId: i.id)
     }
 
     private static func skipLine(_ why: AutoSkip) -> String {
@@ -215,6 +257,7 @@ enum AutoLogEngine {
         case .wait:
             item.state = .needsAmount
             inbox.put(item)
+            inbox.noteHeard(item.source, heard(item, .waiting, txId: nil))
             scheduleAsk(item)
             // If the app is open (or stays alive), Today's card asks once the 2 minutes are up.
             Task { @MainActor in
@@ -236,6 +279,9 @@ enum AutoLogEngine {
             waiting = await write(waiting, via: "text+pay", ctx: ctx)
             inbox.put(item)
             inbox.put(waiting)
+            // The text logged it, and the tap that was waiting is logged too.
+            inbox.noteHeard(.text, heard(item, .logged, txId: txId(waiting)))
+            inbox.noteHeard(.pay, heard(waiting, .logged, txId: txId(waiting)))
             return logged(waiting)
         case .join(let id):
             guard var other = inbox.item(id) else { return await log(item, ctx: ctx) }
@@ -243,13 +289,31 @@ enum AutoLogEngine {
             // Same amount from a text and a card tap: counted once, and Just in asks to confirm.
             // (A card tap with no amount just rides on its text.)
             if item.hasAmount { other.askTwin = true }
+            // Fix28Card: the half that knows the card tells the entry which account it was.
+            let newCard: Bool = other.card == nil && item.card != nil
+            if newCard { other.card = item.card }
             item.state = .joined
             item.twinId = other.id
             inbox.put(item)
             inbox.put(other)
+            inbox.noteHeard(item.source, heard(item, .logged, txId: txId(other)))
             if other.state == .logged, let tx = other.txId, let ctx {
                 let ref = ctx.db.collection("households").document(ctx.householdId).collection("tx").document(tx)
-                await settle { done in ref.updateData(["via": "text+pay"]) { _ in done() } }
+                var fields: [AnyHashable: Any] = ["via": "text+pay"]
+                if newCard {
+                    let snap: DocumentSnapshot? = try? await ref.getDocument(source: .cache)
+                    let ask: String? = snap?.data()?["ask"] as? String
+                    // Only an entry still as it was logged (nobody has moved it or answered for it).
+                    let untouched: Bool = (snap?.data()?["acct"] as? String) == ctx.account && AutoLog.askedCard(ask) == nil
+                    if untouched {
+                        let place = AutoLog.placement(card: other.card, main: ctx.account, accounts: ctx.accounts,
+                                                      memory: ctx.household.autoCards, jarAsk: ask)
+                        fields["acct"] = place.acct
+                        if let a = place.ask { fields["ask"] = a } else { fields["ask"] = FieldValue.delete() }
+                    }
+                }
+                let update: [AnyHashable: Any] = fields
+                await settle { done in ref.updateData(update) { _ in done() } }
             }
             return "Counted once"
         case .log:
@@ -260,6 +324,8 @@ enum AutoLogEngine {
     private static func log(_ item: AutoItem, ctx: Context?) async -> String {
         let written: AutoItem = await write(item, via: AutoLog.via([item.source]), ctx: ctx)
         AutoInbox.shared.put(written)
+        // Written now, or when the app opens (`flush`, with the same fixed id): logged either way.
+        AutoInbox.shared.noteHeard(item.source, heard(written, .logged, txId: txId(written)))
         return written.state == .logged ? logged(written) : "Saved on this phone: logs when Twofold opens"
     }
 
@@ -289,7 +355,8 @@ enum AutoLogEngine {
     private static func write(_ item: AutoItem, via: String, ctx: Context?) async -> AutoItem {
         var out: AutoItem = item
         guard let ctx, let amount = item.amount, amount >= 0.005 else { out.state = .unsent; return out }
-        var t: Tx = entry(item, amount: amount, via: via, household: ctx.household, who: ctx.who, account: ctx.account)
+        var t: Tx = entry(item, amount: amount, via: via, household: ctx.household, who: ctx.who, account: ctx.account,
+                          accounts: ctx.accounts)
         t.id = txId(item)
         let ref: DocumentReference = ctx.db.collection("households").document(ctx.householdId).collection("tx").document(t.id)
         let tx: Tx = t
@@ -309,15 +376,18 @@ enum AutoLogEngine {
     }
 
     /// The entry for an item: the place's remembered category, else a first guess with Just in's
-    /// "Which jar?" (`ask` "jar").
-    static func entry(_ i: AutoItem, amount: Double, via: String, household h: Household, who: Who, account: String) -> Tx {
+    /// "Which jar?" (`ask` "jar"). Fix28Card: on the card's account when its last four digits are
+    /// known; new digits go on `account` (the main one) with "Which card is this?".
+    static func entry(_ i: AutoItem, amount: Double, via: String, household h: Household, who: Who, account: String,
+                      accounts: [Account]) -> Tx {
         let known: String? = AutoLog.category(for: i.merchant, memory: h.autoCats)
         let cats: [Category] = Catalog.effective(h)
         let usable: String? = known.flatMap { k in cats.contains(where: { $0.id == k }) ? k : nil }
         let cat: String = usable ?? AutoLog.fallbackCategory(i.merchant, h)
-        let ask: String? = usable == nil && i.kind == .spend ? "jar" : nil
-        return AutoLog.entry(kind: i.kind, amount: amount, merchant: i.merchant, cat: cat, who: who, acct: account,
-                             date: DateKit.iso(i.at), via: via, ask: ask, at: i.at)
+        let jarAsk: String? = usable == nil && i.kind == .spend ? "jar" : nil
+        let place = AutoLog.placement(card: i.card, main: account, accounts: accounts, memory: h.autoCards, jarAsk: jarAsk)
+        return AutoLog.entry(kind: i.kind, amount: amount, merchant: i.merchant, cat: cat, who: who, acct: place.acct,
+                             date: DateKit.iso(i.at), via: via, ask: place.ask, at: i.at)
     }
 
     /// Waits for a Firestore write to reach the server, for at most 4 seconds: offline, the write
@@ -415,7 +485,7 @@ enum AutoLogEngine {
             }
             let via: String = i.twinId != nil ? "text+pay" : AutoLog.via([i.source])
             var t: Tx = entry(i, amount: amount, via: via, household: L.household, who: store.me,
-                              account: L.mainAccountId ?? "")
+                              account: L.mainAccountId ?? "", accounts: L.accounts)
             t.id = txId(i)
             store.save(t)
             i.state = .logged
