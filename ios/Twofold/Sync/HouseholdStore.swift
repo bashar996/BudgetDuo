@@ -889,10 +889,12 @@ final class HouseholdStore {
 
     /// Moves on Want to buy, in one go: household fields to set (`fields`, e.g. "waitList.<id>",
     /// "wantBought.<id>") and to remove (`remove`), a buy saved up for to write whole (`save`; its
-    /// id kept, a new one made when it has none), one to change in part (`update`) and one to
-    /// delete (`deletePlanned`). Nothing is written when it's all empty.
-    func writeWants(fields: [String: Any] = [:], remove: [String] = [], save p: Planned? = nil,
-                    update: (id: String, fields: [String: Any])? = nil, deletePlanned: String? = nil) {
+    /// id kept, a new one made when it has none; `merge`: into what's there, if it's there), one to
+    /// change in part (`update`, with `clear` naming its fields to take off) and one to delete
+    /// (`deletePlanned`). Nothing is written when it's all empty.
+    func writeWants(fields: [String: Any] = [:], remove: [String] = [], save p: Planned? = nil, merge: Bool = false,
+                    update: (id: String, fields: [String: Any])? = nil, clear: [String] = [],
+                    deletePlanned: String? = nil) {
         let batch = db.batch()
         var any = false
         var house: [AnyHashable: Any] = [:]
@@ -907,14 +909,17 @@ final class HouseholdStore {
             p.id = ref.documentID
             if p.createdAt == nil { p.createdAt = Date() }
             let doc: Planned = p
-            write { try batch.setData(from: doc, forDocument: ref) }
+            write { try batch.setData(from: doc, forDocument: ref, merge: merge) }
             any = true
         }
-        if let u = update, !u.id.isEmpty, !u.fields.isEmpty {
+        if let u = update, !u.id.isEmpty {
             var data: [AnyHashable: Any] = [:]
             for (k, v) in u.fields { data[k] = v }
-            batch.updateData(data, forDocument: col("planned").document(u.id))
-            any = true
+            for k in clear { data[k] = FieldValue.delete() }
+            if !data.isEmpty {
+                batch.updateData(data, forDocument: col("planned").document(u.id))
+                any = true
+            }
         }
         if let d = deletePlanned, !d.isEmpty {
             batch.deleteDocument(col("planned").document(d))

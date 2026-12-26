@@ -360,7 +360,8 @@ final class WantListTests: XCTestCase {
 
     func testBoughtRecordFromEachPart() {
         let fromWait = WantBuy.waiting(wait("lap"))
-        let r = fromWait.bought(amount: 315, on: today, tx: "t1", by: .b)
+        let t1 = Tx(id: "t1", date: today, name: "lap", cat: "shopping", amt: 315, who: .b, type: .expense, acct: "cur")
+        let r = fromWait.bought(entry: t1, by: .b)
         XCTAssertEqual(r.id, "lap")
         XCTAssertEqual(r.amt, 315, accuracy: 0.001)
         XCTAssertEqual(r.on, today)
@@ -370,7 +371,8 @@ final class WantListTests: XCTestCase {
         let fromSaving = WantBuy.saving(buy("sofa"), cat: "shopping")
         XCTAssertEqual(fromSaving.cat, "shopping")
         XCTAssertEqual(fromSaving.amt, 2400, accuracy: 0.001)
-        let s = fromSaving.bought(amount: 2400, on: today, tx: "t2", by: .a)
+        let t2 = Tx(id: "t2", date: today, name: "sofa", cat: "shopping", amt: 2400, who: .a, type: .expense, acct: "cur")
+        let s = fromSaving.bought(entry: t2, by: .a)
         XCTAssertEqual(s.was, "saving")
         XCTAssertEqual(s.saved ?? 0, 1200, accuracy: 0.001)
         XCTAssertEqual(s.icon, "🛋️")
@@ -378,6 +380,44 @@ final class WantListTests: XCTestCase {
         XCTAssertEqual(f["id"] as? String, "sofa")
         XCTAssertEqual(f["tx"] as? String, "t2")
         XCTAssertEqual(f["on"] as? String, today)
+    }
+
+    func testBoughtShowsTheJarAmountAndDayActuallyLogged() {
+        // Filled in as Shopping, 320, but logged in Bashar's pocket for 299, dated yesterday.
+        let w = WantBuy.waiting(wait("lap", amt: 320, cat: "shopping"))
+        let t = Tx(id: "t9", date: "2026-12-11", name: "Laptop stand", cat: "allowA", amt: 299, who: .a,
+                   type: .expense, acct: "cur")
+        let r = w.bought(entry: t, by: .a)
+        XCTAssertEqual(r.cat, "allowA")
+        XCTAssertEqual(r.amt, 299, accuracy: 0.001)
+        XCTAssertEqual(r.on, "2026-12-11")
+        XCTAssertEqual(r.tx, "t9")
+        XCTAssertEqual(r.name, "lap")
+    }
+
+    func testEditWritesOnlyWhatChanged() {
+        // A new price and months replan the month (the coin stays 600: 1,800 left over 3 months);
+        // a new note and kind. The votes, what's put away and the rest aren't written (a partner
+        // may have changed them since).
+        let p = buy("sofa")
+        var q = WantList.replanned(p, cost: 3000, months: 3, nowYm: now)
+        q.note = "Grey"
+        q.kind = "need"
+        let c = WantList.changes(from: p, to: q)
+        XCTAssertEqual(Set(c.set.keys), ["cost", "month", "note", "kind"])
+        XCTAssertEqual(c.set["cost"] as? Double, 3000)
+        XCTAssertEqual(c.set["month"] as? String, "2027-03")
+        XCTAssertEqual(c.set["note"] as? String, "Grey")
+        XCTAssertTrue(c.clear.isEmpty)
+        // Undo: back the other way, and a note that wasn't there is taken off.
+        let back = WantList.changes(from: q, to: p)
+        XCTAssertEqual(Set(back.set.keys), ["cost", "month", "kind"])
+        XCTAssertEqual(back.set["kind"] as? String, "want")
+        XCTAssertEqual(back.clear, ["note"])
+        // Nothing changed: nothing written.
+        let none = WantList.changes(from: p, to: p)
+        XCTAssertTrue(none.set.isEmpty)
+        XCTAssertTrue(none.clear.isEmpty)
     }
 
     func testDecodingOldAndNewDocuments() throws {

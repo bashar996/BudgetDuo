@@ -143,10 +143,12 @@ struct WantBuy: Equatable {
                 cat: WantList.jar(p, fallback: cat), saved: max(0, p.saved ?? 0))
     }
 
-    /// The record once its entry is saved: what was logged (`amount`), on the entry's day.
-    func bought(amount: Double, on day: String, tx: String?, by: Who) -> BoughtWant {
-        BoughtWant(id: id, name: name, icon: icon, amt: max(0, amount), cat: cat, on: day, tx: tx,
-                   was: source.rawValue, saved: source == .saving ? saved : nil, by: by.rawValue)
+    /// The record once its entry `t` is saved: what was logged, in the jar it was logged in, on
+    /// the entry's day (Log spending may have changed any of them).
+    func bought(entry t: Tx, by: Who) -> BoughtWant {
+        BoughtWant(id: id, name: name, icon: icon, amt: max(0, t.amt), cat: t.cat.isEmpty ? cat : t.cat, on: t.date,
+                   tx: t.id.isEmpty ? nil : t.id, was: source.rawValue, saved: source == .saving ? saved : nil,
+                   by: by.rawValue)
     }
 }
 
@@ -486,6 +488,31 @@ enum WantList {
             q.month = nowYm
         }
         return q
+    }
+
+    /// What changed from `a` to `b` on a buy being saved up for, as fields to set and fields to
+    /// take off (`nil` now), so Edit and its Undo write only those and never a partner's newer
+    /// vote or coin: name, price, picture, jar, need or want, note, coin and month.
+    static func changes(from a: Planned, to b: Planned) -> (set: [String: Any], clear: [String]) {
+        var put: [String: Any] = [:]
+        var clear: [String] = []
+        func text(_ key: String, _ x: String?, _ y: String?) {
+            guard x != y else { return }
+            if let y { put[key] = y } else { clear.append(key) }
+        }
+        func number(_ key: String, _ x: Double?, _ y: Double?) {
+            guard x != y else { return }
+            if let y { put[key] = y } else { clear.append(key) }
+        }
+        if a.name != b.name { put["name"] = b.name }
+        if a.cost != b.cost { put["cost"] = b.cost }
+        text("icon", a.icon, b.icon)
+        text("cat", a.cat, b.cat)
+        text("kind", a.kind, b.kind)
+        text("note", a.note, b.note)
+        number("monthly", a.monthly, b.monthly)
+        text("month", a.month, b.month)
+        return (put, clear.sorted())
     }
 
     /// The months still to go on a buy being saved up for (what Edit starts on): its coins to go,

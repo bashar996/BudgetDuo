@@ -388,15 +388,16 @@ final class Router {
     }
 
     /// Want to buy lives under Plan ahead (Way26Map), so Back returns there. With an id (a "Still
-    /// want it?" reminder, twofold://wait/<id>): that thing, on its own page over the list
-    /// (folded and upright) or picked beside it (open Duo).
+    /// want it?" reminder, twofold://wait/<id>): that thing over the list, on every posture (its
+    /// own page folded and upright, picked beside the list on the open Duo), so Back from it is
+    /// always the list.
     func openWait(_ id: String? = nil) {
         tab = .plan
         guard let id, !id.isEmpty else {
             paths[.plan] = [.wants]
             return
         }
-        paths[.plan] = isWide ? [.wantItem(id)] : [.wants, .wantItem(id)]
+        paths[.plan] = [.wants, .wantItem(id)]
     }
 
     /// Match your bank, from its reminder: under More › Accounts, so Back returns to Accounts.

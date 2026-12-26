@@ -654,10 +654,10 @@ struct WantListView: View {
         .padding(.vertical, 16).padding(.horizontal, 16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { GlassCardBackground(radius: 30) }
-        GlowButton("Back", kind: .glass, full: true, height: 48, fontSize: 15) {
+        GlowButton("Not now", kind: .glass, full: true, height: 48, fontSize: 15) {
             withAnimation(Motion.pick(reduce, Motion.quick)) { asking = nil }
         }
-        .accessibilityHint("Back to \(w.name)")
+        .accessibilityHint("Keeps \(w.name) waiting and shows Still want it and Let it go again")
     }
 
     // MARK: Saving up (Fix28Buy)
@@ -935,7 +935,7 @@ enum WantMoves {
     /// Log spending saved `t` for `w`: the Bought record (what was logged, on the entry's day),
     /// and it comes off Waiting or Saving up.
     static func bought(_ w: WantBuy, entry t: Tx, _ store: HouseholdStore) {
-        let rec: BoughtWant = w.bought(amount: t.amt, on: t.date, tx: t.id, by: store.me)
+        let rec: BoughtWant = w.bought(entry: t, by: store.me)
         store.writeWants(fields: ["wantBought.\(w.id)": rec.fields],
                          remove: w.source == .waiting ? ["waitList.\(w.id)"] : [],
                          deletePlanned: w.source == .saving ? w.id : nil)
@@ -976,13 +976,14 @@ enum WantMoves {
         }
     }
 
-    /// Remove something being saved up for. Undo writes it back whole (same id, what's put away).
+    /// Remove something being saved up for. Undo writes it back (same id, what's put away),
+    /// merged into it if it's somehow there again rather than over it.
     static func remove(saving p: Planned, _ store: HouseholdStore, _ router: Router, scope: [Route]) {
         let keep: Planned = p
         store.deletePlanned(p.id)
         router.offerUndo(.back, text: "\(p.name) removed", hint: "Puts \(p.name) back on the list",
                          scope: scope, deeper: true) {
-            store.writeWants(save: keep)
+            store.writeWants(save: keep, merge: true)
         }
     }
 
@@ -1010,6 +1011,8 @@ enum WantMoves {
         let id: String = p.id
         router.offerUndo(text: "\(money.num(put)) set aside", hint: "Takes the \(money.f(put)) back out",
                          scope: scope, deeper: true) {
+            // Bought or removed since: nothing to put back.
+            guard stillSaving(id, store) else { return }
             store.writeWants(update: (id: id, fields: undo))
         }
         if (q.saved ?? 0) >= p.cost - 0.005 {
@@ -1027,8 +1030,15 @@ enum WantMoves {
         let id: String = p.id
         router.offerUndo(.back, text: "\(money.num(out)) taken back out", hint: "Puts the \(money.f(out)) back",
                          scope: scope, deeper: true) {
+            guard stillSaving(id, store) else { return }
             store.writeWants(update: (id: id, fields: undo))
         }
+    }
+
+    /// It's still being saved up for (not bought or removed, here or on the other phone): a
+    /// part-write to it can't fail on a missing document.
+    private static func stillSaving(_ id: String, _ store: HouseholdStore) -> Bool {
+        store.planned.contains { $0.id == id }
     }
 
     /// What a coin changes on the buy: what's put away, its coin and its month.
@@ -1073,10 +1083,14 @@ enum WantMoves {
         let note: String = d.note.trimmingCharacters(in: .whitespacesAndNewlines)
         q.note = note.isEmpty ? nil : note
         guard q != p else { return }
-        let keep: Planned = p
-        store.writeWants(save: q)
+        // Only what Edit changed, so a partner's newer vote or coin is never written over.
+        let id: String = p.id
+        let forward = WantList.changes(from: p, to: q)
+        let back = WantList.changes(from: q, to: p)
+        store.writeWants(update: (id: id, fields: forward.set), clear: forward.clear)
         router.offerUndo(text: "Saved", hint: "Puts \(p.name) back as it was", scope: scope, deeper: true) {
-            store.writeWants(save: keep)
+            guard stillSaving(id, store) else { return }
+            store.writeWants(update: (id: id, fields: back.set), clear: back.clear)
         }
     }
 }
