@@ -413,11 +413,11 @@ struct ActivityView: View {
 
     // MARK: Details
 
-    /// Open Duo: the right pane (folded and upright, `ItemPage` shows the same parts).
+    /// Open Duo: the right pane; SplitPage's `pane:` draws "Entry" over the name (folded and
+    /// upright, `ItemPage` shows the same parts).
     private func detailPane(_ L: Ledger, _ p: Period, _ inMonth: [Tx], _ picked: Tx?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if let t = picked {
-                paneTitle(cap: "Entry", title: t.name)
                 entryDetail(t, L)
             } else {
                 overviewDetail(L, p, inMonth)
@@ -519,20 +519,6 @@ struct ActivityView: View {
             }
             .padding(.top, 8).padding(.bottom, 4)
         }
-    }
-
-    /// Open Duo, over a picked entry: "ENTRY" and its name (Fix28Find's right pane; folded and
-    /// upright, `ItemPage` shows its own caption and title).
-    private func paneTitle(cap: String, title: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Cap(cap)
-            Text(title).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
-                .foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityAddTraits(.isHeader)
-        }
-        .padding(.horizontal, 4).padding(.top, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Fix28Find's entry: the emoji, the amount and the date; a card of jar, who and paid from;
