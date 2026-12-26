@@ -253,7 +253,7 @@ struct JustInView: View {
         let asks: [JustInAsk] = JustIn.asks(store, inbox, now: now)
         let hero: JustInAsk? = done == nil ? asks.first : nil
         // The caption names where Back goes: Today, or Automatic logging when opened from there.
-        return SplitPage(title: "Just in", cap: router.canGoBack ? router.backTitle : "Today", route: .justIn, spacing: 14) {
+        return SplitPage(title: "Just in", cap: router.titleUnder(.justIn, or: "Today"), route: .justIn, spacing: 14) {
             pill(L, hero)
         } list: {
             leftPart(L, hero, more: asks.count)
