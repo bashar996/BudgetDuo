@@ -135,6 +135,11 @@ struct Household: Codable, Equatable {
     /// Things you'd like but haven't bought, parked for a while first: id → item, waiting or let
     /// go (kept for the month's "stayed yours"). See `WaitList`. Missing = nothing parked.
     var waitList: [String: WaitItem]?
+    // MARK: Payday (Pay26)
+    /// What was poured on each payday: budget month ("yyyy-MM", `Payday.key`) → the jars poured,
+    /// where the left over went and the bank checklist. It records the plan only; no money moves.
+    /// The rent jar's pour is `rentIn` (that month's 1st set-aside). Missing = nothing poured yet.
+    var paydayLog: [String: PaydayRecord]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]

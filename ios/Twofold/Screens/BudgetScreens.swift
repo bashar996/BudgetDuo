@@ -587,6 +587,31 @@ fileprivate struct Blend {
     }
 }
 
+// MARK: - Payday's numbers
+
+/// Payday (Pay26) pours the month's pay into the jars Budget plans, with Budget's own numbers
+/// (`Blend`), so the two always agree and the left over is the bill buffer.
+enum BudgetPayday {
+    static func input(_ L: Ledger) -> PaydayInput {
+        let B = Blend(L, mode: .spread)
+        let parentsId: String? = L.household.parentsBill
+        let parents: Double = B.bills.first { (b: BudBill) -> Bool in b.row.bill.id == parentsId }?.amount ?? 0
+        let billSum: Double = B.bills.reduce(0.0) { (s: Double, b: BudBill) -> Double in s + b.amount }
+        let weekly: Double = B.weekly?.limit ?? 0
+        var i = PaydayInput()
+        i.income = L.income
+        i.bills = billSum - parents
+        i.parents = parents
+        i.debts = B.debt?.amount ?? 0
+        i.savings = B.savings
+        i.pocket = B.pocket
+        i.weekly = weekly
+        i.otherJars = B.jarLimit - weekly
+        i.rent = B.rent
+        return i
+    }
+}
+
 // MARK: - Budget
 
 /// Budget (Bud6). The list: left to spend this month (tap it for the month), the bills as a
@@ -798,12 +823,17 @@ struct BudgetView: View {
                         .id(current(B))
                         .transition(reduce ? AnyTransition.opacity : AnyTransition.page)
                     } else {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Cap("\(L.monthName) · day \(L.dayIndex) of \(L.periodDays)")
-                            Text("Budget").font(.geist(28, .semibold)).tracking(em: -0.02, size: 28)
-                                .foregroundStyle(Tok.text).lineLimit(1)
-                                .accessibilityAddTraits(.isHeader)
-                            SyncIssueLine()
+                        HStack(alignment: .center, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Cap("\(L.monthName) · day \(L.dayIndex) of \(L.periodDays)")
+                                Text("Budget").font(.geist(28, .semibold)).tracking(em: -0.02, size: 28)
+                                    .foregroundStyle(Tok.text).lineLimit(1)
+                                    .accessibilityAddTraits(.isHeader)
+                                SyncIssueLine()
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            // Payday (Pay26): from the Budget header.
+                            if Payday.hasPay(L.household) { BudgetPaydayChip(L: L) }
                         }
                         .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
                         if !store.limitConflicts.isEmpty || !kept.isEmpty {
@@ -858,7 +888,14 @@ struct BudgetView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Open Duo: no title here, so a sync issue (only when there is one) sits over the card.
             VStack(alignment: .leading, spacing: 8) {
-                if wide { SyncIssueLine() }
+                if wide {
+                    // Payday (Pay26): open Duo has no title, so its way in sits over the card.
+                    HStack(alignment: .center, spacing: 8) {
+                        SyncIssueLine()
+                        Spacer(minLength: 0)
+                        if Payday.hasPay(L.household) { BudgetPaydayChip(L: L) }
+                    }
+                }
                 headCard(L, B)
             }
             .padding(.bottom, 12).rise(0)

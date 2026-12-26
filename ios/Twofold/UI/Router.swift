@@ -59,6 +59,10 @@ enum Route: Hashable {
     /// Plan ahead › Wait list (Wait26*): things not bought yet, frozen for 2 days, a week or until
     /// payday, then "Still want it?". The id picks an item (its reminder opens it); nil: the first.
     case waitList(String?)
+    /// Budget › Payday (Pay26*): the month's pay as a coin poured into Budget's jars, then where
+    /// the left over goes and the bank checklist. Opened from the Budget header, from Today on
+    /// payday (Back returns to Today) and from the payday reminder.
+    case payday
 
     /// The page's title.
     var title: String {
@@ -85,6 +89,7 @@ enum Route: Hashable {
         case .renewal: return "Renewal check"
         case .moneyDate: return "Money date"
         case .waitList: return "Wait list"
+        case .payday: return "Payday"
         case .loan: return "Loan"
         case .pots: return "Goals"
         case .worth: return "Net worth"
@@ -98,7 +103,7 @@ enum Route: Hashable {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
-        case .rentJar, .studio, .matchBank, .renewal, .moneyDate: return nil
+        case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .payday: return nil
         case .waitList: return nil
         }
     }

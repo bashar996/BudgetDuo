@@ -257,6 +257,7 @@ struct RouteView: View {
         case .renewal(let id): RenewalCheckView(billId: id).id(id)
         case .moneyDate: MoneyDateView()
         case .waitList(let id): WaitListView(focus: id).id(id ?? "")
+        case .payday: PaydayView()
         case .subs: SubscriptionsView()
         case .export: ExportView()
         case .loan(let id): LoanPage(id: id)
