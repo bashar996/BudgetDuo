@@ -32,6 +32,9 @@ enum Route: Hashable {
     /// Export for planning (Exp9*): one Markdown file of debts, budget, bills, subscriptions
     /// and planned buys, shared with the system share sheet. Opened from More; Back returns there.
     case export
+    /// Export › the preview ("What Claude gets") on its own page, folded and upright (the open
+    /// Duo shows it beside the list), so it has one Back to Export and the edge swipe returns there.
+    case exportPreview
     /// Folded and upright: one card or loan from Debts on its own page (open Duo shows it beside
     /// the list instead), so the folded rail's Back closes it and the page needs no Back of its own.
     case debtItem(String)
@@ -124,6 +127,7 @@ enum Route: Hashable {
         case .bills: return "Bills"
         case .subs: return "Subscriptions"
         case .export: return "Export for planning"
+        case .exportPreview: return "What Claude gets"
         case .debt: return "Debts"
         case .debtItem: return "Debt"
         case .payoff: return "Payoff timeline"
@@ -166,6 +170,7 @@ enum Route: Hashable {
         case .pots, .worth: return .savings
         case .monthJar: return nil
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
+        case .exportPreview: return nil
         case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .payday, .reminders, .justIn, .autoLog: return nil
         case .wants, .wantItem, .wantAdd: return nil
         case .settingsItem, .activityItem, .usItem, .goalItem, .importItem: return nil

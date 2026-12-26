@@ -24,7 +24,10 @@ import UIKit
 ///   place of Planned buys and the Wait list: ❄️ Waiting, 🫙 Saving up, ✅ Bought) and Studio
 ///   cheques, each a link card opening its page.
 /// Open Duo: two columns, the left one ending on the hinge, each scrolling on its own (the
-/// shell gives this tab the whole width). Folded and upright: one column in the same order.
+/// shell gives this tab the whole width): left the title and Coming up (with the Bills and
+/// Subscriptions tiles), right the forecast at the top, Want to buy, Debt-free, then goals, the
+/// month and Studio cheques. Folded and upright (fix 23): the forecast, Want to buy, Coming up,
+/// Debt-free, then the rest.
 @MainActor
 struct PlanAheadView: View {
     @Environment(HouseholdStore.self) private var store
@@ -69,7 +72,7 @@ struct PlanAheadView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Coming up")
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) { lookingColumn(L, fc, header: true) }
+                    VStack(alignment: .leading, spacing: 0) { lookingColumn(L, fc, top: true) }
                         .padding(.top, 18).padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 24)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -89,7 +92,7 @@ struct PlanAheadView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 comingColumn(L, fc, forecast: true)
-                lookingColumn(L, fc, header: false).padding(.top, 12)
+                lookingColumn(L, fc, top: false).padding(.top, 12)
             }
             .padding(.top, 18)
             .padding(.leading, tight ? 16 : 18)
@@ -102,8 +105,9 @@ struct PlanAheadView: View {
 
     // MARK: Coming up (left column)
 
-    /// Folded and upright put the forecast first, under the title (Fix28Plan); the open Duo has
-    /// it at the top of the right column.
+    /// Folded and upright put the forecast first, under the title, then Want to buy (Fix28Plan,
+    /// fix 23), and Debt-free after Coming up; the open Duo has those three at the top of the
+    /// right column.
     /// Coming up (Fix28Plan): "Coming up" (14, grey) with the total going out (20/600), then a card
     /// per block (Next 7 days, Then, Mid February…), each with its total. It covers the same 30
     /// days as the forecast (the very same payments), so the two agree; "Through February" at the
@@ -117,6 +121,7 @@ struct PlanAheadView: View {
         PlanHead(cap: capLine(L), title: "Plan ahead", size: 28, sync: true)
         if forecast {
             PlanForecastCard(L: L, fc: fc).rise(0)
+            wantLine(L, fc).padding(.top, 12).rise(1)
         }
         PlanComingHead(total: L.money.num(out), reduce: reduce, value: out)
         VStack(alignment: .leading, spacing: 12) {
@@ -129,7 +134,7 @@ struct PlanAheadView: View {
                 groupCard(g, L).rise(min(g.index, 3))
             }
             rangeLink(L)
-            debtLine(L).rise(4)
+            if forecast { debtLine(L).rise(4) }
             billTiles(L).rise(5)
         }
     }
@@ -248,22 +253,26 @@ struct PlanAheadView: View {
 
     // MARK: Cash, goals and buys (right column)
 
+    /// `top` (the open Duo's right column): the forecast at the top with no heading over it,
+    /// Want to buy and Debt-free (Fix28Plan, fix 23); then, in every posture, goals and trips,
+    /// the month and Studio cheques.
     @ViewBuilder
-    private func lookingColumn(_ L: Ledger, _ fc: Ledger.Forecast, header: Bool) -> some View {
-        if header {
-            PlanHead(cap: "Looking ahead", title: "Cash, goals and buys", size: 22)
+    private func lookingColumn(_ L: Ledger, _ fc: Ledger.Forecast, top: Bool) -> some View {
+        if top {
             PlanForecastCard(L: L, fc: fc).rise(0)
+            wantLine(L, fc).padding(.top, 12).rise(1)
+            debtLine(L).padding(.top, 12).rise(2)
         }
         forYouTwo(L)
         PlanMonthCard(L: L) { router.open(.wants) }.padding(.top, 12).rise(4)
-        wantLine(L).padding(.top, 12).rise(5)
         studioLine(L).padding(.top, 12).rise(6)
     }
 
     /// Want to buy (Round 28), in place of Planned buys and the Wait list: how many things wait
     /// and are saved up for, the one ready to ask (or asking next), or what's put away; opens
-    /// the Want to buy page.
-    private func wantLine(_ L: Ledger) -> some View {
+    /// the Want to buy page. While the forecast dips under the cushion, the second line says
+    /// what can wait and until when instead ("1,100 can wait for Feb 25", fix 23).
+    private func wantLine(_ L: Ledger, _ fc: Ledger.Forecast) -> some View {
         let today = L.todayIso
         let m = L.money
         let waiting: [WaitItem] = WantList.waiting(L.household)
@@ -275,7 +284,9 @@ struct PlanAheadView: View {
         let title: String = counts.isEmpty ? "Want to buy" : "Want to buy · " + counts.joined(separator: ", ")
         let put: Double = WantList.savedTotal(saving)
         let sub: String
-        if let r = ready.first {
+        if let wait = PlanAhead.canWait(L, fc, waiting: waiting) {
+            sub = wait
+        } else if let r = ready.first {
             sub = "Ready: \(r.name). Still want it?"
         } else if !saving.isEmpty && put >= 0.5 {
             sub = "\(m.f(put)) put away"
@@ -652,6 +663,25 @@ private struct PlanLinkCard: View {
 /// Everything in Coming up, worked out from the ledger. Dates are "yyyy-MM-dd" strings in
 /// calendar months (as bills are marked paid and loans fall due).
 private enum PlanAhead {
+    /// Fix 23 (Fix28Plan): while the 30-day forecast dips under the cushion, Want to buy's second
+    /// line: "1,100 can wait for Feb 25". The amount is what Want to buy could take out before
+    /// then: every waiting thing's price plus what the buys being saved up for need this month
+    /// (Hold to set aside's coins); the day is the first payday after the lowest day. Nil (the
+    /// line as before) while the forecast stays at or above the cushion, without accounts or
+    /// pay, or when nothing waits or needs money.
+    static func canWait(_ L: Ledger, _ fc: Ledger.Forecast, waiting: [WaitItem]) -> String? {
+        guard !L.accounts.isEmpty, !L.household.incomes.isEmpty else { return nil }
+        let a: AheadForecast = fc.ahead ?? MoneyAhead.forecast(L)
+        guard a.low < L.cushion else { return nil }
+        let waits: Double = WantList.waitingTotal(waiting)
+        let needs: Double = WantList.monthTotal(L.planned, nowYm: L.calendarYm)
+        let held: Double = waits + needs
+        guard held >= 0.5 else { return nil }
+        let lowIso: String = Period.addDays(L.todayIso, a.lowIndex)
+        let pay: String = WaitList.nextPayday(after: lowIso, day: StudioPlan.payday(L.household))
+        return L.money.num(held) + " can wait for " + RentJar.shortDay(pay)
+    }
+
     /// The last day "Through February" shows: the last day of the month after next.
     static func end(_ L: Ledger) -> String {
         day(DateKit.addMonths(L.calendarYm, 2), 31)
@@ -1115,11 +1145,15 @@ private struct PlanForecastCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var drawn = false
     @State private var picked: String?
+    /// A coin has been tapped: from then on `picked` is what shows (nil: nothing). Before that the
+    /// card opens on the biggest payment on or before the lowest day (fix 23).
+    @State private var touched = false
 
     var body: some View {
         let a: AheadForecast = fc.ahead ?? MoneyAhead.forecast(L)
         let pays: [PlanPayment] = PlanPayment.list(a.items, today: L.todayIso)
-        let pick: PlanPayment? = pays.first { $0.id == picked }
+        let shownId: String? = touched ? picked : PlanPayment.opening(pays, lowIndex: a.lowIndex)?.id
+        let pick: PlanPayment? = pays.first { $0.id == shownId }
         VStack(alignment: .leading, spacing: 0) {
             if L.accounts.isEmpty {
                 Cap("Next 30 days")
@@ -1135,7 +1169,7 @@ private struct PlanForecastCard: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(chartLabel(a))
                     .accessibilityAddTraits(.isImage)
-                coins(pays, max: pays.map(\.amt).max() ?? 0)
+                coins(pays, max: pays.map(\.amt).max() ?? 0, on: shownId)
                     .padding(.top, 6)
                 panel(a, pick)
                     .padding(.top, 12)
@@ -1236,18 +1270,18 @@ private struct PlanForecastCard: View {
     /// One coin per payment, spread across the card; when there are too many to fit at 44 wide,
     /// they scroll sideways.
     @ViewBuilder
-    private func coins(_ pays: [PlanPayment], max top: Double) -> some View {
+    private func coins(_ pays: [PlanPayment], max top: Double, on shown: String?) -> some View {
         if pays.isEmpty {
             Text("Nothing to pay in the next 30 days.").font(.geist(13)).foregroundStyle(Tok.sub)
                 .padding(.vertical, 8)
         } else {
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .bottom, spacing: 0) {
-                    ForEach(pays) { p in coin(p, top: top).frame(minWidth: 44, maxWidth: .infinity) }
+                    ForEach(pays) { p in coin(p, top: top, on: p.id == shown).frame(minWidth: 44, maxWidth: .infinity) }
                 }
                 ScrollView(.horizontal) {
                     HStack(alignment: .bottom, spacing: 4) {
-                        ForEach(pays) { p in coin(p, top: top).frame(width: 48) }
+                        ForEach(pays) { p in coin(p, top: top, on: p.id == shown).frame(width: 48) }
                     }
                 }
                 .scrollIndicators(.hidden)
@@ -1257,8 +1291,7 @@ private struct PlanForecastCard: View {
         }
     }
 
-    private func coin(_ p: PlanPayment, top: Double) -> some View {
-        let on = picked == p.id
+    private func coin(_ p: PlanPayment, top: Double, on: Bool) -> some View {
         let ratio: Double = top > 0 ? p.amt / top : 0
         let side: CGFloat = 22 + 20 * CGFloat(ratio.squareRoot())
         let day: String = String(Int(p.iso.suffix(2)) ?? 1)
@@ -1266,7 +1299,10 @@ private struct PlanForecastCard: View {
         let outside: String = p.counted ? "" : ", " + p.note + ", not in this balance"
         let aria: String = lead + outside
         return Button {
-            withAnimation(Motion.pick(reduce, Motion.quick)) { picked = on ? nil : p.id }
+            withAnimation(Motion.pick(reduce, Motion.quick)) {
+                touched = true
+                picked = on ? nil : p.id
+            }
         } label: {
             VStack(spacing: 6) {
                 PlanPayCoin(icon: p.icon, style: p.style, side: side, on: on)
@@ -1402,6 +1438,17 @@ private struct PlanPayment: Identifiable {
         case .studio: return "studioAcct"
         default: return nil
         }
+    }
+
+    /// Fix 23: the payment the card opens on: the biggest one on or before the lowest day (of
+    /// those the balance counts, when there are any; the later one on a tie), nil with none.
+    static func opening(_ pays: [PlanPayment], lowIndex: Int) -> PlanPayment? {
+        let before: [PlanPayment] = pays.filter { $0.offset <= lowIndex }
+        let counted: [PlanPayment] = before.filter(\.counted)
+        let pool: [PlanPayment] = counted.isEmpty ? before : counted
+        var best: PlanPayment?
+        for p in pool where p.amt >= (best?.amt ?? 0) { best = p }
+        return best
     }
 
     /// Every payment going out, by date; a day's plain bills share one coin.

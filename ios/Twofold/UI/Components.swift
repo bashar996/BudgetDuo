@@ -87,9 +87,11 @@ struct Page<Trailing: View, Content: View>: View {
                 header
                     .padding(.horizontal, wide && !focusedWide ? 4 : 0)
                     .padding(.bottom, focusedWide ? 14 : 12)
-                if let g = route?.group, !focusedWide {
+                // Pick 36: the row of sibling pages only on the open Duo (folded and upright go
+                // through the tab's own list).
+                if let g = route?.group, wide, !focusedWide {
                     chips(g)
-                        .padding(.bottom, wide ? 16 : 14)
+                        .padding(.bottom, 16)
                 }
                 VStack(alignment: .leading, spacing: spacing) { content }
             }
@@ -396,10 +398,14 @@ struct ItemPage<Content: View>: View {
 }
 
 /// The list-and-details pages (Duo5Split*: Accounts, Debts and every More page).
-/// Open Duo: the header (caption, title, a short note on the right, the sibling chips) stays put;
-/// under it the list fills the left half up to the hinge and the details fill the rest, and each
-/// side scrolls on its own. Folded and upright (Fold5Split*, Up5Split*): one scroll — header,
-/// list, then details. Each item in the list is its own glass card (the page draws them).
+/// Open Duo (fix 20: Goal25Duo, Renew25Duo, Match25Duo, Auto26Duo, Rem26Duo, Set26Duo,
+/// Fix28Find): two free halves, each scrolling on its own. The left one, up to the hinge, holds
+/// the header (caption, title, a short note or control at its right end, the sibling chips) and
+/// the list; the right one starts 18 from the top with the details, under their own caption and
+/// title when the page gives one for the picked item (`pane`), as Way25Panes, Bills and
+/// Subscriptions do. Folded and upright (Fold5Split*, Up5Split*): one scroll — header, list,
+/// then details, and no chips (pick 36). Each item in the list is its own glass card (the page
+/// draws them).
 @MainActor
 struct SplitPage<Trailing: View, ListPart: View, DetailPart: View>: View {
     var title: String
@@ -408,6 +414,9 @@ struct SplitPage<Trailing: View, ListPart: View, DetailPart: View>: View {
     /// The grey note at the right of the title ("4 accounts").
     var note: String? = nil
     var spacing: CGFloat = 14
+    /// Open Duo: the right half's own caption and title ("Entry" over "Ikea", 26pt) for the
+    /// picked item; nil when the details carry their own heading.
+    var pane: (cap: String, title: String)? = nil
     @ViewBuilder var trailing: Trailing
     @ViewBuilder var list: ListPart
     @ViewBuilder var detail: DetailPart
@@ -429,45 +438,66 @@ struct SplitPage<Trailing: View, ListPart: View, DetailPart: View>: View {
         .toolbar(.hidden, for: .navigationBar)
     }
 
-    // Open Duo: fixed header; two panes, each scrolling on its own, split on the hinge.
+    // Open Duo: two halves split on the hinge, each scrolling on its own. Left: 16 top, 20 in,
+    // 14 before the hinge; the header and chips scroll with the list. Right: 18 top, 14 after
+    // the hinge, 12 before the rail.
     private var wideBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                header.padding(.horizontal, 4).padding(.bottom, 12)
-                if let g = route?.group { chips(g) }
-            }
-            .padding(.top, 16).padding(.leading, 20).padding(.trailing, 12).padding(.bottom, 12)
-            GeometryReader { g in
-                // The left pane ends on the hinge: half the whole screen, minus the leading inset.
-                let total: CGFloat = g.size.width + router.railReserve + g.safeAreaInsets.leading
-                let left: CGFloat = max(280, min(g.size.width - 280, total / 2 - g.safeAreaInsets.leading))
-                HStack(alignment: .top, spacing: 0) {
-                    ScrollView {
+        GeometryReader { g in
+            // The left pane ends on the hinge: half the whole screen, minus the leading inset.
+            let total: CGFloat = g.size.width + router.railReserve + g.safeAreaInsets.leading
+            let left: CGFloat = max(280, min(g.size.width - 280, total / 2 - g.safeAreaInsets.leading))
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header.padding(.horizontal, 4).padding(.bottom, 12)
+                        if let grp = route?.group { chips(grp).padding(.bottom, 16) }
                         VStack(alignment: .leading, spacing: spacing) { list }
-                            .padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 24)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .scrollIndicators(.hidden)
-                    .frame(width: left)
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: spacing) { detail }
-                            .padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 24)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .scrollIndicators(.hidden)
-                    .frame(maxWidth: .infinity)
+                    .padding(.top, 16).padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 24 + barInset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+                .frame(width: left)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(title)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let pane { paneTitle(pane.cap, pane.title) }
+                        VStack(alignment: .leading, spacing: spacing) { detail }
+                    }
+                    .padding(.top, 18).padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 24 + barInset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.hidden)
+                .scrollDismissesKeyboard(.interactively)
+                .frame(maxWidth: .infinity)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Details")
             }
         }
     }
 
+    /// The right half's heading: the 12pt caption over the 26pt title (level with the page title
+    /// on the left), 4 in and 12 below, as Bills and Subscriptions draw theirs.
+    private func paneTitle(_ cap: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Cap(cap)
+            Text(text).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
+                .foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, 4).padding(.bottom, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     // Folded and upright (Fold5SplitDebt, Up5SplitDebt): list, then details, in one column.
-    // The header has 12 below it, the chips 12 below them. Folded: 16 left, 8 before the rail.
+    // The header has 12 below it; no chips (pick 36). Folded: 16 left, 8 before the rail.
     private var narrowBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header.padding(.bottom, 12)
-                if let g = route?.group { chips(g).padding(.bottom, 12) }
                 VStack(alignment: .leading, spacing: spacing) {
                     list
                     detail
@@ -508,7 +538,10 @@ struct SplitPage<Trailing: View, ListPart: View, DetailPart: View>: View {
             .frame(minHeight: showsBack ? 50 : 0)
             if let note {
                 if wide {
-                    Text(note).font(.geist(13)).foregroundStyle(Tok.sub).padding(.bottom, 4)
+                    // At the end of the left half now (fix 20), so it may wrap.
+                    Text(note).font(.geist(13)).foregroundStyle(Tok.sub)
+                        .multilineTextAlignment(.trailing)
+                        .padding(.bottom, 4)
                 } else {
                     Text(note).font(.geist(12)).foregroundStyle(Tok.sub)
                         .multilineTextAlignment(.trailing)
@@ -528,7 +561,7 @@ struct SplitPage<Trailing: View, ListPart: View, DetailPart: View>: View {
                     }
                 }
             }
-            .padding(.horizontal, wide ? 4 : 2)
+            .padding(.horizontal, 4)
         }
         .scrollIndicators(.hidden)
         .scrollClipDisabled()
@@ -544,17 +577,20 @@ struct SplitPage<Trailing: View, ListPart: View, DetailPart: View>: View {
 
 extension SplitPage where Trailing == EmptyView {
     init(title: String, cap: String? = nil, route: Route? = nil, note: String? = nil, spacing: CGFloat = 14,
+         pane: (cap: String, title: String)? = nil,
          @ViewBuilder list: () -> ListPart, @ViewBuilder detail: () -> DetailPart) {
-        self.init(title: title, cap: cap, route: route, note: note, spacing: spacing,
+        self.init(title: title, cap: cap, route: route, note: note, spacing: spacing, pane: pane,
                   trailing: { EmptyView() }, list: list, detail: detail)
     }
 }
 
 extension SplitPage {
-    /// With something at the right of the title (Rem26's "🔔 4 on").
+    /// With something at the right end of the title (Rem26's "🔔 4 on", Goals' total, Activity's
+    /// Filter), at the end of the left half on the open Duo.
     init(title: String, cap: String? = nil, route: Route? = nil, spacing: CGFloat = 14,
+         pane: (cap: String, title: String)? = nil,
          @ViewBuilder trailing: () -> Trailing, @ViewBuilder list: () -> ListPart, @ViewBuilder detail: () -> DetailPart) {
-        self.init(title: title, cap: cap, route: route, note: nil, spacing: spacing,
+        self.init(title: title, cap: cap, route: route, note: nil, spacing: spacing, pane: pane,
                   trailing: trailing, list: list, detail: detail)
     }
 }
