@@ -213,10 +213,10 @@ struct MoneyDateView: View {
                 }
                 .buttonStyle(PressStyle(scale: 0.94))
                 .accessibilityLabel("Back")
-                .accessibilityHint("Back to \(router.backTitle)")
+                .accessibilityHint("Back to \(router.titleUnder(.moneyDate, or: "Today"))")
             }
             VStack(alignment: .leading, spacing: 4) {
-                PageTitle(cap: router.canGoBack ? router.backTitle : "Today", title: "Money date")
+                PageTitle(cap: router.titleUnder(.moneyDate, or: "Today"), title: "Money date")
                 SyncIssueLine()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
