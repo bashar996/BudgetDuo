@@ -14,6 +14,11 @@ import Foundation
 // - Your parents' rent is 12 monthly cheques: a bill (`Household.parentsBill`), each month's
 //   cheque paid as that bill is marked paid. The book of 12 starts at `parentsFrom` and again
 //   every 12 months after it.
+// - Budget shows them apart (fix e6): the Rent jar card is your own rent only (or "Set it up"),
+//   and Parents' rent has a card of its own while a bill is picked (`RentCards`).
+// - Your parents' cheques are counted once, as their bill (`ParentsCat`): their category is a
+//   bill category while nothing else uses it, and when it holds other spending too it keeps its
+//   jar, but the cheques never count in it (`Ledger.jarRows`, `Ledger.jarExpenses`).
 // Everything here is worked out from the household and its bills; nothing is stored but the
 // set-up and what went in.
 
@@ -97,6 +102,42 @@ struct ParentsBook: Equatable {
     var nextIndex: Int? { paid.firstIndex(of: false) }
     /// The cheque number (1…12) for a month, or nil when it isn't in this book.
     func number(of ym: String) -> Int? { months.firstIndex(of: ym).map { $0 + 1 } }
+    /// The month's cheque is paid (its bill marked paid that month); false outside this book.
+    func isPaid(_ ym: String) -> Bool { months.firstIndex(of: ym).map { paid[$0] } ?? false }
+}
+
+/// The category your parents' rent bill is filed under, and how the jars treat it, so the
+/// cheque is counted once, as its bill (worked out when read; nothing is stored).
+struct ParentsCat: Equatable {
+    /// The category id.
+    let id: String
+    /// Nothing else uses it (no other bill, no other entry): it's a bill category, not a jar.
+    /// Otherwise it keeps its jar, without the cheques.
+    let only: Bool
+}
+
+/// What Budget shows for rent (fix e6): the Rent jar card, your own rent only, and the
+/// Parents' rent card beside it while a parents' bill is picked.
+struct RentCards: Equatable {
+    /// Your own rent jar; nil when it isn't set up (the card says so, with "Set it up").
+    let own: RentJarState?
+    /// Your parents' cheques; nil when no bill is picked (no Parents' rent card).
+    let parents: ParentsBook?
+    /// This month's parents' cheque: the calendar month ("yyyy-MM") of the bill's due date in the
+    /// budget month, as Budget's checklist pays it.
+    let month: String
+    /// This month's parents' cheque is paid.
+    let parentsPaid: Bool
+
+    /// The Parents' rent card shows.
+    var showsParents: Bool { parents != nil }
+    /// This month's parents' cheque number (1…12), nil without a book.
+    var parentsNumber: Int? {
+        guard let b = parents, let first = b.months.first else { return nil }
+        if let n = b.number(of: month) { return n }
+        let k: Int = Ledger.monthsBetween(first, month) % 12
+        return (k + 12) % 12 + 1
+    }
 }
 
 enum RentJar {
@@ -195,6 +236,36 @@ enum RentJar {
         let months: [String] = (0..<12).map { DateKit.addMonths(start, $0) }
         let paid: [Bool] = months.map { b.paid[$0] ?? false }
         return ParentsBook(bill: b, months: months, paid: paid)
+    }
+
+    /// Budget's two rent cards for the ledger's day (`RentCards`).
+    static func cards(_ L: Ledger) -> RentCards {
+        let h: Household = L.household
+        let book: ParentsBook? = parents(h, bills: L.bills, today: L.todayIso)
+        let row: BillRow? = book.flatMap { (b: ParentsBook) -> BillRow? in L.billRows.first { $0.bill.id == b.bill.id } }
+        let month: String = row?.paidKey ?? L.calendarYm
+        let paid: Bool = row?.isPaid ?? (book?.isPaid(month) ?? false)
+        return RentCards(own: state(h, today: L.todayIso), parents: book, month: month, parentsPaid: paid)
+    }
+
+    /// An entry that pays your parents' rent: the picked bill's payment.
+    static func isParentsCheque(_ t: Tx, _ h: Household) -> Bool {
+        guard let id = h.parentsBill, !id.isEmpty else { return false }
+        return t.billId == id || t.id.hasPrefix("bill-\(id)-")
+    }
+
+    /// The picked parents' bill's category and whether only that bill uses it: no other bill
+    /// and no entry but the cheques, in any month. nil without a picked bill (or it was deleted),
+    /// or when its category is income or a transfer. Pocket money and Subscriptions always keep
+    /// their own jars (without the cheques).
+    static func parentsCat(_ h: Household, bills: [Bill], tx: [Tx]) -> ParentsCat? {
+        guard let id = h.parentsBill, let b = bills.first(where: { $0.id == id }) else { return nil }
+        let c: String = b.cat
+        if c.isEmpty || c == "income" || c == "transfer" { return nil }
+        let otherBill: Bool = bills.contains { $0.id != id && $0.cat == c }
+        let otherEntry: Bool = tx.contains { $0.cat == c && !isParentsCheque($0, h) }
+        let ownJar: Bool = c == WeekJar.subsCat || Catalog.isPocketMoney(c)
+        return ParentsCat(id: c, only: !otherBill && !otherEntry && !ownJar)
     }
 
     /// "Feb 1"

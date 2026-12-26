@@ -587,7 +587,7 @@ struct WantListView: View {
         HStack(spacing: 10) {
             WantAnswer(yes: true, icon: "🛍️", title: "Still want it", height: size.answerHeight) {
                 withAnimation(Motion.pick(reduce, Motion.quick)) {
-                    let fit = WaitList.fit(amount: w.amt, cat: w.cat, rows: L.rows, household: L.household)
+                    let fit = WaitList.fit(amount: w.amt, cat: w.cat, rows: L.jarRows, household: L.household, billCat: L.parentsBillCat)
                     saveMonths = WantList.saveMonths(fits: fit.fits)
                     asking = w.id
                 }
@@ -619,7 +619,7 @@ struct WantListView: View {
     /// now. Too big for what's left: saving up comes first, ready next month to start with.
     @ViewBuilder
     private func askPart(_ L: Ledger, _ w: WaitItem) -> some View {
-        let fit = WaitList.fit(amount: w.amt, cat: w.cat, rows: L.rows, household: L.household)
+        let fit = WaitList.fit(amount: w.amt, cat: w.cat, rows: L.jarRows, household: L.household, billCat: L.parentsBillCat)
         let m = L.money
         WantJarCard(L: L, item: w, fit: fit, tall: size == .duo, still: reduce) { cat in
             store.updateHousehold(["waitList.\(w.id).cat": cat])

@@ -528,7 +528,9 @@ private enum MacExportCalc {
         for k in [3, 2, 1] {
             let p: Period = L.period.shifted(-k)
             var byCat: [String: Double] = [:]
-            for t in L.tx where t.type == .expense && cats.contains(t.cat) && p.contains(t.date) {
+            // Your parents' cheques are their bill's, not a jar's.
+            for t in L.tx where t.type == .expense && cats.contains(t.cat) && p.contains(t.date)
+                && !RentJar.isParentsCheque(t, L.household) {
                 byCat[t.cat, default: 0] += t.amt
             }
             let spent: Double = byCat.values.reduce(0, +)
