@@ -35,6 +35,12 @@ enum Route: Hashable {
     /// Payoff timeline › Buyout test (Buyout10*): one new loan in place of the picked debts.
     /// It never changes the real debts.
     case buyout
+    /// Accounts › Match your bank (Match25*): type each bank balance once a month and log what's
+    /// missing until the app agrees. Back returns to Accounts.
+    case matchBank
+    /// Subscriptions › Renewal check (Renew25*) for one subscription, by bill id: keep it or
+    /// cancel it in two steps, 7 days before it renews. Back returns to Subscriptions.
+    case renewal(String)
 
     /// The page's title.
     var title: String {
@@ -54,6 +60,8 @@ enum Route: Hashable {
         case .payoff: return "Payoff timeline"
         case .payoffDebt: return "Debt"
         case .buyout: return "Buyout test"
+        case .matchBank: return "Match your bank"
+        case .renewal: return "Renewal check"
         case .loan: return "Loan"
         case .pots: return "Savings pots"
         case .worth: return "Net worth"
@@ -66,7 +74,7 @@ enum Route: Hashable {
         switch self {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
-        case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout: return nil
+        case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .matchBank, .renewal: return nil
         }
     }
 
@@ -234,6 +242,19 @@ final class Router {
 
     func openSubs() {
         go(.more, .subs)
+    }
+
+    /// Match your bank, from its reminder: under More › Accounts, so Back returns to Accounts.
+    func openMatchBank() {
+        tab = .more
+        paths[.more] = [.accounts, .matchBank]
+    }
+
+    /// One subscription's renewal check, from its reminder: under More › Subscriptions, so Back
+    /// returns to Subscriptions.
+    func openRenewal(_ billId: String) {
+        tab = .more
+        paths[.more] = [.subs, .renewal(billId)]
     }
 
     /// Debts › Payoff timeline, starting from the saved plan.

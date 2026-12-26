@@ -93,6 +93,14 @@ struct Household: Codable, Equatable {
     /// Day of the month the budget month starts, 1–28 (missing = 1: calendar months).
     /// See `Period` for how budget months are keyed and named.
     var cycleStart: Int?
+    // MARK: Match25
+    /// Match your bank, once a month: calendar month ("yyyy-MM") → the bank balances you typed,
+    /// the gap left and whether it matched (see `MatchBank`). Missing = never checked.
+    var matchLog: [String: MatchRecord]?
+    // MARK: Renew25
+    /// The renewal check: subscription (bill) id → the renewal ("yyyy-MM-dd") you said you'd keep
+    /// it for, so neither phone asks again for that renewal ("" = undone; see `RenewalCheck`).
+    var renewKept: [String: String]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]
