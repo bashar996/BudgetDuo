@@ -368,6 +368,8 @@ struct RentJarView: View {
                     .accessibilityHint("Your rent cheque, how often, the next date and your parents' bill")
             }
         }
+        // Fix 27: green while on track (Rent25Duo), amber once a month is behind (Rent25DuoLate).
+        .environment(\.pageGlow, (jar?.behind ?? 0) > 0 ? PageGlow.rentBehind : PageGlow.rentOnTrack)
     }
 
     // MARK: Numbers

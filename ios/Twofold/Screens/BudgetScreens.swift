@@ -771,6 +771,8 @@ struct BudgetView: View {
                 }
             }
             .pageBackground()
+            // Fix 27: the usual green, at 42% (Fix28Jar), on the panes and an item's page.
+            .environment(\.pageGlow, .green)
             .foregroundStyle(Tok.text)
             .toolbar(.hidden, for: .navigationBar)
             .onDisappear { kept = [] }

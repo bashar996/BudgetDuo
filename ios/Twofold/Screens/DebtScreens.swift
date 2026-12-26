@@ -589,7 +589,7 @@ struct DebtView: View {
 
 /// Folded and upright (Debt7Fold / Debt7Up, an item picked, `Route.debtItem`): the item on its
 /// own page. Upright, Back (the 50pt nav-glass circle, 12 before the title) sits beside the
-/// caption, which names where it goes ("Debts"), over what's open (24pt semibold), 4 in and
+/// caption, which names where it goes ("Debts"), over what's open (26pt semibold), 4 in and
 /// 14 above the cards. Folded, Back is the rail's (one Back per screen). The page's padding
 /// (18 top; 16 left and 8 before the folded rail, else 18; 24 below with the rail, else 20).
 @MainActor
@@ -620,7 +620,7 @@ private struct DebtNarrowPage<Content: View>: View {
                     }
                     VStack(alignment: .leading, spacing: 2) {
                         Cap(cap)
-                        Text(title).font(.geist(24, .semibold)).tracking(em: -0.02, size: 24)
+                        Text(title).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
                             .foregroundStyle(Tok.text)
                             .lineLimit(1).minimumScaleFactor(0.7)
                             .accessibilityAddTraits(.isHeader)

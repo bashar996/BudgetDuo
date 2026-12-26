@@ -454,6 +454,8 @@ struct SpendingCalendarView: View {
             }
         }
         .pageBackground()
+        // Fix 27: the spending calendar's own warm light.
+        .environment(\.pageGlow, .spending)
         .foregroundStyle(Tok.text)
         .toolbar(.hidden, for: .navigationBar)
     }
