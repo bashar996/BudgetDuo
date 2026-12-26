@@ -473,21 +473,30 @@ private struct ShellRailBack: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
+        // Round 28 (Fix28WantAdd): a page that closes (Want to buy › Add) shows × here instead.
+        let closes: Bool = router.path.last?.closes ?? false
         Button {
             withAnimation(Motion.pick(reduce)) { router.back() }
         } label: {
-            ShellChevronLeft()
-                .stroke(Tok.text, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
-                .frame(width: 22, height: 22)
-                .frame(width: 50, height: 50)
-                .shellNavGlass(radius: 25)
-                .contentShape(Circle())
+            Group {
+                if closes {
+                    LineGlyph(name: "xmark", size: 22, weight: 2.4).foregroundStyle(Tok.text)
+                } else {
+                    ShellChevronLeft()
+                        .stroke(Tok.text, style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+                        .frame(width: 22, height: 22)
+                }
+            }
+            .frame(width: 50, height: 50)
+            .shellNavGlass(radius: 25)
+            .contentShape(Circle())
         }
         .buttonStyle(PressStyle(scale: 0.94))
         .hoverEffect(.highlight)
-        .help("Back")
-        .accessibilityLabel("Back")
-        .accessibilityHint("Back to \(ShellActions.backTarget(store, router))")
+        .help(closes ? "Close" : "Back")
+        .accessibilityLabel(closes ? "Close" : "Back")
+        .accessibilityHint(closes ? "Back to \(ShellActions.backTarget(store, router)), without saving"
+                                  : "Back to \(ShellActions.backTarget(store, router))")
     }
 }
 

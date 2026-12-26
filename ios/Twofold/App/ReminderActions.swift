@@ -122,8 +122,15 @@ enum ReminderActions {
 
         case waitMore:
             guard let item = info["item"] else { break }
+            // Round 28: it may have moved to saving up, been bought or been removed since the
+            // reminder came (Want to buy); then the button does nothing.
+            let ctx: AutoLogEngine.Context? = await AutoLogEngine.context()
+            if let cx = ctx, !WantList.stillWaiting(item, cx.household) {
+                LocalReminders.cancel(WaitReminders.reminderId(item))
+                break
+            }
             let next: String = ReminderSnooze.waitMore(due: info["due"] ?? today, today: today)
-            await write(["waitList.\(item).due": .text(next)])
+            await write(["waitList.\(item).due": .text(next)], ctx: ctx)
             var more: [String: String] = info
             more["due"] = next
             LocalReminders.schedule(.stillWant, id: WaitReminders.reminderId(item), title: c.title,
@@ -131,7 +138,10 @@ enum ReminderActions {
                                     repeats: false, link: c.userInfo["link"] as? String, info: more)
         case waitGo:
             guard let item = info["item"] else { break }
-            await write(["waitList.\(item).gone": .text(today)])
+            // Round 28: only something still waiting can be let go (and count as stayed yours).
+            let ctx: AutoLogEngine.Context? = await AutoLogEngine.context()
+            let still: Bool = ctx.map { (cx: AutoLogEngine.Context) -> Bool in WantList.stillWaiting(item, cx.household) } ?? true
+            if still { await write(["waitList.\(item).gone": .text(today)], ctx: ctx) }
             LocalReminders.cancel(WaitReminders.reminderId(item))
 
         case renewKeep:

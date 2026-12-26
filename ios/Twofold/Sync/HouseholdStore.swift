@@ -881,6 +881,55 @@ final class HouseholdStore {
         batch.commit(completion: report)
     }
 
+    // MARK: Want to buy (Round 28, `WantList`)
+
+    /// A new entry's id, made on this phone (Log spending buying something from Want to buy
+    /// needs it before saving, for the Bought record).
+    func newTxId() -> String { col("tx").document().documentID }
+
+    /// Moves on Want to buy, in one go: household fields to set (`fields`, e.g. "waitList.<id>",
+    /// "wantBought.<id>") and to remove (`remove`), a buy saved up for to write whole (`save`; its
+    /// id kept, a new one made when it has none; `merge`: into what's there, if it's there), one to
+    /// change in part (`update`, with `clear` naming its fields to take off) and one to delete
+    /// (`deletePlanned`). Nothing is written when it's all empty.
+    func writeWants(fields: [String: Any] = [:], remove: [String] = [], save p: Planned? = nil, merge: Bool = false,
+                    update: (id: String, fields: [String: Any])? = nil, clear: [String] = [],
+                    deletePlanned: String? = nil) {
+        let batch = db.batch()
+        var any = false
+        var house: [AnyHashable: Any] = [:]
+        for (k, v) in fields { house[k] = v }
+        for k in remove { house[k] = FieldValue.delete() }
+        if !house.isEmpty {
+            batch.updateData(house, forDocument: root)
+            any = true
+        }
+        if var p {
+            let ref: DocumentReference = p.id.isEmpty ? col("planned").document() : col("planned").document(p.id)
+            p.id = ref.documentID
+            if p.createdAt == nil { p.createdAt = Date() }
+            let doc: Planned = p
+            write { try batch.setData(from: doc, forDocument: ref, merge: merge) }
+            any = true
+        }
+        if let u = update, !u.id.isEmpty {
+            var data: [AnyHashable: Any] = [:]
+            for (k, v) in u.fields { data[k] = v }
+            for k in clear { data[k] = FieldValue.delete() }
+            if !data.isEmpty {
+                batch.updateData(data, forDocument: col("planned").document(u.id))
+                any = true
+            }
+        }
+        if let d = deletePlanned, !d.isEmpty {
+            batch.deleteDocument(col("planned").document(d))
+            any = true
+        }
+        guard any else { return }
+        batch.commit(completion: report)
+        changed()
+    }
+
     /// Logs spending on a trip as a Travel expense today and adds it to the trip.
     func spendOnTrip(_ trip: Trip, amount: Double, account: String) {
         guard let L = ledger(), amount > 0 else { return }

@@ -159,6 +159,11 @@ struct Household: Codable, Equatable {
     /// "Try it": the jar to use fewer times, under the budget month it's for ("yyyy-MM"), saved
     /// for both of you. Budget shows it as dots on that jar. Missing = nothing picked.
     var jarTry: [String: JarTry]?
+    // MARK: Want to buy (Round 28)
+    /// What was bought and logged from Want to buy: id (the thing's own, as it was waiting or
+    /// saved up for) → what, how much, when and the entry. Kept for the month's ✅ Bought list; see
+    /// `WantList`. Missing = nothing bought yet.
+    var wantBought: [String: BoughtWant]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]
@@ -476,6 +481,14 @@ struct Planned: Codable, Identifiable, Equatable {
     var note: String?
     /// An emoji for its row.
     var icon: String?
+    // Round 28 (Want to buy, `WantList`): all optional, so older documents, the Mac and the
+    // desktop app still read and keep it.
+    /// Its jar: the budget category it's logged in when it's bought (missing: Shopping).
+    var cat: String?
+    /// What one coin is: set aside a month (missing: worked out from its month).
+    var monthly: Double?
+    /// The day it was parked on the wait list ("yyyy-MM-dd"), when it waited first.
+    var from: String?
 }
 
 /// A trip or event with its own budget: `households/{code}/events/{id}`

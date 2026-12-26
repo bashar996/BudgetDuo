@@ -1118,7 +1118,11 @@ struct AddEntryView: View {
         let trimmed = d.name.trimmingCharacters(in: .whitespaces)
         let name = trimmed.isEmpty ? (isX ? "Transfer" : isInc ? "Income" : L.categoryName(cat)) : trimmed
         let existing = store.tx.first { $0.id == d.txId }
-        let t = Tx(id: d.txId, date: DateKit.iso(d.date), name: name, cat: cat, amt: amt, who: d.who, type: d.type,
+        // Round 28 (Want to buy): buying something from the list needs the entry's id up front,
+        // for its Bought record.
+        let buying: WantBuy? = existing == nil && d.type == .expense ? d.want : nil
+        let txId: String = buying != nil && d.txId.isEmpty ? store.newTxId() : d.txId
+        let t = Tx(id: txId, date: DateKit.iso(d.date), name: name, cat: cat, amt: amt, who: d.who, type: d.type,
                    note: d.note, billId: d.billId, acct: d.acct, to: isX ? d.to : nil, pot: isX ? d.pot : nil,
                    potDir: isX ? d.potDir : nil, createdAt: existing?.createdAt,
                    debtId: d.type == .expense ? d.debtId : nil, debtPart: d.type == .expense ? d.debtPart : nil,
@@ -1137,10 +1141,10 @@ struct AddEntryView: View {
         // left in the jar counts this spend once, whether or not the sync has it yet).
         let note: SavedNote = savedNote(t, L)
         store.save(t)
-        // Wait26: a wait-list item bought and logged comes off the list.
-        if existing == nil, let w = d.waitId, !w.isEmpty {
-            store.removeHouseholdFields(["waitList.\(w)"])
-        }
+        // Round 28 (Want to buy; Wait26 before): something from the list, bought and logged, goes on
+        // the month's Bought list and comes off Waiting or Saving up. Log spending never shows the
+        // list itself.
+        if let w = buying { WantMoves.bought(w, entry: t, store) }
         // After Save the keypad closes, for every entry (the owner's decision on the Compare
         // board: "after Save, the keypad closes (keep current)"), rather than the board's
         // stay-open-and-clear prototype. The page it closes to shows the saved bar (4s, read out
