@@ -17,7 +17,9 @@ struct ExtraToDebtPage: View {
             BudgetView(item: BudgetView.extraKey)
         } else if let L = store.ledger() {
             let buffer: Double = BudgetView.billBuffer(L)
-            ItemPage(cap: "Budget", title: "Extra to debt") {
+            // The pick-one card on top while two edits to one limit clash, as on Budget's other pages.
+            ItemPage(cap: "Budget", title: "Extra to debt", spacing: 12) {
+                BudgetConflicts(L: L)
                 ExtraToDebtCard(ledger: L, buffer: buffer)
             }
         }

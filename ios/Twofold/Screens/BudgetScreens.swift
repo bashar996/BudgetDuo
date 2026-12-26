@@ -256,7 +256,13 @@ fileprivate struct BudDebtPay: Identifiable {
 fileprivate struct BudDebt {
     let parts: [BudDebtPay]
     let extra: Double
+    /// An extra payment is logged this budget month (as Money ahead counts it).
+    let extraLogged: Bool
     var amount: Double { payments + extra }
+    /// Nothing left to pay on the extra this month: none is set, or one is logged.
+    var extraPaid: Bool { extra <= 0 || extraLogged }
+    /// The extra line's circle: ticked once an extra is set and logged this month.
+    var extraTicked: Bool { extra > 0 && extraLogged }
     /// The loans' and cards' payments without the extra (Fix28Extra: the extra is its own line).
     var payments: Double { parts.reduce(0) { $0 + $1.amount } }
     /// Every loan and card has its payment logged this month.
@@ -439,7 +445,9 @@ fileprivate struct Blend {
         }
         let extra = L.extraPayment
         if parts.isEmpty && extra <= 0 { return nil }
-        return BudDebt(parts: parts, extra: extra)
+        let ym: String = L.calendarYm
+        let logged: Bool = L.tx.contains { $0.debtPart == "extra" && $0.date.hasPrefix(ym) }
+        return BudDebt(parts: parts, extra: extra, extraLogged: logged)
     }
 
     init(_ L: Ledger, mode: BlendMode) {
@@ -500,7 +508,14 @@ fileprivate struct Blend {
         let billsTotal: Double = billSum + (debt?.amount ?? 0)
         let paidBills: Int = bills.filter { $0.row.isPaid }.count
         let unpaidSum: Double = bills.filter { !$0.row.isPaid }.reduce(0) { $0 + $1.amount }
-        let debtToGo: Double = (debt.map { $0.paid ? 0 : $0.amount }) ?? 0
+        // Fix28Extra: Debt payments (the loans and cards) and Extra to debt are two lines.
+        let partsToGo: Double = (debt.map { $0.paid || $0.parts.isEmpty ? 0 : $0.payments }) ?? 0
+        let extraToGo: Double = (debt.map { $0.extraPaid ? 0 : $0.extra }) ?? 0
+        let debtToGo: Double = partsToGo + extraToGo
+        let partsPaid: Int = (debt?.paid ?? false) ? 1 : 0
+        let extraDone: Int = (debt.map { $0.extra > 0 && $0.extraPaid } ?? false) ? 1 : 0
+        let partsLine: Int = (debt.map { !$0.parts.isEmpty } ?? false) ? 1 : 0
+        let extraLine: Int = (debt.map { $0.extra > 0 } ?? false) ? 1 : 0
         let pocketRows: [BudgetRow] = mine.flatMap(\.cats)
         let pocket: Double = pocketRows.reduce(0) { $0 + $1.limit }
         let jarLimit: Double = built.reduce(0) { $0 + $1.limit }
@@ -518,7 +533,8 @@ fileprivate struct Blend {
         self.debt = debt
         self.items = items
         self.billsTotal = billsTotal
-        self.paidCount = paidBills + ((debt?.paid ?? false) ? 1 : 0)
+        self.paidCount = paidBills + partsPaid + extraDone
+        self.itemCount = bills.count + partsLine + extraLine
         self.toGo = unpaidSum + debtToGo
         self.savings = L.goalsMonthly
         self.pocket = pocket
@@ -536,8 +552,9 @@ fileprivate struct Blend {
         self.todayIso = L.todayIso
     }
 
-    /// How many lines the checklist has.
-    var itemCount: Int { items.count }
+    /// How many lines the checklist counts: the bills, Debt payments while it has a loan or card,
+    /// and Extra to debt while one is set.
+    let itemCount: Int
 
     /// The picked thing still exists.
     func has(_ s: BlendSel) -> Bool {
@@ -547,7 +564,8 @@ fileprivate struct Blend {
         case .jar(let id): return jars.contains { $0.id == id }
         case .bill(let id): return bills.contains { $0.id == id }
         case .debt: return debt != nil
-        case .extra: return debt != nil
+        // Its details need no debt line (the card draws "Debt-free"), so it never jumps away.
+        case .extra: return true
         }
     }
 
@@ -978,7 +996,7 @@ struct BudgetView: View {
             checklist(L, B).padding(.bottom, 12).rise(1)
             BlendLay(text: "Spending jars", trailing: B.jars.isEmpty ? nil : L.money.f(B.allAvail))
             jarList(L, B).rise(2)
-            if !B.jars.isEmpty { legend(L).rise(3) }
+            if weeklyShown(B) { legend(L).rise(3) }
         }
     }
 
@@ -1127,12 +1145,6 @@ struct BudgetView: View {
         return "Each month · ⚡ debt-free " + L.debtFreeFasterLabel
     }
 
-    /// An extra payment is logged this budget month (as Money ahead counts it).
-    private func extraPaid(_ L: Ledger) -> Bool {
-        let ym: String = L.calendarYm
-        return L.tx.contains { $0.debtPart == "extra" && $0.date.hasPrefix(ym) }
-    }
-
     /// Paid: delete this month's payment entry (deleting it also marks the bill unpaid). Not
     /// paid: log the payment and mark it paid, as Bills does (the checklist's Pay and the
     /// details' Hold to pay both hold to confirm). Fix28Undo: either way the one Undo bar shows
@@ -1241,9 +1253,11 @@ struct BudgetView: View {
     private func extraRow(_ L: Ledger, _ B: Blend, _ d: BudDebt, first: Bool) -> some View {
         let sub: String = extraLine(L)
         let amount: String = L.money.f(d.extra)
-        let aria: String = "Extra to debt, \(amount) each month" + (L.allDebts.isEmpty ? "" : ", debt-free \(L.debtFreeFasterLabel)")
+        let free: String = L.allDebts.isEmpty ? "" : ", debt-free \(L.debtFreeFasterLabel)"
+        let paidWord: String = d.extraTicked ? ", paid this month" : ""
+        let aria: String = "Extra to debt, \(amount) each month" + paidWord + free
         return HStack(spacing: 12) {
-            BudCheck(on: extraPaid(L), tappable: false) {}
+            BudCheck(on: d.extraTicked, tappable: false) {}
             Button { pick(.extra) } label: {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 0) {
@@ -1622,15 +1636,25 @@ struct BudgetView: View {
         Text(text).font(.geist(11)).foregroundStyle(Tok.sub).lineLimit(1)
     }
 
-    /// ".legend": the 3 × 14 ink mark and "The white line on each bar is where spending would
-    /// be by today, Dec 12." (12pt, soft). Paper draws the line dark, so it says so.
+    /// The weekly jar's row (the one jar with a bar) is on screen: it exists and search or a
+    /// filter isn't hiding it (as `jarList` decides).
+    private func weeklyShown(_ B: Blend) -> Bool {
+        guard B.weekly != nil else { return false }
+        let many = B.jars.count > BudgetView.manyAt
+        let looking = many && (!jarSearch.trimmingCharacters(in: .whitespaces).isEmpty || jarFilter != .all)
+        return !looking
+    }
+
+    /// ".legend": the 3 × 14 ink mark and "The white line on the weekly jar's bar is where
+    /// spending would be by today, Dec 12." (12pt, soft), only while that row shows (Fix28Jar:
+    /// the grid jars have no bar). Paper draws the line dark, so it says so.
     private func legend(_ L: Ledger) -> some View {
         let line: String = scheme == .light ? "The dark line" : "The white line"
         return HStack(alignment: .center, spacing: 8) {
             RoundedRectangle(cornerRadius: 2, style: .circular).fill(Tok.text)
                 .frame(width: 3, height: 14)
                 .accessibilityHidden(true)
-            Text(line + " on each bar is where spending would be by today, " + Blend.day(L.todayIso) + ".")
+            Text(line + " on the weekly jar's bar is where spending would be by today, " + Blend.day(L.todayIso) + ".")
                 .font(.geist(12)).foregroundStyle(Tok.sub)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -1639,31 +1663,9 @@ struct BudgetView: View {
 
     // MARK: Two edits to one limit
 
-    @ViewBuilder private func conflicts(_ L: Ledger) -> some View {
-        let live: [LimitConflict] = store.limitConflicts
-        let done: [BudgetKept] = kept.filter { k in !live.contains { $0.cat == k.id } }
-        if !live.isEmpty || !done.isEmpty {
-            Text("Two edits to one limit").font(.geist(20, .semibold)).foregroundStyle(Tok.text)
-                .padding(.horizontal, 4).padding(.top, 4)
-                .accessibilityAddTraits(.isHeader)
-            ForEach(live) { c in
-                BudgetConflictCard(L: L, conflict: c, keptMine: nil) { mine in
-                    withAnimation(Motion.spring) {
-                        kept.removeAll { $0.id == c.cat }
-                        kept.append(BudgetKept(conflict: c, mine: mine))
-                        store.resolveLimit(c, keepMine: mine)
-                    }
-                }
-                .rise(0)
-            }
-            ForEach(done) { k in
-                BudgetConflictCard(L: L, conflict: k.conflict, keptMine: k.mine) { _ in }
-            }
-            Text("Entries never clash: if you both log at once, both entries stay. Only edits to the same thing ask.")
-                .font(.geist(12)).foregroundStyle(Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
-        }
+    /// The pick-one cards (`BudgetConflictList`), with what was kept on this tab.
+    private func conflicts(_ L: Ledger) -> some View {
+        BudgetConflictList(L: L, kept: $kept)
     }
 
     // MARK: Details
@@ -2888,6 +2890,53 @@ fileprivate struct BudFund {
 
 fileprivate enum BudgetFilter: String, CaseIterable {
     case all = "All", over = "Over budget", near = "Near limit"
+}
+
+/// Two edits to one limit: "Two edits to one limit", a pick-one card for each (a done card once
+/// picked) and the note, 12 apart; nothing while there are none. Budget's pages and Extra to debt.
+fileprivate struct BudgetConflictList: View {
+    let L: Ledger
+    @Binding var kept: [BudgetKept]
+    @Environment(HouseholdStore.self) private var store
+
+    var body: some View {
+        let live: [LimitConflict] = store.limitConflicts
+        let done: [BudgetKept] = kept.filter { k in !live.contains { $0.cat == k.id } }
+        if !live.isEmpty || !done.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Two edits to one limit").font(.geist(20, .semibold)).foregroundStyle(Tok.text)
+                    .padding(.horizontal, 4).padding(.top, 4)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(live) { c in
+                    BudgetConflictCard(L: L, conflict: c, keptMine: nil) { mine in
+                        withAnimation(Motion.spring) {
+                            kept.removeAll { $0.id == c.cat }
+                            kept.append(BudgetKept(conflict: c, mine: mine))
+                            store.resolveLimit(c, keepMine: mine)
+                        }
+                    }
+                    .rise(0)
+                }
+                ForEach(done) { k in
+                    BudgetConflictCard(L: L, conflict: k.conflict, keptMine: k.mine) { _ in }
+                }
+                Text("Entries never clash: if you both log at once, both entries stay. Only edits to the same thing ask.")
+                    .font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+            }
+        }
+    }
+}
+
+/// The pick-one cards for a page outside `BudgetView` (Extra to debt folded and upright), with
+/// what was kept while the page is open.
+struct BudgetConflicts: View {
+    let L: Ledger
+    @State private var kept: [BudgetKept] = []
+    var body: some View {
+        BudgetConflictList(L: L, kept: $kept)
+    }
 }
 
 /// A conflict picked on this screen, kept as a done card.
