@@ -281,7 +281,7 @@ struct PayoffTimelineView: View {
     private func page(_ L: Ledger) -> some View {
         let tl = timeline(L)
         let none = L.allDebts.isEmpty
-        return SplitPage(title: "Payoff timeline", cap: "Debts", route: .payoff, spacing: 12) {
+        return SplitPage(title: "Payoff timeline", cap: router.titleUnder(.payoff, or: "Debts"), route: .payoff, spacing: 12) {
             if !none {
                 GlowButton("🔄 Buyout test", height: 44, fontSize: 14, hPad: 16) {
                     stop()

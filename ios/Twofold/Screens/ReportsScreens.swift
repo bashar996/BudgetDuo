@@ -42,7 +42,7 @@ struct ReportsView: View {
     @ViewBuilder private var pageBody: some View {
         if let L = store.ledger() {
             if router.isWide {
-                Page(title: "Reports · \(L.monthName)", cap: "More", route: .reports, focused: true) {
+                Page(title: "Reports · \(L.monthName)", cap: router.titleUnder(.reports, or: "More"), route: .reports, focused: true) {
                     headerButtons(L)
                 } content: {
                     // Month in a jar (Month27RepDuo): first, the shelf beside the card.
@@ -65,7 +65,7 @@ struct ReportsView: View {
             } else {
                 // Fold5MoreReports / Up5MoreReports: the month's total, where it went, and the
                 // footnote that opens the rest.
-                Page(title: "Reports", cap: "More", route: .reports, spacing: 0) {
+                Page(title: "Reports", cap: router.titleUnder(.reports, or: "More"), route: .reports, spacing: 0) {
                     // Month in a jar (Month27RepUp / RepFold): first, the shelf under the card.
                     ReportsJarBlock(L: L, bottom: 12).rise(0)
                     if L.tx.isEmpty {

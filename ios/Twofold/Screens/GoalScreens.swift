@@ -480,7 +480,8 @@ struct GoalsView: View {
         Binding(get: { photoTrouble != nil }, set: { if !$0 { photoTrouble = nil } })
     }
 
-    /// The total in every goal, at the right of the title (26pt).
+    /// The total in every goal, at the right of the title (26pt): on the open Duo at the end of
+    /// the left half, over the grid (Goal25Duo, fix 20).
     private func total(_ L: Ledger) -> some View {
         Text(L.money.num(L.inPots)).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
             .foregroundStyle(Tok.text)
@@ -563,7 +564,6 @@ struct GoalsView: View {
         let fill: Double = GoalArt.fill(saved: saved, target: g.target)
         GoalBigPicture(picture: pic, photo: GoalLook.photo(g, pic, store), fill: fill,
                        percent: GoalArt.percent(saved: saved, target: g.target), height: bigHeight)
-            .padding(.top, wide ? 6 : 0)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(g.name), \(pic.label), \(GoalArt.percent(saved: saved, target: g.target))% full")
             .accessibilityAddTraits(.isImage)

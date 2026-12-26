@@ -81,6 +81,8 @@ struct ActivityView: View {
             let p = Period(key: month, start: L.cycleStart)
             let inMonth: [Tx] = L.tx.filter { p.contains($0.date) && (acct == nil || $0.acct == acct || $0.to == acct) }
             let picked: Tx? = sel.flatMap { id in L.tx.first { $0.id == id } }
+            // Open Duo: "Entry" over its name at the top of the right half (Fix28Find).
+            let entryPane: (cap: String, title: String)? = wide ? picked.map { (t: Tx) -> (cap: String, title: String) in (cap: "Entry", title: t.name) } : nil
             Group {
                 if onItemPage {
                     ItemPage(cap: backCap, title: itemTitle(picked), spacing: 12) {
@@ -91,7 +93,9 @@ struct ActivityView: View {
                         }
                     }
                 } else {
-                    SplitPage(title: "Activity", cap: "More", route: .activity(account: account), spacing: 0) {
+                    SplitPage(title: "Activity", cap: router.titleUnder(.activity(account: account), or: "More"),
+                              route: .activity(account: account), spacing: 0,
+                              pane: entryPane) {
                         filterButton
                     } list: {
                         listPane(L, p, shown(L, p), picked)

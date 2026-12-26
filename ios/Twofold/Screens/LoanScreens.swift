@@ -738,7 +738,7 @@ struct LoanPage: View {
                     LoanDetailView(id: id)
                 }
             } else {
-                Page(title: "Loan", cap: "Debts", route: .loan(id)) {
+                Page(title: "Loan", cap: router.titleUnder(.loan(id), or: "Debts"), route: .loan(id)) {
                     ColumnFlow {
                         DebtNoteCard(emoji: "🧾", title: "This loan has been deleted", text: "Payments already logged stay in Activity.")
                     }
@@ -792,7 +792,7 @@ struct LoanDetailView: View {
         if embedded {
             card
         } else {
-            Page(title: "Loan", cap: "Debts", route: .loan(id)) {
+            Page(title: "Loan", cap: router.titleUnder(.loan(id), or: "Debts"), route: .loan(id)) {
                 ColumnFlow { card }
             }
         }
@@ -822,7 +822,7 @@ struct LoanDetailView: View {
                 cards(d, st, L)
             }
         } else {
-            Page(title: d.name, cap: "Debts", route: .loan(id)) {
+            Page(title: d.name, cap: router.titleUnder(.loan(id), or: "Debts"), route: .loan(id)) {
                 ColumnFlow { cards(d, st, L) }
             }
         }

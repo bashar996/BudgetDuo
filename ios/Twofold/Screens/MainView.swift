@@ -277,6 +277,7 @@ struct RouteView: View {
         case .autoLog: AutoLogSetupView()
         case .subs: SubscriptionsView()
         case .export: ExportView()
+        case .exportPreview: ExportView(preview: true)
         case .loan(let id): LoanPage(id: id)
         case .pots: GoalsView()
         case .worth: NetWorthView()
