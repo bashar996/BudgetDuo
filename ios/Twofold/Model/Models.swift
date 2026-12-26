@@ -155,6 +155,10 @@ struct Household: Codable, Equatable {
     /// has (Just in's "Which card is this?"): digits ("2210") → account id. Kept household-wide,
     /// so both phones file that card's payments there next time (missing = none yet).
     var autoCards: [String: String]?
+    // MARK: Month in a jar (Month27)
+    /// "Try it": the jar to use fewer times, under the budget month it's for ("yyyy-MM"), saved
+    /// for both of you. Budget shows it as dots on that jar. Missing = nothing picked.
+    var jarTry: [String: JarTry]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]

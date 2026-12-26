@@ -1349,15 +1349,26 @@ struct BudgetView: View {
             pill = x.word.text
         }
         if conflict { sub = "● Two edits, pick one" }
-        let aria: String = j.name + ", " + big + " " + word + " of " + m.f(g.limit) + ", " + pill
-            + (subs.map { ". " + m.f($0.jar.gone) + " gone, " + m.f($0.jar.coming) + " coming" } ?? "")
+        // Month in a jar's "Try it" for this budget month: a dot a time, filled as they're used.
+        let trying: (aim: Int, used: Int)? = weekly ? nil : BudTryDots.counts(L, cat: j.id)
+        let tryAria: String = trying.map { ". " + BudTryDots.aria($0.aim, $0.used) } ?? ""
+        let subsAria: String = subs.map { ". " + m.f($0.jar.gone) + " gone, " + m.f($0.jar.coming) + " coming" } ?? ""
+        let aria: String = j.name + ", " + big + " " + word + " of " + m.f(g.limit) + ", " + pill + subsAria + tryAria
         let tone: BudTone = subs == nil ? p.tone : (over ? .hot : .ok)
         return Button { pick(s) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
                     BlendJarView(level: g.level, tone: tone, edgeHot: over, width: 28, height: 36, top: 9, bottom: 12)
-                    Text(j.name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                    if let t = trying {
+                        HStack(spacing: 8) {
+                            Text(j.name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                            BudTryDots(aim: t.aim, used: t.used)
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(j.name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if let x = subs {
                         BudWordPill(text: x.word.text, color: x.word.color)
                     } else {
@@ -3126,5 +3137,55 @@ private struct BudgetConflictCard: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityHint(on ? "" : "Keeps this limit")
+    }
+}
+
+/// Month in a jar's "Try it" on a jar (Month27 Try): `aim` small dots, one filled per entry in
+/// the category so far this budget month (bills and loan payments aside, as the month's jar
+/// counts them). Used more times than aimed: every dot filled, in the over colour. Past 10
+/// dots: "1 of 12" instead.
+fileprivate struct BudTryDots: View {
+    var aim: Int
+    var used: Int
+
+    /// The try saved for this budget month on this category: how many times, and used so far.
+    static func counts(_ L: Ledger, cat: String) -> (aim: Int, used: Int)? {
+        guard let t = L.household.jarTry?[L.ym], t.cat == cat, t.aim >= 0 else { return nil }
+        let used: Int = L.monthExpenses.filter { (x: Tx) -> Bool in
+            x.cat == cat && x.billId == nil && x.debtId == nil && x.amt > 0 && x.date <= L.todayIso
+        }.count
+        return (aim: t.aim, used: used)
+    }
+
+    /// "Trying 4 times this month, 1 used".
+    static func aria(_ aim: Int, _ used: Int) -> String {
+        aim == 0 ? "Trying not to use it this month, \(used) used"
+            : "Trying \(aim == 1 ? "1 time" : "\(aim) times") this month, \(used) used"
+    }
+
+    var body: some View {
+        let over: Bool = used > aim
+        let ink: Color = over ? Tok.hot : Color.dyn(0xF3C86B, 0xA66A00)
+        Group {
+            if aim == 0 {
+                // "Not at all this month": no dots to fill, so the count says it.
+                Text(used == 0 ? "None yet" : "\(used) of 0").font(.geist(12, .medium)).foregroundStyle(ink)
+                    .lineLimit(1)
+            } else if aim <= 10 {
+                HStack(spacing: 4) {
+                    ForEach(0..<aim, id: \.self) { i in
+                        Circle()
+                            .fill(i < used ? ink : Color.clear)
+                            .overlay { Circle().strokeBorder(ink, lineWidth: 1.5) }
+                            .frame(width: 8, height: 8)
+                    }
+                }
+            } else {
+                Text("\(used) of \(aim)").font(.geist(12, .medium)).foregroundStyle(ink)
+                    .lineLimit(1)
+            }
+        }
+        .fixedSize()
+        .accessibilityHidden(true)
     }
 }
