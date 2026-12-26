@@ -138,7 +138,7 @@ struct TodayView: View {
         if L.dayIndex <= 3 {
             let key: String = MonthJarBuilder.lastFinished(household: L.household, today: L.todayIso)
             if !MonthJarSeen.isOpened(key),
-               let jar = MonthJarBuilder.build(key: key, household: L.household, tx: L.tx, today: L.todayIso) {
+               let jar = MonthJarBuilder.build(key: key, household: L.household, tx: L.tx, today: L.todayIso, billCat: L.parentsBillCat) {
                 TodayMonthJarCard(title: jar.title) {
                     router.open(.monthJar(key))
                     MonthJarSeen.mark(key)

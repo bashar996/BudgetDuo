@@ -103,6 +103,20 @@ struct Way25Panes<Trailing: View, Left: View, Right: View>: View {
     @Environment(\.halfPane) private var halfPane
     @Environment(\.railShown) private var railShown
     @Environment(\.barInset) private var barInset
+    /// The first scroll to `scrollTo` happened: coming back from a page opened over this one, or
+    /// folding and unfolding, keeps where you are.
+    @State private var started = false
+
+    // Spelled out so the private state above doesn't make the initializer private.
+    init(title: String, cap: String, scrollTo: String? = nil, @ViewBuilder trailing: () -> Trailing,
+         @ViewBuilder left: () -> Left, @ViewBuilder right: () -> Right) {
+        self.title = title
+        self.cap = cap
+        self.scrollTo = scrollTo
+        self.trailing = trailing()
+        self.left = left()
+        self.right = right()
+    }
 
     private var wide: Bool { router.isWide && !halfPane }
     private var showsBack: Bool { !router.isWide && !railShown && router.canGoBack }
@@ -170,9 +184,11 @@ struct Way25Panes<Trailing: View, Left: View, Right: View>: View {
         }
     }
 
-    /// Starts at `scrollTo` once laid out (a jump, no animation, so Reduce Motion needs nothing).
+    /// Starts at `scrollTo` once laid out, the first time only (a jump, no animation, so Reduce
+    /// Motion needs nothing).
     private func start(_ proxy: ScrollViewProxy) {
-        guard let id = scrollTo else { return }
+        guard let id = scrollTo, !started else { return }
+        started = true
         DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) }
     }
 
@@ -654,12 +670,24 @@ struct RentJarView: View {
         let name: String = DateKit.monthName(cards.month)
         let paid: Bool = cards.parentsPaid
         let amount: Double = row?.planned ?? b.bill.amt
-        let nextLine: String = b.nextIndex.map { (i: Int) -> String in
+        // The next one is the first unpaid at or after this month; one missed before this month
+        // is said plainly, never called "next".
+        let cur: Int? = b.months.firstIndex(of: cards.month)
+        let after: Int? = b.months.indices.first { (i: Int) -> Bool in !b.paid[i] && i > (cur ?? -1) }
+        let nextLine: String = after.map { (i: Int) -> String in
             " · next, cheque \(i + 1) in \(DateKit.monthName(b.months[i]))"
-        } ?? " · all 12 paid"
+        } ?? ""
+        let missed: [Int] = cur.map { (c: Int) -> [Int] in (0..<c).filter { !b.paid[$0] } } ?? []
+        var missedLine: String = ""
+        if let first = missed.first {
+            let firstName: String = DateKit.monthName(b.months[first])
+            let more: Int = missed.count - 1
+            missedLine = more == 0 ? ". \(firstName)'s cheque not paid"
+                : ". \(firstName)'s and \(more) more " + (more == 1 ? "cheque" : "cheques") + " not paid"
+        }
         let due: String = row.map { " due \(day($0.due))" } ?? ""
-        let paidSub: String = "Cheque \(n) of 12 paid" + nextLine
-        let dueSub: String = "Cheque \(n) of 12 · \(m.f(amount))" + due
+        let paidSub: String = "Cheque \(n) of 12 paid" + nextLine + missedLine
+        let dueSub: String = "Cheque \(n) of 12 · \(m.f(amount))" + due + missedLine
         let sub: String = paid ? paidSub : dueSub
         let spoken: String = "\(name)'s cheque to your parents, " + sub
         return HStack(spacing: 12) {

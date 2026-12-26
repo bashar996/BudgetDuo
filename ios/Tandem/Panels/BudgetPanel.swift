@@ -108,7 +108,8 @@ struct MacLimitEditor: View {
         _jar = State(initialValue: ledger.household.catJar?[cat] ?? "")
     }
 
-    private var row: BudgetRow? { ledger.rows.first { $0.id == cat } }
+    /// As the jars count it (`Ledger.jarRows`): your parents' cheques are their bill's.
+    private var row: BudgetRow? { ledger.jarRows.first { $0.id == cat } }
     /// Every category can be renamed, moved and deleted except the two pocket-money ones.
     private var editable: Bool { (row?.group ?? .personal) != .personal }
     private var value: Double { max(0, MacMoney.parse(limit) ?? 0) }
@@ -161,7 +162,7 @@ struct MacLimitEditor: View {
 
     private var limitBlock: some View {
         let L = ledger
-        let spent: Double = L.spentByCat[cat] ?? 0
+        let spent: Double = row?.spent ?? 0
         let carry: Double = row?.carry ?? 0
         let sign: String = carry > 0 ? "+" : ""
         let carryNote: String = abs(carry) >= 1 ? " · rolled over " + sign + L.money.f(carry) : ""
@@ -196,7 +197,7 @@ struct MacLimitEditor: View {
     }
 
     private var averageBlock: some View {
-        let avg: Double = ledger.average(of: cat)
+        let avg: Double = ledger.jarAverage(of: cat)
         return GlowButton("Use 3-month average · " + ledger.money.f(avg), kind: .outline, compact: true) {
             limit = MacMoney.field(weekly ? MacCatJar.weekly(avg, days: days) : avg)
         }
@@ -206,8 +207,8 @@ struct MacLimitEditor: View {
 
     private var moveBlock: some View {
         let L = ledger
-        let sources: [BudgetRow] = Array(L.rows.filter { $0.id != cat && $0.left > 0 }.sorted { $0.left > $1.left }.prefix(6))
-        let src: BudgetRow? = from.flatMap { id in L.rows.first { $0.id == id } }
+        let sources: [BudgetRow] = Array(L.jarRows.filter { $0.id != cat && $0.left > 0 }.sorted { $0.left > $1.left }.prefix(6))
+        let src: BudgetRow? = from.flatMap { id in L.jarRows.first { $0.id == id } }
         return VStack(alignment: .leading, spacing: 10) {
             Cap("Move money in from")
             if sources.isEmpty {
@@ -253,7 +254,7 @@ struct MacLimitEditor: View {
     // MARK: Latest
 
     @ViewBuilder private var latestBlock: some View {
-        let latest: [Tx] = Array(ledger.monthExpenses.filter { $0.cat == cat }.prefix(4))
+        let latest: [Tx] = Array(ledger.jarExpenses.filter { $0.cat == cat }.prefix(4))
         if !latest.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
                 Cap("Latest in this category").padding(.bottom, 4)

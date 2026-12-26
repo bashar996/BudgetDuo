@@ -508,7 +508,7 @@ struct ReportsJarBlock: View {
     private var wide: Bool { router.isWide && !halfPane }
 
     var body: some View {
-        let shelf: [MonthJar] = MonthJarBuilder.shelf(household: L.household, tx: L.tx, today: L.todayIso)
+        let shelf: [MonthJar] = MonthJarBuilder.shelf(household: L.household, tx: L.tx, today: L.todayIso, billCat: L.parentsBillCat)
         if let lead = shelf.last {
             let earlier: [MonthJar] = Array(shelf.dropLast().suffix(5))
             let scale: Double = MonthJarBuilder.scale(shelf)
