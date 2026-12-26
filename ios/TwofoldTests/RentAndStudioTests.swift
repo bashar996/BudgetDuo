@@ -51,15 +51,50 @@ final class RentJarTests: XCTestCase {
         XCTAssertEqual(s.toGo, 6500, accuracy: 0.001)
         XCTAssertEqual(s.behind, 0)
         XCTAssertNil(s.firstMissed)
+        XCTAssertEqual(s.status, "On track")
     }
 
     func testBehindWhenThisMonthsFirstWentByEmpty() throws {
         let s = try XCTUnwrap(RentJar.state(household(rentIn: ["2026-11": 6500]), today: today))
         XCTAssertEqual(s.behind, 1)
         XCTAssertEqual(s.firstMissed?.ym, "2026-12")
+        XCTAssertEqual(s.status, "1 month behind")
         XCTAssertEqual(s.toGo, 13_000, accuracy: 0.001)
         XCTAssertEqual(s.expectedLevel, 2.0 / 3.0, accuracy: 0.0001)
         XCTAssertEqual(s.level, 1.0 / 3.0, accuracy: 0.0001)
+    }
+
+    func testDueTodayOnTheFirstThenBehindFromTheSecond() throws {
+        // Fix28Quick: on Dec 1 with nothing in for December yet, it's due today, not behind.
+        let first = try XCTUnwrap(RentJar.state(household(rentIn: ["2026-11": 6500]), today: "2026-12-01"))
+        XCTAssertEqual(first.months.map(\.state), [.filled, .due, .coming])
+        XCTAssertEqual(first.behind, 0)
+        XCTAssertNil(first.firstMissed)
+        XCTAssertEqual(first.dueToday?.ym, "2026-12")
+        XCTAssertEqual(first.toPut?.ym, "2026-12")
+        XCTAssertEqual(first.status, "Due today")
+        // From the 2nd it's a month behind.
+        let second = try XCTUnwrap(RentJar.state(household(rentIn: ["2026-11": 6500]), today: "2026-12-02"))
+        XCTAssertEqual(second.months.map(\.state), [.filled, .missed, .coming])
+        XCTAssertEqual(second.behind, 1)
+        XCTAssertNil(second.dueToday)
+        XCTAssertEqual(second.toPut?.ym, "2026-12")
+        XCTAssertEqual(second.status, "1 month behind")
+        // Put in on the 1st: on track.
+        let filled = try XCTUnwrap(RentJar.state(household(rentIn: ["2026-11": 6500, "2026-12": 6500]), today: "2026-12-01"))
+        XCTAssertEqual(filled.status, "On track")
+        XCTAssertNil(filled.toPut)
+    }
+
+    func testAnOlderMissedMonthStillCountsOnTheFirst() throws {
+        // November went by empty; on Dec 1 December is due today and the jar is a month behind.
+        let s = try XCTUnwrap(RentJar.state(household(), today: "2026-12-01"))
+        XCTAssertEqual(s.months.map(\.state), [.missed, .due, .coming])
+        XCTAssertEqual(s.behind, 1)
+        XCTAssertEqual(s.toPut?.ym, "2026-11")
+        XCTAssertEqual(s.status, "1 month behind")
+        let two = try XCTUnwrap(RentJar.state(household(), today: "2026-12-02"))
+        XCTAssertEqual(two.status, "2 months behind")
     }
 
     func testTakenBackOutCountsAsMissed() throws {

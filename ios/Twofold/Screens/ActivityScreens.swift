@@ -11,7 +11,8 @@ import UniformTypeIdentifiers
 /// (spent, came in, how many), who to show (All, each of you, Joint), the filters (category,
 /// account, amount and the month, each a menu on its chip), the biggest entries, Import a
 /// statement and Export CSV; for an entry, what it was, who, the account, the category, whether
-/// it's shared, the same place before, then Edit, Split it and Delete. An entry card can also be
+/// it's shared, the same place before, then Edit, Make it Joint ("Paid together, nothing owed":
+/// a Joint entry is left out of settling up) and Delete. An entry card can also be
 /// touched and held for Edit and Delete (with Undo). Opened for one account (Accounts), it starts
 /// filtered to that account. Open Duo: list left, details right (the month until you pick;
 /// picking the open entry again goes back to the month). Folded and upright: the list alone;
@@ -326,7 +327,7 @@ struct ActivityView: View {
         let kind: String = t.type == .income ? "Income" : t.type == .transfer ? "Transfer" : L.categoryName(t.cat)
         let sub: String = dayTitle(t.date, L) + " · " + kind + (pending ? " · ☁️ waiting to sync" : "")
         let account: String = t.type == .transfer ? L.accountName(t.acct) + " → " + L.accountName(t.to) : L.accountName(t.acct)
-        let shared: String = t.who == .joint ? "Yes, " + L.settleUp.rule : "No"
+        let shared: String = t.who != .joint ? "No" : (t.type == .expense ? "Paid together, nothing owed" : "Yes, Joint")
         let base: [MpFact] = [MpFact(label: "Who", value: L.name(t.who)), MpFact(label: "Account", value: account),
                               MpFact(label: "Category", value: kind), MpFact(label: "Shared", value: shared)]
         let note: String = t.note ?? ""
@@ -340,31 +341,43 @@ struct ActivityView: View {
         }
         .rise(0)
         samePlaceCard(t, L).rise(1)
-        FlowRow(spacing: 8) {
-            Button("Edit") { router.edit(t) }
-                .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
-            if t.type == .expense && t.who != .joint {
-                Button("Split it") {
-                    var u = t
-                    u.who = .joint
-                    store.save(u)
+        let canJoint: Bool = t.type == .expense && t.who != .joint
+        VStack(alignment: .leading, spacing: 8) {
+            FlowRow(spacing: 8) {
+                Button("Edit") { router.edit(t) }
+                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                if canJoint {
+                    // Joint = paid together: settling up only counts what each of you paid
+                    // (`Ledger.settleUp`), so nobody owes anything for it.
+                    Button("Make it Joint") {
+                        var u = t
+                        u.who = .joint
+                        store.save(u)
+                    }
+                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                    .accessibilityHint("Paid together, nothing owed. Moves it to Joint.")
+                }
+                Button("Delete") {
+                    if onItemPage {
+                        // Its own page: the entry's gone, so back to where it was opened from (Undo
+                        // shows there).
+                        router.delete(t, store)
+                        if let r = itemRoute, router.path.last == r { withAnimation(Motion.pick(reduce)) { router.back() } }
+                    } else {
+                        withAnimation(Motion.pick(reduce, Motion.quick)) { sel = nil }
+                        router.delete(t, store)
+                    }
                 }
                 .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
-                .accessibilityHint("Makes it a shared Joint entry, split \(L.settleUp.rule)")
+                .accessibilityHint("Deletes it, with Undo for a few seconds")
             }
-            Button("Delete") {
-                if onItemPage {
-                    // Its own page: the entry's gone, so back to where it was opened from (Undo
-                    // shows there).
-                    router.delete(t, store)
-                    if let r = itemRoute, router.path.last == r { withAnimation(Motion.pick(reduce)) { router.back() } }
-                } else {
-                    withAnimation(Motion.pick(reduce, Motion.quick)) { sel = nil }
-                    router.delete(t, store)
-                }
+            if canJoint {
+                // Fix28Quick: what Make it Joint means, under the buttons (the button's hint says it
+                // for VoiceOver).
+                Text("Paid together, nothing owed").font(.geist(14)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
-            .accessibilityHint("Deletes it, with Undo for a few seconds")
         }
         .rise(2)
     }
