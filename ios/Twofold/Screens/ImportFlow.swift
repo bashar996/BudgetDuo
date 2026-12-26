@@ -38,6 +38,28 @@ final class ImportRecap {
         var left: [ImportRow]
         /// Fix28Undo: Undo took everything this import added back out.
         var takenBack = false
+        /// Fix 30: the statement's spending (every money-out line in the file, transfers and
+        /// card payments aside), for the done card's "November statement · 6,240".
+        var spent: Double = 0
+        /// Fix 30: what the import added, by category (expenses), for the done card's tiles.
+        var out: [String: Double] = [:]
+
+        /// The biggest categories it added, at most `count`, biggest first.
+        func biggest(_ count: Int = 5) -> [String] {
+            let sorted: [(key: String, value: Double)] = out.filter { $0.value > 0.005 }.sorted { a, b in
+                a.value != b.value ? a.value > b.value : a.key < b.key
+            }
+            return sorted.prefix(count).map(\.key)
+        }
+    }
+
+    /// What `entries` spend, by category (expenses only).
+    static func byCategory(_ entries: [ImportEntry]) -> [String: Double] {
+        var out: [String: Double] = [:]
+        for e in entries where e.tx.type == .expense {
+            out[e.tx.cat, default: 0] += e.tx.amt
+        }
+        return out
     }
 
     var last: Last?
@@ -247,6 +269,8 @@ struct ImportFlowView: View {
     /// After the import: plan rows that need a look (skipped duplicates and moves, missing categories).
     @State private var lookIdx: [Int] = []
     @State private var firstUndo: ImportUndo?
+    /// What was added, by category (Fix 30's tiles).
+    @State private var addedOut: [String: Double] = [:]
     @State private var added = 0
     @State private var latest = ""
     @State private var fixing: ImportBadRow?
@@ -1000,6 +1024,7 @@ struct ImportFlowView: View {
         ImportMemory.save(m, acct: acctId, shape: shape)
         router.imported(undo, store)
         firstUndo = undo
+        addedOut = ImportRecap.byCategory(entries)
         added = chosen.count
         // Activity shows the budget month of the latest line.
         latest = entries.map { $0.tx.date }.max() ?? DateKit.iso(Date())
@@ -1036,8 +1061,11 @@ struct ImportFlowView: View {
             left += bad.compactMap { $0.fixed }.filter { $0.kind == .expense && $0.cat == nil }
         }
         let dupes = plan.filter { $0.isDuplicate && !$0.on }.count
+        let lines: [ImportRow] = plan + bad.compactMap { $0.fixed }
+        let spent: Double = lines.filter { $0.kind == .expense }.reduce(0) { $0 + abs($1.row.amount) }
         ImportRecap.shared.last = ImportRecap.Last(acctId: acctId, month: month, rows: plan.count + bad.count,
-                                                   added: undo.count, dupes: dupes, undo: undo, left: left)
+                                                   added: undo.count, dupes: dupes, undo: undo, left: left,
+                                                   spent: spent, out: addedOut)
     }
 
     // MARK: Part of a file worked
@@ -1215,6 +1243,7 @@ struct ImportFlowView: View {
         let merged = ImportUndo(txIds: (firstUndo?.txIds ?? []) + u.txIds, bills: (firstUndo?.bills ?? []) + u.bills)
         router.imported(merged, store)
         firstUndo = merged
+        addedOut.merge(ImportRecap.byCategory(entries), uniquingKeysWith: +)
         added += chosen.count
         let newest = entries.map { $0.tx.date }.max() ?? ""
         if newest > latest { latest = newest }

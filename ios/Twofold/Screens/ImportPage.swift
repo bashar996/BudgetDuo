@@ -8,7 +8,11 @@ import UniformTypeIdentifiers
 /// Auto-sort / Skip duplicates switches, then Add (dimmed until each line has a category) or
 /// See in Activity; for a line, its amount and the categories to pick from. After an import the
 /// page stays on its result, with the shared Undo bar (Fix28Undo, `Router.imported`) until the
-/// page closes; Undo leaves it saying "Taken back out".
+/// page closes; Undo leaves it saying "Taken back out". The result (fix 30): "42" at 120pt,
+/// "entries added", tiles for the five biggest categories it added, then a card with the
+/// statement and its spending and the lines Already logged; upright and folded it takes the
+/// list's place (the statement's row opens its details), on the open Duo it heads the details.
+/// A line's "Which category?" offers the three best guesses first (`guesses`), then All.
 /// A file can be dropped anywhere on the list. Picking a file opens the import full screen
 /// (`ImportFlowView`): which account (unless Activity was showing one), the PDF password, the
 /// column check and the review.
@@ -161,7 +165,22 @@ struct ImportPage: View {
     private func listPane(_ L: Ledger, _ last: ImportRecap.Last?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             siblingChips.padding(.bottom, 12)
-            if let last {
+            if let last, last.left.isEmpty, !wide {
+                // Fix28Undo (upright): what came in, the statement, and its details a tap away.
+                doneCard(L, last).rise(0)
+                statementCard(L, last, opens: true).padding(.top, 10).rise(1)
+                FlowRow(spacing: 8) {
+                    if !last.takenBack {
+                        Button("See in Activity") { backToActivity(last.acctId) }
+                            .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                    }
+                    Button("+ Choose another file") { picking = true }
+                        .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
+                        .accessibilityHint("Adds entries from a bank statement: CSV, Excel or PDF")
+                }
+                .padding(.top, 14)
+                .rise(2)
+            } else if let last {
                 let missing = last.left.filter { $0.cat == nil }.count
                 let big: String = last.takenBack ? "0 added" : missing > 0 ? "\(missing) to check"
                     : last.left.isEmpty ? "\(last.added) added" : "\(last.left.count) ready"
@@ -281,6 +300,18 @@ struct ImportPage: View {
 
     @ViewBuilder
     private func statementDetail(_ L: Ledger, _ last: ImportRecap.Last) -> some View {
+        if last.left.isEmpty {
+            doneCard(L, last).rise(0)
+            statementCard(L, last, opens: false).rise(1)
+        } else {
+            statementHead(L, last).rise(0)
+        }
+        switchesCard.rise(2)
+        statementButtons(last).rise(3)
+    }
+
+    /// While lines wait for a category: the statement, "2 to check" and what was sorted.
+    private func statementHead(_ L: Ledger, _ last: ImportRecap.Last) -> some View {
         let missing = last.left.filter { $0.cat == nil }.count
         let ready = missing == 0
         let rowsWord = last.rows == 1 ? "entry" : "entries"
@@ -288,15 +319,19 @@ struct ImportPage: View {
             : last.left.isEmpty ? "\(last.added) added" : "\(last.left.count) \(last.left.count == 1 ? "entry" : "entries")"
         let bigCap: String = last.takenBack ? "Taken back out"
             : !ready ? "Almost ready" : last.left.isEmpty ? "Added to Activity" : "Ready to add"
-        MpHeadCard(icon: "📥", title: "\(importAccountLabel(last.acctId, L.accounts)) statement",
+        return MpHeadCard(icon: "📥", title: "\(importAccountLabel(last.acctId, L.accounts)) statement",
                    sub: "\(DateKit.monthName(last.month)), \(last.rows) \(rowsWord) found",
                    bigCap: bigCap,
                    big: big, bigColor: ready && !last.takenBack ? Tok.cap : Tok.text,
                    facts: [MpFact(label: "Sorted on its own", value: "\(last.takenBack ? 0 : last.added)"),
                            MpFact(label: "Skipped as duplicates", value: "\(last.dupes)")])
-            .rise(0)
-        switchesCard.rise(1)
-        FlowRow(spacing: 8) {
+    }
+
+    /// Add (dimmed until each line has a category), See in Activity, or, once taken back out,
+    /// Choose another file.
+    private func statementButtons(_ last: ImportRecap.Last) -> some View {
+        let missing = last.left.filter { $0.cat == nil }.count
+        return FlowRow(spacing: 8) {
             if last.takenBack {
                 // Fix28Undo: nothing of it is in Activity any more; another file starts again.
                 Button("Choose another file") { picking = true }
@@ -315,7 +350,73 @@ struct ImportPage: View {
                     .accessibilityAddTraits(missing > 0 ? .isStaticText : [])
             }
         }
-        .rise(2)
+    }
+
+    // MARK: Done (Fix28Undo)
+
+    /// "42" (120pt), "entries added" and tiles for the five biggest categories it added (54pt,
+    /// 18 corners); after Undo "0" and "Taken back out", the tiles faded.
+    private func doneCard(_ L: Ledger, _ last: ImportRecap.Last) -> some View {
+        let n: Int = last.takenBack ? 0 : last.added
+        let words: String = last.takenBack ? "Taken back out" : (n == 1 ? "entry added" : "entries added")
+        let cats: [String] = last.biggest(5)
+        let names: String = cats.map { (c: String) -> String in L.categoryName(c) }.joined(separator: ", ")
+        return VStack(spacing: 0) {
+            Text("\(n)")
+                .font(.geist(120, .semibold))
+                .tracking(em: -0.06, size: 120)
+                .foregroundStyle(Tok.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+                .padding(.vertical, -10)
+                .contentTransition(.numericText())
+            Text(words)
+                .font(.geist(16))
+                .foregroundStyle(Tok.sub)
+                .multilineTextAlignment(.center)
+                .padding(.top, 14)
+            if !cats.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(cats, id: \.self) { (c: String) in
+                        ImpCatTile(emoji: Catalog.emoji(c))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .opacity(last.takenBack ? 0.4 : 1)
+                .padding(.top, 20)
+                .padding(.bottom, 8)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(last.takenBack ? "Was in " + names : "Mostly " + names)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .glassCard(vertical: 32, horizontal: 24)
+        .accessibilityElement(children: .combine)
+        .animation(Motion.pick(reduce, Motion.spring), value: last.takenBack)
+    }
+
+    /// The statement and its spending, then the lines left out as already logged (".jl" rows,
+    /// 58 high, 38pt tiles). From the list, the statement's row opens its details.
+    private func statementCard(_ L: Ledger, _ last: ImportRecap.Last, opens: Bool) -> some View {
+        let title: String = "\(DateKit.monthName(last.month)) statement"
+        let account: String = importAccountLabel(last.acctId, L.accounts)
+        let total: String = L.money.num(last.spent)
+        let dupes: Int = last.dupes
+        let statement = ImpDoneRow(icon: "📄", tint: 0xBDEFD9, title: title, sub: account, value: total,
+                                   label: "\(title), \(account), \(L.money.f(last.spent)) spent")
+        return VStack(spacing: 0) {
+            if opens {
+                Button { pick(nil) } label: { statement }
+                    .buttonStyle(PressStyle(scale: 0.98))
+                    .accessibilityHint("Shows the statement's details")
+            } else {
+                statement
+            }
+            Rectangle().fill(Tok.stroke).frame(height: 1).accessibilityHidden(true)
+            ImpDoneRow(icon: "👯", tint: 0xF3E9C6, title: "Already logged", sub: "Left out", value: "\(dupes)",
+                       label: "Already logged: \(dupes) left out as duplicates")
+        }
+        .glassCard(vertical: 6, horizontal: 18)
     }
 
     /// One waiting line: its amount, and the categories to pick from (lit once picked).
@@ -326,22 +427,71 @@ struct ImportPage: View {
                    sub: date + importAccountLabel(last.acctId, L.accounts),
                    bigCap: "Amount", big: L.money.f(abs(r.row.amount)))
             .rise(0)
+        let best: [String] = guesses(L, r)
         VStack(alignment: .leading, spacing: 0) {
             Cap("Which category?")
+            if !best.isEmpty {
+                Text("Best guesses").font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 12)
+                FlowRow(spacing: 8) {
+                    ForEach(best, id: \.self) { (c: String) in
+                        Chip(Catalog.emoji(c) + " " + L.categoryName(c), on: r.cat == c) { setLeft(k, c) }
+                    }
+                }
+                .padding(.top, 8)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Best guesses for \(r.name)")
+                Text("All").font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 16)
+            }
             FlowRow(spacing: 8) {
                 ForEach(L.rows) { c in
                     Chip(c.name, on: r.cat == c.id, compact: true) { setLeft(k, c.id) }
                 }
                 Chip("Other", on: r.cat == "other", compact: true) { setLeft(k, "other") }
             }
-            .padding(.top, 12)
+            .padding(.top, best.isEmpty ? 12 : 8)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("Category for \(r.name)")
+            .accessibilityLabel(best.isEmpty ? "Category for \(r.name)" : "All categories for \(r.name)")
             Text(r.cat == nil ? "Pick one and Twofold learns it." : "Next time, Twofold sorts this one on its own.")
                 .font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 10)
         }
         .glassCard()
         .rise(1)
+    }
+
+    /// "Which category?": the three best guesses for a line, from the rules Twofold already has:
+    /// Log spending's place match (an earlier spend of the same name, or a Just in rule), the
+    /// import's own history and keyword rules, and the well-known names; then, to make three, the
+    /// categories used most. Only categories the household has.
+    private func guesses(_ L: Ledger, _ r: ImportRow) -> [String] {
+        let ids: [String] = L.rows.map(\.id)
+        let catIds: Set<String> = Set(ids)
+        let has: (String) -> Bool = { (c: String) -> Bool in catIds.contains(c) }
+        var out: [String] = []
+        func add(_ c: String?) {
+            guard let c, has(c), !out.contains(c), out.count < 3 else { return }
+            out.append(c)
+        }
+        let place: PlaceHit? = PlaceMatch.find(r.name, in: L.tx, rules: L.household.autoCats, jars: catIds, accounts: [])
+        add(place?.cat)
+        let history: [String: String] = StmtCategory.historyIndex(L.tx, has: has)
+        add(StmtCategory.suggest(raw: r.row.desc, name: r.name, history: history, has: has)?.cat)
+        add(AutoLog.guess(r.name))
+        add(AutoLog.guess(r.row.desc))
+        guard out.count < 3 else { return out }
+        var counts: [String: Int] = [:]
+        for t in L.tx where t.type == .expense && has(t.cat) {
+            counts[t.cat, default: 0] += 1
+        }
+        let rank: [String: Int] = Dictionary(ids.enumerated().map { (p: (offset: Int, element: String)) -> (String, Int) in (p.element, p.offset) },
+                                             uniquingKeysWith: { (a: Int, _: Int) -> Int in a })
+        let used: [String] = ids.filter { (c: String) -> Bool in (counts[c] ?? 0) > 0 }.sorted { (a: String, b: String) -> Bool in
+            let ca: Int = counts[a] ?? 0
+            let cb: Int = counts[b] ?? 0
+            if ca != cb { return ca > cb }
+            return (rank[a] ?? 0) < (rank[b] ?? 0)
+        }
+        for c in used { add(c) }
+        return out
     }
 
     /// Before any import: what Import does, the switches, and Choose a statement.
@@ -387,6 +537,7 @@ struct ImportPage: View {
         router.imported(merged, store)
         last.undo = merged
         last.added += entries.count
+        last.out.merge(ImportRecap.byCategory(entries), uniquingKeysWith: +)
         last.left = []
         sel = nil
         withAnimation(Motion.spring) { recap.last = last }
@@ -514,5 +665,65 @@ private struct ImpDashedCard: View {
                 .stroke(lit ? Tok.cap : Tok.cardBorder, style: StrokeStyle(lineWidth: lit ? 1.5 : 1, dash: [3, 3]))
         }
         .animation(.easeOut(duration: 0.2), value: lit)
+    }
+}
+
+/// A tile on the done card (".fly i"): the category's emoji at 26pt on soft glass, 54pt square
+/// with 18 corners, smaller when five don't fit the card.
+private struct ImpCatTile: View {
+    var emoji: String
+
+    var body: some View {
+        Text(emoji)
+            .font(.system(size: 26))
+            .frame(maxWidth: 54, maxHeight: 54)
+            .aspectRatio(1, contentMode: .fit)
+            .background {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06))
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Tok.stroke, lineWidth: 1)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// A row on the done card's statement card (".jl"): a 38pt tile (13 corners, its own soft
+/// colour) with the emoji at 19pt, the 15pt 500 name over a 12pt note, the 15pt 500 figure on
+/// the right; at least 58 high.
+private struct ImpDoneRow: View {
+    var icon: String
+    var tint: UInt32
+    var title: String
+    var sub: String
+    var value: String
+    var label: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(icon)
+                .font(.system(size: 19))
+                .frame(width: 38, height: 38)
+                .background {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color(hex: tint))
+                }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                Text(sub).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(value)
+                .font(.geist(15, .medium))
+                .foregroundStyle(Tok.text)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .frame(minHeight: 58)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
     }
 }
