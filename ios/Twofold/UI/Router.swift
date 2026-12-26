@@ -72,6 +72,19 @@ enum Route: Hashable {
     /// Settings › Automatic logging (Set26*): the Shortcuts automations, step by step, for the
     /// iPhone's iOS version. Back returns to Settings.
     case autoLog
+    /// Folded and upright: one item from a list-and-details page on its own page (the open Duo
+    /// shows it beside the list instead), so Back returns to the list where it was: the rail's
+    /// Back when folded, beside the title upright. "" is the page's overview card.
+    /// Settings: a setting ("look", "names"…).
+    case settingsItem(String)
+    /// Activity: an entry by id, or the month (nil), with the account and month the list showed.
+    case activityItem(account: String?, month: String, tx: String?)
+    /// Us two: a card ("settle", "rule"…).
+    case usItem(String)
+    /// Goals: a goal by id.
+    case goalItem(String)
+    /// Import a statement: a waiting line by its place in the list, or the statement (-1).
+    case importItem(Int)
 
     /// The page's title.
     var title: String {
@@ -105,6 +118,12 @@ enum Route: Hashable {
         case .loan: return "Loan"
         case .pots: return "Goals"
         case .worth: return "Net worth"
+        // An item's page is named after its list (what Back from a page opened on it says).
+        case .settingsItem: return "Settings"
+        case .activityItem: return "Activity"
+        case .usItem: return "Us two"
+        case .goalItem: return "Goals"
+        case .importItem: return "Import a statement"
         }
     }
 
@@ -117,6 +136,7 @@ enum Route: Hashable {
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
         case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .payday, .reminders, .justIn, .autoLog: return nil
         case .waitList: return nil
+        case .settingsItem, .activityItem, .usItem, .goalItem, .importItem: return nil
         }
     }
 

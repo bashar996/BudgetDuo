@@ -7,15 +7,22 @@ import UniformTypeIdentifiers
 /// Settings as the list-and-details page (Duo5SplitSettings, Fold5Split, Up5Split). The list:
 /// who's signed in, then Looks (look and accent, budget style), Money (month start, split,
 /// currency, cash cushion), Together (invite code, names, first-time setup) and This phone
-/// (Automatic logging, sign out, leave this budget). The details: for the summary, who and the currency with the
-/// Roll over and Coach tips switches; for each item its value and the chips, stepper, editor or
-/// buttons that change it. Look and accent are this phone's; the rest is shared. Shown as a
-/// sheet (`showBack == false`) it lays out in one column with no sibling chips, and links close
-/// it first.
+/// (Reminders and Automatic logging, each its own page; sign out, leave this budget). The
+/// details: for the summary, who and the currency with the Roll over and Coach tips switches;
+/// for each item its value and the chips, stepper, editor or buttons that change it. Look and
+/// accent are this phone's; the rest is shared. Open Duo: list left, details right (the summary
+/// until you pick; picking the open item again goes back to the summary). Folded and upright:
+/// the list alone; picking an item (or the "Signed in as" card) opens its details as their own
+/// page (`Route.settingsItem`, `ItemPage`), so there's one Back to the list: the rail's when
+/// folded, beside the title upright. Shown as a sheet (`showBack == false`) it can't push pages,
+/// so it lays out in one column with the details under the list (picking scrolls down to them),
+/// with no sibling chips, and links close it first.
 @MainActor
 struct SettingsView: View {
     /// False when shown as a sheet (the `.settings` form): no sibling chips, and links close it first.
     var showBack = true
+    /// `Route.settingsItem`: this setting on its own page (folded and upright); "" is the summary.
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Session.self) private var session
     @Environment(Router.self) private var router
@@ -28,28 +35,45 @@ struct SettingsView: View {
     @State private var confirmLeave = false
     @State private var copied = false
     @State private var sel: SetItem?
+    /// As a sheet: moves on with each pick, to scroll down to the details.
     @State private var jump = 0
     /// Moves on each time Settings shows, so the Reminders line reads this phone's switches again.
     @State private var remindersTick = 0
 
+    init(showBack: Bool = true, item: String? = nil) {
+        self.showBack = showBack
+        self.item = item
+        _sel = State(initialValue: item.flatMap { SetItem(rawValue: $0) })
+    }
+
     private var wide: Bool { router.isWide && !halfPane && showBack }
+    /// Folded and upright (not the sheet): picking opens the item's own page.
+    private var pushes: Bool { showBack && !wide }
 
     var body: some View {
         Group {
             if let L = store.ledger() {
-                ScrollViewReader { proxy in
-                    SplitPage(title: "Settings", cap: "More", route: showBack ? Route.settings : nil,
-                              note: "Names, currency, Night or Paper", spacing: 0) {
-                        listPane(L)
-                    } detail: {
-                        detailPane(L)
+                if item != nil && pushes {
+                    ItemPage(cap: "Settings", title: sel?.title ?? "Overview", spacing: 12) {
+                        detailContent(L)
                     }
-                    .onChange(of: jump) { _, _ in
-                        withAnimation(Motion.pick(reduce)) { proxy.scrollTo(MpAnchor.detail, anchor: .top) }
+                } else {
+                    ScrollViewReader { proxy in
+                        SplitPage(title: "Settings", cap: "More", route: showBack ? Route.settings : nil,
+                                  note: "Names, currency, Night or Paper", spacing: 0) {
+                            listPane(L)
+                        } detail: {
+                            // Folded and upright the details are their own page; open Duo and the
+                            // sheet show them here.
+                            if !pushes { detailPane(L) }
+                        }
+                        .onChange(of: jump) { _, _ in
+                            withAnimation(Motion.pick(reduce)) { proxy.scrollTo(MpAnchor.detail, anchor: .top) }
+                        }
                     }
+                    // As a sheet: one column, whatever the width.
+                    .environment(\.halfPane, showBack ? halfPane : true)
                 }
-                // As a sheet: one column, whatever the width.
-                .environment(\.halfPane, showBack ? halfPane : true)
             }
         }
         .confirmationDialog("Leave this budget on this phone?", isPresented: $confirmLeave, titleVisibility: .visible) {
@@ -64,6 +88,11 @@ struct SettingsView: View {
     }
 
     private func pick(_ item: SetItem?) {
+        if pushes {
+            // Folded and upright: the item's own page (it loads the names itself when it shows).
+            withAnimation(Motion.pick(reduce)) { router.open(.settingsItem(item?.rawValue ?? "")) }
+            return
+        }
         withAnimation(Motion.pick(reduce, Motion.quick)) {
             sel = (item != nil && sel == item) ? nil : item
         }
@@ -89,20 +118,20 @@ struct SettingsView: View {
         let partner: String = store.me == .b ? h.nameA : h.nameB
         let note: String = store.partnerJoined ? "Shared with \(partner) · \(syncWord)" : "Waiting for \(partner) to join"
         return VStack(alignment: .leading, spacing: 0) {
-            MpOverviewCard(cap: "Signed in as", big: L.name(store.me), note: note, selected: sel == nil) { pick(nil) }
+            MpOverviewCard(cap: "Signed in as", big: L.name(store.me), note: note, selected: !pushes && sel == nil) { pick(nil) }
                 .rise(0)
             MpGroupHead(title: "Looks")
-            item(.look, "🌗", "Look", Look.shared.mode.title + " · " + Look.shared.accent.title, 1)
-            item(.style, "🧮", "Budget style", h.budgetStyle ?? "Zero-based", 2)
+            row(.look, "🌗", "Look", Look.shared.mode.title + " · " + Look.shared.accent.title, 1)
+            row(.style, "🧮", "Budget style", h.budgetStyle ?? "Zero-based", 2)
             MpGroupHead(title: "Money")
-            item(.month, "📆", "Month starts on", setOrdinal(Period.clamp(h.cycleStart)), 3)
-            item(.split, "➗", "Split", splitLabel(h), 4)
-            item(.currency, "💱", "Currency", h.currency, 5)
-            item(.cushion, "🛟", "Cash cushion", Money(currency: h.currency).f(h.cushion ?? 5000), 5)
+            row(.month, "📆", "Month starts on", setOrdinal(Period.clamp(h.cycleStart)), 3)
+            row(.split, "➗", "Split", splitLabel(h), 4)
+            row(.currency, "💱", "Currency", h.currency, 5)
+            row(.cushion, "🛟", "Cash cushion", Money(currency: h.currency).f(h.cushion ?? 5000), 5)
             MpGroupHead(title: "Together")
-            item(.invite, "🔗", "Invite code", store.householdId, 5)
-            item(.names, "👥", "Names", "\(h.nameA) and \(h.nameB)", 5)
-            item(.setup, "🧭", "First-time setup", "\(done) of \(steps.count) done", 5)
+            row(.invite, "🔗", "Invite code", store.householdId, 5)
+            row(.names, "👥", "Names", "\(h.nameA) and \(h.nameB)", 5)
+            row(.setup, "🧭", "First-time setup", "\(done) of \(steps.count) done", 5)
             MpGroupHead(title: "This phone")
             MpItemCard(icon: "🔔", title: "Reminders", sub: remindersNote) { openReminders() }
                 .accessibilityHint("Opens Reminders")
@@ -110,16 +139,17 @@ struct SettingsView: View {
             MpItemCard(icon: "⚡", title: "Automatic logging", sub: "Step by step, for bank texts and Apple Pay") { openAutoLog() }
                 .accessibilityHint("Opens the steps to log payments from bank texts and Apple Pay")
                 .rise(5)
-            item(.signOut, "🚪", "Sign out", "Your budget stays as it is", 5)
-            item(.leave, "👋", "Leave this budget", "Asks first. Nothing is deleted.", 5)
+            row(.signOut, "🚪", "Sign out", "Your budget stays as it is", 5)
+            row(.leave, "👋", "Leave this budget", "Asks first. Nothing is deleted.", 5)
             Text("The same settings show on iPad and on Tandem for desktop.")
                 .font(.geist(12)).foregroundStyle(Tok.sub).padding(.horizontal, 4).padding(.top, 4)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func item(_ id: SetItem, _ icon: String, _ title: String, _ sub: String, _ k: Int) -> some View {
-        MpItemCard(icon: icon, title: title, sub: sub, selected: sel == id) { pick(id) }
+    private func row(_ id: SetItem, _ icon: String, _ title: String, _ sub: String, _ k: Int) -> some View {
+        // Folded and upright nothing stays picked: each item opens its own page.
+        MpItemCard(icon: icon, title: title, sub: sub, selected: !pushes && sel == id) { pick(id) }
             .rise(k)
     }
 
@@ -147,27 +177,35 @@ struct SettingsView: View {
 
     // MARK: Details
 
+    /// Open Duo: the right pane. As a sheet: under the list, with its own small title.
     private func detailPane(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if !wide {
                 MpDetailTitle(cap: "Settings", title: sel?.title ?? "Overview")
             }
-            switch sel {
-            case .none: overviewDetail(L)
-            case .look?: lookDetail
-            case .style?: styleDetail(L)
-            case .month?: monthDetail(L)
-            case .split?: splitDetail(L)
-            case .currency?: currencyDetail(L)
-            case .cushion?: cushionDetail(L)
-            case .invite?: inviteDetail(L)
-            case .names?: namesDetail(L)
-            case .setup?: setupDetail(L)
-            case .signOut?: signOutDetail
-            case .leave?: leaveDetail
-            }
+            detailContent(L)
         }
         .id(MpAnchor.detail)
+    }
+
+    /// The picked item's details (the summary when nothing's picked): the right pane, the
+    /// sheet's details and, folded and upright, the item's own page.
+    @ViewBuilder
+    private func detailContent(_ L: Ledger) -> some View {
+        switch sel {
+        case .none: overviewDetail(L)
+        case .look?: lookDetail
+        case .style?: styleDetail(L)
+        case .month?: monthDetail(L)
+        case .split?: splitDetail(L)
+        case .currency?: currencyDetail(L)
+        case .cushion?: cushionDetail(L)
+        case .invite?: inviteDetail(L)
+        case .names?: namesDetail(L)
+        case .setup?: setupDetail(L)
+        case .signOut?: signOutDetail
+        case .leave?: leaveDetail
+        }
     }
 
     @ViewBuilder
@@ -476,10 +514,19 @@ struct SettingsView: View {
         }
     }
 
-    /// Us two holds the split and the invite code with Copy and Share.
+    /// Us two holds the split and the invite code with Copy and Share. It takes Settings' place
+    /// (Back returns to where Settings was opened from); from the Split item's own page it
+    /// replaces both the item and Settings under it, as from the list-and-details page.
     private func goUsTwo() {
         if showBack {
-            router.swap(.us)
+            if let item, router.path.last == Route.settingsItem(item) {
+                var p = router.path
+                p.removeLast()
+                if p.last == Route.settings { p[p.count - 1] = .us } else { p.append(.us) }
+                router.path = p
+            } else {
+                router.swap(.us)
+            }
         } else {
             dismiss()
             router.go(.more, .us)
@@ -487,8 +534,8 @@ struct SettingsView: View {
     }
 }
 
-/// The items in Settings' list.
-private enum SetItem: Hashable {
+/// The items in Settings' list. The raw value names the item in `Route.settingsItem`.
+private enum SetItem: String, Hashable {
     case look, style, month, split, currency, cushion, invite, names, setup, signOut, leave
 
     var title: String {

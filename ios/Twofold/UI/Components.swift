@@ -334,6 +334,67 @@ struct BalancedColumns: Layout {
     }
 }
 
+/// Folded and upright: one item of a list-and-details page on its own page (Settings, Activity,
+/// Us two, Goals, Import a statement; Debts has its own). Upright, Back (the 50pt nav-glass
+/// circle, 12 before the title) sits beside the caption, which names where Back goes, over the
+/// item's name (24pt semibold); folded, Back is the rail's (one Back per screen). The same
+/// padding as the list (18 top; 16 left and 8 before the folded rail, else 18; 24 below with
+/// the rail, else 20). The open Duo never shows it (the item is in the right pane there).
+@MainActor
+struct ItemPage<Content: View>: View {
+    /// Where Back goes ("Settings").
+    var cap: String
+    /// What's open.
+    var title: String
+    var spacing: CGFloat = 0
+    @ViewBuilder var content: Content
+    @Environment(Router.self) private var router
+    @Environment(\.barInset) private var barInset
+    @Environment(\.railShown) private var railShown
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .center, spacing: 12) {
+                    if !railShown && router.canGoBack {
+                        Button { withAnimation(Motion.pick(reduce)) { router.back() } } label: {
+                            LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
+                                .foregroundStyle(Tok.text)
+                                .frame(width: 50, height: 50)
+                                .navGlass(radius: 25)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(PressStyle(scale: 0.94))
+                        .accessibilityLabel("Back")
+                        .accessibilityHint("Back to \(cap)")
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Cap(cap)
+                        Text(title).font(.geist(24, .semibold)).tracking(em: -0.02, size: 24)
+                            .foregroundStyle(Tok.text)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 14)
+                VStack(alignment: .leading, spacing: spacing) { content }
+            }
+            .padding(.top, 18)
+            .padding(.leading, railShown ? 16 : 18)
+            .padding(.trailing, railShown ? 8 : 18)
+            .padding(.bottom, (railShown ? 24 : 20) + barInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .pageBackground()
+        .foregroundStyle(Tok.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
 /// The list-and-details pages (Duo5Split*: Accounts, Debts and every More page).
 /// Open Duo: the header (caption, title, a short note on the right, the sibling chips) stays put;
 /// under it the list fills the left half up to the hinge and the details fill the rest, and each

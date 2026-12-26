@@ -211,7 +211,11 @@ struct SettleView: View {
     /// Back to Us two when that's where this page was opened from, else opens it.
     private func openUsTwo() {
         let p = router.path
-        if p.count >= 2, p[p.count - 2] == .us {
+        // Us two's list, or its Settle up page (folded and upright).
+        let below: Route? = p.count >= 2 ? p[p.count - 2] : nil
+        var fromUs: Bool = below == .us
+        if case .usItem? = below { fromUs = true }
+        if fromUs {
             router.back()
         } else {
             router.open(.us)
