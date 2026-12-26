@@ -81,7 +81,7 @@ final class SafeTodayTests: XCTestCase {
         XCTAssertEqual(s.today, 60, accuracy: 0.001)
         XCTAssertEqual(s.left, 306, accuracy: 0.001)
         XCTAssertEqual(s.state, .left)
-        // Month: groceries 3,100 − 994, kids 0 − 18. Spent: everything this month.
+        // Month: groceries 3,100 − 994, kids 0 − 18. Spent: what those jars spent.
         XCTAssertEqual(s.monthLeft, 2088, accuracy: 0.001)
         XCTAssertEqual(s.monthSpent, 1012, accuracy: 0.001)
     }
@@ -129,6 +129,29 @@ final class SafeTodayTests: XCTestCase {
         let L = ledger(budgets: ["housing": 7500, "groceries": 3000], tx: [])
         XCTAssertEqual(SpendingJars.rows(L).map(\.id), ["groceries"])
         XCTAssertEqual(SpendingJars.total(L), 3000, accuracy: 0.001)
+    }
+
+    /// Fix 13: Spent counts the same spending jars as Month (and Budget's top card), so
+    /// Month + Spent is the jars' limit. Rent (a bill category) and pocket money stay out.
+    func testSpentComesFromTheSameJarsAsMonth() throws {
+        let rent = Tx(id: "rent", date: "2026-12-01", name: "Rent", cat: "housing", amt: 7500, who: .joint, type: .expense, acct: "cur")
+        let pocket = Tx(id: "pocket", date: "2026-12-05", name: "Book", cat: "allowA", amt: 120, who: .a, type: .expense, acct: "cur")
+        let mine = Tx(id: "mine", date: "2026-12-09", name: "Lunch", cat: "groceries", amt: 50, who: .a, type: .expense, acct: "cur")
+        let L = ledger(budgets: ["housing": 7500, "groceries": 3100, "allowA": 500],
+                       tx: boardWeek + [rent, pocket, mine])
+        let s = try XCTUnwrap(SafeToday.compute(L, carry: .spread))
+        // Groceries 994 + 50, kids 18: 1,062. Not the 7,500 rent, not the 120 of pocket money.
+        XCTAssertEqual(s.monthSpent, 1062, accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.spent(L), 1062, accuracy: 0.001)
+        XCTAssertEqual(s.monthLeft + s.monthSpent, SpendingJars.total(L), accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.left(L) + SpendingJars.spent(L), SpendingJars.total(L), accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.total(L), 3100, accuracy: 0.001)
+        // The month card's three blocks add up to Spent.
+        XCTAssertEqual(SpendingJars.spent(L, by: .a), 50, accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.spent(L, by: .b), 0, accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.spent(L, by: .joint), 1012, accuracy: 0.001)
+        let blocks: Double = Who.allCases.reduce(0) { $0 + SpendingJars.spent(L, by: $1) }
+        XCTAssertEqual(blocks, SpendingJars.spent(L), accuracy: 0.001)
     }
 
     // MARK: Dates
