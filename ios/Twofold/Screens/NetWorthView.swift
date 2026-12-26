@@ -10,9 +10,15 @@ import SwiftUI
 /// investments with their gains, Update values and Add investment; an asset with Update value
 /// and Edit; what you owe with the debt-free date and the way to Debts.
 /// Open Duo: a tap shows the item on the right (tap it again for the overview). Folded and
-/// upright (Fold5Split): a tap opens the details in place of the list, with Back to the list.
+/// upright (Fold5Split): a tap opens the details as their own page (`Route.worthItem`, "" for
+/// the overview; "Net worth" above its name), so there's one Back: the rail's when folded,
+/// beside the title upright. If what it shows goes away (an asset deleted, a group emptied) the
+/// page goes back to Net worth; unfolded to the open Duo, it shows the two panes with it picked.
 @MainActor
 struct NetWorthView: View {
+    /// `Route.worthItem`: this item's details on their own page (folded and upright); "" is
+    /// the overview. nil: the list.
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.halfPane) private var halfPane
@@ -20,30 +26,57 @@ struct NetWorthView: View {
     /// What the details show: "cash", "save", "invest", "asset-<id>", "owe"; nil = the overview.
     @State private var selected: String?
     @State private var range: MSRange = .six
-    /// Folded and upright: the details are open in place of the list.
-    @State private var narrowOpen = false
+
+    init(item: String? = nil) {
+        self.item = item
+        _selected = State(initialValue: (item?.isEmpty ?? true) ? nil : item)
+    }
 
     private var wide: Bool { router.isWide && !halfPane }
 
     var body: some View {
         if let L = store.ledger() {
             let hist = history(L)
-            if !wide && narrowOpen {
-                MSNarrowDetail(cap: "Net worth", line: detailLine(L), back: { closeDetail() }) {
-                    details(L, hist)
+            // This item's page while it's gone (folded or upright): go back to Net worth.
+            let gone: Bool = !wide && !itemExists(L)
+            // A ZStack (not a Group) so the modifiers below sit on one view that stays put when
+            // the page switches between the item's page and the panes (folding, unfolding).
+            ZStack {
+                if item != nil && !wide && !gone {
+                    ItemPage(cap: "Net worth", title: detailLine(L)) {
+                        details(L, hist)
+                    }
+                } else {
+                    SplitPage(title: "Net worth", cap: "Savings", route: .worth, note: "Assets, investments, gains", spacing: 0) {
+                        list(L, hist)
+                    } detail: {
+                        if wide { details(L, hist) }
+                    }
                 }
-                .transition(.opacity)
-            } else {
-                SplitPage(title: "Net worth", cap: "Savings", route: .worth, note: "Assets, investments, gains", spacing: 0) {
-                    list(L, hist)
-                } detail: {
-                    if wide { details(L, hist) }
-                }
+            }
+            .onAppear { if gone { leaveItem() } }
+            .onChange(of: gone) { _, now in
+                if now { leaveItem() }
             }
         }
     }
 
-    /// Folded: what the details show, under the page's caption.
+    /// What this page shows still exists (always true on the list; the overview while there's
+    /// anything to add up).
+    private func itemExists(_ L: Ledger) -> Bool {
+        guard item != nil else { return true }
+        if isEmpty(L) { return false }
+        guard let id = selected else { return true }
+        if id == "owe" { return hasOwe(L) }
+        return ownItems(L).contains { $0.id == id }
+    }
+
+    /// Off this item's page, once (only when it's the page on top).
+    private func leaveItem() {
+        if let item, router.path.last == Route.worthItem(item) { router.back() }
+    }
+
+    /// Folded and upright: the item's page title.
     private func detailLine(_ L: Ledger) -> String {
         if selected == "owe" && hasOwe(L) { return "Loans and cards" }
         return selected.flatMap { id in ownItems(L).first { $0.id == id }?.title } ?? "Overview"
@@ -66,7 +99,7 @@ struct NetWorthView: View {
         } else {
             let own: [NWItem] = ownItems(L)
             MSOverviewCard(cap: "Net worth today", big: L.money.f(L.netWorth), note: sinceText(hist, L.money),
-                           noteColor: hist.change < -0.5 ? Tok.hot : Tok.cap, on: selected == nil) {
+                           noteColor: hist.change < -0.5 ? Tok.hot : Tok.cap, on: wide && selected == nil) {
                 pick(nil)
             }
             .rise(0)
@@ -79,10 +112,10 @@ struct NetWorthView: View {
                 MSGroupHead(title: "What you owe", sum: L.money.f(L.liabilities))
                 Button { pick("owe") } label: {
                     MSItemFace(icon: "💳", title: "Loans and cards", sub: oweSummary(L), amount: L.money.num(L.liabilities),
-                               amountColor: L.liabilities > 0.5 ? Tok.hot : Tok.sub, on: selected == "owe")
+                               amountColor: L.liabilities > 0.5 ? Tok.hot : Tok.sub, on: wide && selected == "owe")
                 }
                 .buttonStyle(PressStyle(scale: 0.98))
-                .accessibilityAddTraits(selected == "owe" ? .isSelected : [])
+                .accessibilityAddTraits(wide && selected == "owe" ? .isSelected : [])
                 .padding(.bottom, 10)
             }
             NWAddMenu(title: "+ Add something you own", height: 44, pad: 18)
@@ -91,13 +124,14 @@ struct NetWorthView: View {
     }
 
     private func itemCard(_ it: NWItem, _ L: Ledger) -> some View {
-        let on = selected == it.id
+        // Folded and upright nothing is picked (a tap opens the item's own page).
+        let on = wide && selected == it.id
         return Button { pick(it.id) } label: {
             MSItemFace(icon: it.icon, title: it.title, sub: it.sub, amount: L.money.num(it.value), on: on)
         }
         .buttonStyle(PressStyle(scale: 0.98))
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityHint(wide && on ? "Shows the overview again" : "Shows its details")
+        .accessibilityHint(wide && on ? "Shows the overview again" : wide ? "Shows its details" : "Opens its details")
         .contextMenu {
             if let a = it.asset {
                 Button { router.form = .asset(a) } label: { Label("Update value", systemImage: "pencil") }
@@ -106,20 +140,16 @@ struct NetWorthView: View {
         .padding(.bottom, 10)
     }
 
-    /// Open Duo: show the item on the right (again: the overview). Folded: open its details.
+    /// Open Duo: show the item on the right (again: the overview). Folded and upright: open its
+    /// details as their own page.
     private func pick(_ id: String?) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
-            if wide {
+        if wide {
+            withAnimation(Motion.pick(reduce, Motion.quick)) {
                 selected = (id != nil && selected == id) ? nil : id
-            } else {
-                selected = id
-                narrowOpen = true
             }
+        } else {
+            withAnimation(Motion.pick(reduce)) { router.open(.worthItem(id ?? "")) }
         }
-    }
-
-    private func closeDetail() {
-        withAnimation(Motion.pick(reduce, Motion.quick)) { narrowOpen = false }
     }
 
     /// As on the empty pages of Duo5StatesEmpty.
