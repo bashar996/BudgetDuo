@@ -4,7 +4,8 @@ import UserNotifications
 
 /// A twofold:// link: from a widget, the Log spending control, a reminder or anywhere else.
 ///
-/// - twofold://log opens Log spending (the keypad)
+/// - twofold://log opens Log spending (the keypad); twofold://log?amount=18&name=coffee opens it
+///   filled in (fix 26: the evening nudge's Type It, when what was typed can't be saved there)
 /// - twofold://today, budget, plan, savings, more open that tab (at its first page)
 /// - twofold://bills, subs, debts, activity, accounts, reports, us, settings open that page
 ///   under More, and twofold://pots, worth under Savings
@@ -15,6 +16,8 @@ import UserNotifications
 /// Anything else just opens the app.
 enum TwofoldLink: Equatable {
     case log
+    /// Log spending with the amount and the place filled in.
+    case logTyped(amount: Double, name: String)
     case tab(AppTab)
     case bills
     case subs
@@ -41,7 +44,15 @@ enum TwofoldLink: Equatable {
         let first: String = url.pathComponents.first { $0 != "/" } ?? ""
         let name: String = (host.isEmpty ? first : host).lowercased()
         switch name {
-        case "log", "add": self = .log
+        case "log", "add":
+            let items: [URLQueryItem] = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let amount: Double? = items.first { $0.name == "amount" }?.value.flatMap { Double($0) }
+            let place: String = (items.first { $0.name == "name" }?.value ?? "").trimmingCharacters(in: .whitespaces)
+            if let a = amount, a >= 0.005 {
+                self = .logTyped(amount: a, name: String(place.prefix(48)))
+            } else {
+                self = .log
+            }
         case "today", "": self = .tab(.today)
         case "budget": self = .tab(.budget)
         case "plan": self = .tab(.plan)
@@ -118,6 +129,25 @@ final class DeepLinks {
             } else {
                 ShellActions.logSpending(store, router)
             }
+        case .logTyped(let amount, let name):
+            // As .log, filled in; the place brings back its jar if it's known (Log spending).
+            if router.entry != nil { return }
+            let fill: @MainActor () -> Void = {
+                guard router.entry == nil, router.form == nil, let L = store.ledger() else { return }
+                router.add(store, L) { (d: inout EntryDraft) in
+                    d.amt = EntryDraft.keypadAmount(amount)
+                    d.name = name
+                }
+            }
+            if router.form != nil {
+                router.form = nil
+                Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    fill()
+                }
+            } else {
+                fill()
+            }
         case .tab(let t):
             router.select(t)
         case .bills:
@@ -162,12 +192,13 @@ final class NotificationLinks: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         // A button on the evening nudge (Note26: a usual spend, Type It, Nothing Today):
-        // `LocalReminders` does it, then the system is told it's done (a usual spend is logged
-        // without opening the app).
+        // `LocalReminders` does it, then the system is told it's done (a usual spend, or what was
+        // typed, is saved without opening the app).
         let action: String = response.actionIdentifier
         if action.hasPrefix(LocalReminders.nudgeActionPrefix) {
+            let typed: String? = (response as? UNTextInputNotificationResponse)?.userText
             Task { @MainActor in
-                LocalReminders.perform(action: action)
+                await LocalReminders.perform(action: action, text: typed)
                 completionHandler()
             }
             return

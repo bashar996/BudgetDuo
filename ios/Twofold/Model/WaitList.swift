@@ -9,7 +9,7 @@ import Foundation
 //   `StudioPlan.payday`). The wait ends on its day (`due`): 2 or 7 days after the day it was
 //   parked, or the next payday after it (a payday on the day it's parked counts as next month's).
 // - Until then it's frozen; the cube thaws as the days go by (`thaw`). On its day each phone
-//   that allows notifications gets "Still want it?" (9:00), and the page asks.
+//   that allows notifications gets "Still want it?" (6 PM), and the page asks.
 // - Yes: the jar it comes from (Budget's jar: the weekly jar for the weekly categories, else the
 //   category's own jar) shows what's left this month and what would be left after it (`fit`).
 //   If it fits, logging it is an ordinary spend (Add entry, prefilled) that takes it off the list.

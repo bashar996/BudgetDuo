@@ -72,6 +72,7 @@ enum WidgetNumbers {
         for b in L.bills where !L.billEnded(b) {
             guard let due = Ledger.billDue(b, next), due >= today else { continue }
             if b.paid[String(due.prefix(7))] ?? false { continue }
+            if BillSkip.isSkipped(b, ym: String(due.prefix(7))) { continue }
             all.append(item(b, due: due))
         }
         for d in L.loans where L.loanBill(d) == nil {

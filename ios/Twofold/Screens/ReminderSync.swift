@@ -2,16 +2,19 @@ import SwiftUI
 import Observation
 import UserNotifications
 
-// The reminders Match your bank (Match25) and the renewal check (Renew25) schedule through
-// `LocalReminders`, and what a tap on one opens.
+// The reminders Match your bank (Match25), the renewal check (Renew25) and Bill due (fix 17)
+// schedule through `LocalReminders`, and what a tap on one opens.
 //
-// - Match your bank: on the 1st of every month at 9:00 ("reminder.matchBank"), opening
+// - Match your bank: on the 1st of every month at 10:00 ("reminder.matchBank"), opening
 //   More › Accounts › Match your bank.
-// - Renewal check: one per yearly subscription ("reminder.renewal.<bill id>"), at 9:00 seven days
+// - Renewal check: one per yearly subscription ("reminder.renewal.<bill id>"), at 10:00 seven days
 //   before it renews (or the morning this phone was asked to wait for), opening its check under
 //   More › Subscriptions. None once that renewal is kept or cancelled.
+// - Bill due: one per day bills are due ("reminder.billDue.<yyyy-MM-dd>"), at 10:00 two days
+//   before, naming them (no amounts), opening More › Bills. None for a bill paid or skipped.
+// (Fix 26: 10 AM, as Note26All draws them; they came at 9 before.)
 // `ReminderSyncHost` (in MainView) reschedules them when the app opens or comes back, when the
-// day changes and whenever a subscription or a renewal answer changes. It never asks for
+// day changes and whenever a bill, a subscription or a renewal answer changes. It never asks for
 // permission: that happens on the pages, when you turn a reminder on or finish a check.
 
 /// The link of the reminder last tapped, until the shell opens it.
@@ -104,8 +107,8 @@ enum RenewalPlan {
 
 @MainActor
 enum ReminderSync {
-    /// Reminders come at 9:00.
-    static let hour = 9
+    /// Reminders come at 10:00 (Note26All's renewal check and Match your bank).
+    static let hour = 10
 
     static func renewalId(_ billId: String) -> String { "\(LocalReminders.Kind.renewal.rawValue).\(billId)" }
 
@@ -115,6 +118,38 @@ enum ReminderSync {
         guard await LocalReminders.allowed() else { return }
         scheduleMatch()
         await scheduleRenewals(L)
+        scheduleBillDue(L)
+    }
+
+    static func billDueId(_ due: String) -> String { "\(LocalReminders.Kind.billDue.rawValue).\(due)" }
+
+    /// Fix 17: one reminder for each day bills are due, at 10:00 two days before (when that's
+    /// still ahead); the ones no longer needed (all paid or skipped, the switch off) go. One that
+    /// lost its day to another reminder and waits for the next free day is kept while its bills
+    /// are still to pay.
+    static func scheduleBillDue(_ L: Ledger, now: Date = Date()) {
+        var keep: Set<String> = []
+        if LocalReminders.isOn(.billDue) {
+            for g in BillDueReminder.groups(L) {
+                let id: String = billDueId(g.due)
+                keep.insert(id)
+                let (y, m) = DateKit.parts(String(g.day.prefix(7)))
+                var when = DateComponents()
+                when.year = y
+                when.month = m
+                when.day = Int(g.day.suffix(2)) ?? 1
+                when.hour = hour
+                when.minute = 0
+                guard let fire = DateKit.cal.date(from: when), fire > now else { continue }
+                LocalReminders.schedule(.billDue, id: id, title: BillDueReminder.title(g), body: BillDueReminder.body(g),
+                                        when: when, repeats: false, link: "twofold://bills",
+                                        info: ["due": g.due, "bills": g.billIds.joined(separator: ",")])
+            }
+        }
+        let prefix: String = LocalReminders.Kind.billDue.rawValue + "."
+        for id in LocalReminders.ids(prefix: prefix) where !keep.contains(id) {
+            LocalReminders.cancel(id)
+        }
     }
 
     /// Match your bank, on the 1st of each month.
@@ -150,7 +185,7 @@ enum ReminderSync {
         }
     }
 
-    /// Each yearly subscription's reminder: its day at 9:00, when that's still ahead.
+    /// Each yearly subscription's reminder: its day at 10:00, when that's still ahead.
     static func renewalPlans(_ L: Ledger, now: Date) -> [(id: String, bill: Bill, renewal: String, when: DateComponents)] {
         var out: [(id: String, bill: Bill, renewal: String, when: DateComponents)] = []
         for b in L.bills where RenewalPlan.eligible(b) {
@@ -172,8 +207,9 @@ enum ReminderSync {
     }
 }
 
-/// Invisible: keeps this phone's Match your bank and renewal reminders up to date, and opens a
-/// tapped reminder's page. Sits behind the shell (MainView) so only it redraws as data changes.
+/// Invisible: keeps this phone's Match your bank, renewal and bill-due reminders up to date, and
+/// opens a tapped reminder's page. Sits behind the shell (MainView) so only it redraws as data
+/// changes.
 @MainActor
 struct ReminderSyncHost: View {
     @Environment(HouseholdStore.self) private var store
@@ -204,14 +240,19 @@ struct ReminderSyncHost: View {
         _ = ReminderLink.open(link, router)
     }
 
-    /// Changes whenever a renewal reminder could: the day, a subscription's schedule or payments,
-    /// a renewal kept or undone.
+    /// Changes whenever a renewal or bill-due reminder could: the day, a subscription's schedule
+    /// or payments, a renewal kept or undone, a bill's name, day, payments or skipped months.
     private var signature: String {
         let subs: [String] = store.bills.filter(\.sub).map { (b: Bill) -> String in
             let paid: Int = b.paid.filter { $0.value }.count
             return "\(b.id),\(b.cycle ?? ""),\(b.anchor ?? ""),\(b.day),\(b.paused ?? false),\(b.stopAfter ?? ""),\(b.amt),\(b.nextAmt ?? -1),\(paid)"
         }
+        let bills: [String] = store.bills.filter { !$0.sub }.map { (b: Bill) -> String in
+            let paid: String = b.paid.filter { $0.value }.keys.sorted().joined(separator: ",")
+            let skip: String = (b.skip ?? [:]).filter { $0.value }.keys.sorted().joined(separator: ",")
+            return "\(b.id),\(b.name),\(b.day),\(b.debtId ?? ""),\(paid)/\(skip)"
+        }
         let kept: [String] = (store.household?.renewKept ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
-        return ([store.today] + subs + kept).joined(separator: ";")
+        return ([store.today] + subs + bills + kept).joined(separator: ";")
     }
 }
