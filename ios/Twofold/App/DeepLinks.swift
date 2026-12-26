@@ -8,6 +8,7 @@ import UserNotifications
 /// - twofold://today, budget, plan, savings, more open that tab (at its first page)
 /// - twofold://bills, subs, debts, activity, accounts, reports, us, settings open that page
 ///   under More, and twofold://pots, worth under Savings
+/// - twofold://payday opens Budget › Payday (the payday reminder)
 /// Anything else just opens the app.
 enum TwofoldLink: Equatable {
     case log
@@ -49,6 +50,7 @@ enum TwofoldLink: Equatable {
         case "worth": self = .page(.savings, .worth)
         case "match": self = .matchBank
         case "money-date", "moneydate": self = .page(.today, .moneyDate)
+        case "payday": self = .page(.budget, .payday)
         case "renewal":
             // twofold://renewal/<id>: the id is the first path part after the host.
             let parts: [String] = url.pathComponents.filter { $0 != "/" }

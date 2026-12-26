@@ -131,6 +131,11 @@ struct Household: Codable, Equatable {
     var moneyDateMinute: Int?
     /// Who has tapped their coin for each money date: "yyyy-MM-dd:A" / "yyyy-MM-dd:B" → true.
     var moneyDateSeen: [String: Bool]?
+    // MARK: Payday (Pay26)
+    /// What was poured on each payday: budget month ("yyyy-MM", `Payday.key`) → the jars poured,
+    /// where the left over went and the bank checklist. It records the plan only; no money moves.
+    /// The rent jar's pour is `rentIn` (that month's 1st set-aside). Missing = nothing poured yet.
+    var paydayLog: [String: PaydayRecord]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]

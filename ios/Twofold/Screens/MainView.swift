@@ -254,6 +254,7 @@ struct RouteView: View {
         case .matchBank: MatchBankView()
         case .renewal(let id): RenewalCheckView(billId: id).id(id)
         case .moneyDate: MoneyDateView()
+        case .payday: PaydayView()
         case .subs: SubscriptionsView()
         case .export: ExportView()
         case .loan(let id): LoanPage(id: id)

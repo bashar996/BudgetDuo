@@ -56,6 +56,10 @@ enum Route: Hashable {
     /// Today › Money date (Date25*): this week's jars, the bills and debt payments ahead, the
     /// debts stepping down, then each of you taps your own coin. Opened from Today on the day.
     case moneyDate
+    /// Budget › Payday (Pay26*): the month's pay as a coin poured into Budget's jars, then where
+    /// the left over goes and the bank checklist. Opened from the Budget header, from Today on
+    /// payday (Back returns to Today) and from the payday reminder.
+    case payday
 
     /// The page's title.
     var title: String {
@@ -81,6 +85,7 @@ enum Route: Hashable {
         case .matchBank: return "Match your bank"
         case .renewal: return "Renewal check"
         case .moneyDate: return "Money date"
+        case .payday: return "Payday"
         case .loan: return "Loan"
         case .pots: return "Goals"
         case .worth: return "Net worth"
@@ -94,7 +99,7 @@ enum Route: Hashable {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
-        case .rentJar, .studio, .matchBank, .renewal, .moneyDate: return nil
+        case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .payday: return nil
         }
     }
 
