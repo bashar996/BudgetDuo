@@ -20,6 +20,8 @@ final class HouseholdStore {
     private(set) var trips: [Trip] = []
     /// Homes, cars, gold … (a missing collection is just empty).
     private(set) var assets: [Asset] = []
+    /// Your own goal photos (Goal25), by goal id (a missing collection is just empty).
+    private(set) var goalPhotos: [GoalPhoto] = []
     /// True while something saved on this phone hasn't reached the server yet.
     private(set) var syncing = false
     /// The household is being read from this phone's copy because the server can't be
@@ -52,6 +54,11 @@ final class HouseholdStore {
     @ObservationIgnored private var billing: [String: (to: Int, at: Date)] = [:]
     @ObservationIgnored private var billQueued = false
 
+    /// Called on the main actor whenever the data behind the ledger changes (a snapshot from
+    /// Firestore, a save on this phone, a new day). The iPhone app sets it to refresh the Home and
+    /// Lock Screen widgets (`WidgetBridge`, which waits for a quiet moment); the Mac leaves it nil.
+    static var ledgerChanged: ((HouseholdStore) -> Void)?
+
     init(uid: String, householdId: String) {
         self.uid = uid
         self.householdId = householdId
@@ -75,6 +82,7 @@ final class HouseholdStore {
                 if !snap.metadata.isFromCache, !snap.metadata.hasPendingWrites { self.checkLimitEdits() }
                 // Card plans may be waiting for the household (billPlans needs it).
                 if self.household != nil { self.queueBilling() }
+                self.changed()
             } else if let err {
                 self.error = err.localizedDescription
                 self.syncFailed = true
@@ -89,6 +97,7 @@ final class HouseholdStore {
         watch("planned", into: \.planned, sort: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) })
         watch("events", into: \.trips, sort: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) })
         watch("assets", into: \.assets, sort: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) })
+        watch("goalPhotos", into: \.goalPhotos, sort: { $0.id < $1.id })
     }
 
     private func watch<T: Decodable>(_ name: String, into path: ReferenceWritableKeyPath<HouseholdStore, [T]>, sort: @escaping (T, T) -> Bool) {
@@ -102,7 +111,13 @@ final class HouseholdStore {
             if !snap.metadata.isFromCache { self.synced.insert(name) }
             // Card plans bill themselves whenever their data changes (billPlans).
             if name == "tx" || name == "debts" || name == "accounts" { self.queueBilling() }
+            self.changed()
         })
+    }
+
+    /// Tells `ledgerChanged` (the widgets) that the numbers may have moved.
+    private func changed() {
+        Self.ledgerChanged?(self)
     }
 
     private func track(_ key: String, _ isPending: Bool) {
@@ -149,6 +164,7 @@ final class HouseholdStore {
         t.id = ref.documentID
         if t.createdAt == nil { t.createdAt = Date() }
         write { try ref.setData(from: t, completion: report) }
+        changed()
     }
 
     /// The month a bill payment marked paid: the end of its fixed id ("bill-{billId}-{yyyy-MM}"),
@@ -363,6 +379,14 @@ final class HouseholdStore {
         root.updateData(fields, completion: report)
     }
 
+    /// Removes household fields by path ("studio.abc": a studio cheque).
+    func removeHouseholdFields(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        var fields: [AnyHashable: Any] = [:]
+        for p in paths { fields[p] = FieldValue.delete() }
+        root.updateData(fields, completion: report)
+    }
+
     /// Records what was moved between you this month (settle-up), so later shared
     /// spending still shows, and adds it to the settle-up history (who, when, who marked it).
     /// `amount` is what was owed (B owes A positive).
@@ -426,11 +450,62 @@ final class HouseholdStore {
         return ref.documentID
     }
 
-    func deleteGoal(_ id: String) { col("goals").document(id).delete(completion: report) }
+    /// Deletes a pot, and its photo if it has one.
+    func deleteGoal(_ id: String) {
+        col("goals").document(id).delete(completion: report)
+        col("goalPhotos").document(id).delete(completion: report)
+    }
 
     /// Auto-save each payday on or off for one pot.
     func setGoalAuto(_ id: String, _ on: Bool) {
         col("goals").document(id).updateData(["auto": on], completion: report)
+    }
+
+    // MARK: Goal pictures (Goal25)
+
+    /// The goal's picture: "beach", "house", "school", "light" or "photo".
+    func setGoalPicture(_ id: String, _ pic: String) {
+        col("goals").document(id).updateData(["pic": pic], completion: report)
+    }
+
+    /// Your own photo for a goal, ready made small (`GoalArt.photoMaxSide`, JPEG): saved in
+    /// `goalPhotos/{goal id}`, apart from the goal, and the goal switched to it. Refused when
+    /// it is too big for one document.
+    func saveGoalPhoto(_ goalId: String, jpeg: Data) {
+        guard !jpeg.isEmpty, jpeg.count <= GoalArt.photoMaxBytes else {
+            error = "That photo is too big to share. Try another one."
+            return
+        }
+        let batch = db.batch()
+        let p = GoalPhoto(id: goalId, jpeg: jpeg, at: Date(), by: me.rawValue)
+        write { try batch.setData(from: p, forDocument: col("goalPhotos").document(goalId)) }
+        batch.updateData(["pic": GoalPicture.photo.rawValue], forDocument: col("goals").document(goalId))
+        batch.commit(completion: report)
+    }
+
+    /// Removes a goal's photo and puts a drawn picture (`fallback`) back.
+    func removeGoalPhoto(_ goalId: String, fallback: String) {
+        let batch = db.batch()
+        batch.deleteDocument(col("goalPhotos").document(goalId))
+        batch.updateData(["pic": fallback], forDocument: col("goals").document(goalId))
+        batch.commit(completion: report)
+    }
+
+    /// A goal's photo, once it has arrived.
+    func goalPhoto(_ goalId: String) -> GoalPhoto? {
+        goalPhotos.first { $0.id == goalId }
+    }
+
+    /// Goal25's "Hold to add": moves `amount` into the pot now, from `account` into the pot's
+    /// account (the same entry Add entry makes for a deposit). Returns it, for Undo.
+    @discardableResult
+    func depositToGoal(_ g: Goal, amount: Double, from account: String, today: String) -> Tx? {
+        guard amount > 0 else { return nil }
+        let ref = col("tx").document()
+        let t = Tx(id: ref.documentID, date: today, name: "Deposit · \(g.name)", cat: "transfer", amt: amount, who: me,
+                   type: .transfer, note: nil, billId: nil, acct: account, to: g.acct, pot: g.id, potDir: .into, createdAt: Date())
+        write { try ref.setData(from: t, completion: report) }
+        return t
     }
 
     // MARK: Assets (home, car, gold …): valued by hand, never moved by entries
@@ -721,7 +796,7 @@ final class HouseholdStore {
     func dayTick(force: Bool = false) {
         let d = DateKit.iso(Date())
         let changed = d != today
-        if changed { today = d }
+        if changed { today = d; self.changed() }
         if changed || force { billPlans(today: d) }
     }
 

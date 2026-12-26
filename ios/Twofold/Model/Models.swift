@@ -93,6 +93,44 @@ struct Household: Codable, Equatable {
     /// Day of the month the budget month starts, 1–28 (missing = 1: calendar months).
     /// See `Period` for how budget months are keyed and named.
     var cycleStart: Int?
+    // MARK: Ask25
+    /// Payees someone answered No for after a spend ("Is this a subscription?", `BillAsk`):
+    /// never asked about again, on either phone. Each is a `BillAsk.key` (missing = none).
+    var billAskNo: [String]?
+    // MARK: Rent jar (Rent25)
+    /// Your own rent: what one cheque is (missing or 0: no rent jar yet). See `RentJar`.
+    var rentAmt: Double?
+    /// Months between your rent cheques (missing = 3). A share goes into the jar each 1st.
+    var rentEvery: Int?
+    /// One of your rent cheques' dates ("yyyy-MM-dd"); the others fall every `rentEvery` months
+    /// before and after it, on the same day.
+    var rentDate: String?
+    /// What went into the rent jar on each 1st: "yyyy-MM" → amount (0: taken back out).
+    var rentIn: [String: Double]?
+    /// The bill that is your parents' rent (one cheque a month), if any.
+    var parentsBill: String?
+    /// The month of the first of your parents' 12 cheques ("yyyy-MM"); a new book of 12 starts
+    /// every 12 months from it.
+    var parentsFrom: String?
+    // MARK: Studio cheques (Chq25)
+    /// Cheques for a place you're buying (paid in instalments to the developer): id → cheque.
+    /// See `StudioPlan`.
+    var studio: [String: StudioCheque]?
+    // MARK: Match25
+    /// Match your bank, once a month: calendar month ("yyyy-MM") → the bank balances you typed,
+    /// the gap left and whether it matched (see `MatchBank`). Missing = never checked.
+    var matchLog: [String: MatchRecord]?
+    // MARK: Renew25
+    /// The renewal check: subscription (bill) id → the renewal ("yyyy-MM-dd") you said you'd keep
+    /// it for, so neither phone asks again for that renewal ("" = undone; see `RenewalCheck`).
+    var renewKept: [String: String]?
+    // MARK: Money date (Date25)
+    /// The money date's weekday, 1 Sunday … 7 Saturday (missing = 7, Saturday).
+    var moneyDateDay: Int?
+    /// The money date's time, minutes after midnight (missing = 1200, 8:00 PM).
+    var moneyDateMinute: Int?
+    /// Who has tapped their coin for each money date: "yyyy-MM-dd:A" / "yyyy-MM-dd:B" → true.
+    var moneyDateSeen: [String: Bool]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]
@@ -262,6 +300,21 @@ struct Goal: Codable, Identifiable, Equatable {
     /// Auto-save each payday is switched on (shown on the Mac).
     var auto: Bool?
     var createdAt: Date?
+    /// Goal25: the goal's picture: "beach", "house", "school", "light" or "photo" (your own
+    /// photo, kept in `goalPhotos/{id}`). Missing = picked from the name (`GoalArt.picture`).
+    var pic: String?
+}
+
+/// Your own photo for a goal (Goal25): `households/{code}/goalPhotos/{goal id}`. A small JPEG
+/// (at most `GoalArt.photoMaxSide` px, well under Firestore's 1 MB document limit), kept
+/// apart from the goal so the goals stay light and both phones see the same picture.
+struct GoalPhoto: Codable, Identifiable, Equatable {
+    /// The goal's id.
+    var id: String
+    var jpeg: Data
+    var at: Date?
+    /// Who added it ("A" or "B").
+    var by: String?
 }
 
 struct CustomCategory: Codable, Equatable, Identifiable {

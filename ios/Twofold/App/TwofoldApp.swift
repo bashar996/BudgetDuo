@@ -9,12 +9,22 @@ struct TwofoldApp: App {
         // Needs GoogleService-Info.plist in Twofold/Resources (see ios/README.md).
         FirebaseApp.configure()
         _session = State(initialValue: Session())
+        // Reminders show while the app is open and open their link when tapped; set before
+        // launch finishes, so a tap that launches the app arrives too.
+        NotificationLinks.install()
+        // The Home and Lock Screen widgets follow the ledger.
+        WidgetBridge.install()
     }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(session)
+                // twofold://log, twofold://today … (widgets, the Log spending control).
+                // Kept until the household has loaded (HouseholdHost acts on it).
+                .onOpenURL { (url: URL) in
+                    DeepLinks.shared.receive(url)
+                }
         }
     }
 }
@@ -36,6 +46,15 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: session.phase)
+        // Signed out or no household: the widgets stop showing the last household's money.
+        .onChange(of: session.phase) { (_: Session.Phase, phase: Session.Phase) in
+            switch phase {
+            case .signedOut, .needsHousehold:
+                WidgetBridge.clear()
+            case .loading, .ready:
+                break
+            }
+        }
         // Read in a view body (not the scene), so it follows Settings → Look:
         // Night, Paper, or nil to match the phone.
         .preferredColorScheme(Look.shared.scheme)
@@ -76,6 +95,21 @@ struct HouseholdHost: View {
         }
         .environment(store)
         .environment(router)
+        // A link from a widget, the control or a reminder: acted on once the household is in.
+        .onAppear { openLink() }
+        .onChange(of: store.household != nil) { (_: Bool, _: Bool) in openLink() }
+        .onChange(of: DeepLinks.shared.pending) { (_: TwofoldLink?, _: TwofoldLink?) in openLink() }
+    }
+
+    private func openLink() {
+        guard store.household != nil, DeepLinks.shared.pending != nil, let link = DeepLinks.shared.take() else { return }
+        let s = store
+        let r = router
+        // Let MainView (which presents the keypad) appear first.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            DeepLinks.open(link, s, r)
+        }
     }
 }
 

@@ -116,6 +116,37 @@ Split View windows get the iPhone layout. ⌘1–⌘5 pick tabs, ⌘N logs spend
 
 To run it: pick an iPad (or an iPad simulator) as the run destination in Xcode.
 
+## Widgets and links
+
+The **TwofoldWidgets** extension (`TwofoldWidgets/`, boards Wid25Home and Wid25Lock) has no
+Firebase: the app writes a small JSON snapshot into the App Group `group.app.tandem.budget`
+(`Model/WidgetSnapshot.swift`, worked out by `Model/WidgetNumbers.swift`, written by
+`App/WidgetBridge.swift` after every change) and the widgets read it.
+
+- **Safe today** (Home Screen small and medium, Lock Screen rectangular): safe to spend today
+  (what the weekly jar held this morning ÷ the days left in its week, minus today's spending)
+  and the week's seven jars; the medium one adds the next bill (opens Bills) and **Log**.
+- **Log spending** (Home Screen small, Lock Screen circular): the plus in a ring of today's
+  money left; opens the keypad.
+- **Next bill** (Lock Screen inline, above the clock): "3,758 Tue", "Bill Tue" while locked.
+- **Log spending control** (iOS 18): Control Centre, the Lock Screen's bottom buttons, the
+  Action button.
+
+Amounts show as dots while the phone is locked. The widgets show what this phone last saved:
+the partner's entries appear after Twofold opens. They follow the phone's Dark / Light and the
+Tinted and Clear Home Screens.
+
+Signing: give the **TwofoldWidgets** target the same Team as Twofold, and make sure both
+have the App Groups capability with `group.app.tandem.budget` (the entitlements files already
+list it; with automatic signing Xcode registers the group).
+
+Links (`App/DeepLinks.swift`): `twofold://log` opens Log spending, `twofold://today` (also
+`budget`, `plan`, `savings`, `more`) opens a tab, and `twofold://bills`, `subs`, `debts`,
+`activity`, `accounts`, `reports`, `us`, `settings`, `pots`, `worth` open those pages. A link
+that arrives while signed out or loading waits until the household is in. Reminders
+(`Screens/LocalReminders.swift`) open their `link` when tapped and show as a banner while
+the app is open.
+
 ## Tandem for Mac (native)
 
 `project.yml` also builds **Tandem**, a native macOS 14 app that shares `Model/`, `Sync/`,
@@ -147,6 +178,7 @@ ios/
     UI/                  theme tokens, glass components, motion, coins (shared with Tandem),
                          page scaffold, router, rail and bottom bar (iPhone only)
     Screens/             Today, Budget, Plan ahead, Savings, More, pages, add entry, forms, import
+  TwofoldWidgets/        Home and Lock Screen widgets, the Log spending control (no Firebase)
   Tandem/                the native Mac app (shell, pages, panels)
     Resources/           Geist fonts (SIL OFL), app icon
 ```

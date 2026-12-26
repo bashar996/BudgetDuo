@@ -1,0 +1,202 @@
+import XCTest
+
+/// The rent jar (`RentJar`, Rent25) and the studio cheques (`StudioPlan`, Chq25): the boards'
+/// example numbers (today Saturday Dec 12, 2026).
+final class RentJarTests: XCTestCase {
+    private let today = "2026-12-12"
+
+    private func household(rent: Double = 19_500, every: Int = 3, date: String = "2027-02-01",
+                           rentIn: [String: Double] = [:]) -> Household {
+        var h = Household.new(uid: "u", nameA: "A", nameB: "B", currency: "AED")
+        h.rentAmt = rent
+        h.rentEvery = every
+        h.rentDate = date
+        h.rentIn = rentIn
+        return h
+    }
+
+    func testNotSetUpWithoutAnAmountOrDate() {
+        var h = Household.new(uid: "u", nameA: "A", nameB: "B", currency: "AED")
+        XCTAssertNil(RentJar.state(h, today: today))
+        XCTAssertEqual(RentJar.monthly(h), 0)
+        h.rentAmt = 19_500
+        XCTAssertNil(RentJar.state(h, today: today))
+        h.rentDate = "2027-02-01"
+        XCTAssertNotNil(RentJar.state(h, today: today))
+    }
+
+    func testChequesEveryThreeMonthsAroundToday() throws {
+        // Any cheque date works as the anchor: one in the past gives the same cheques.
+        for anchor in ["2027-02-01", "2026-05-01", "2028-11-01"] {
+            let s = try XCTUnwrap(RentJar.state(household(date: anchor), today: today))
+            XCTAssertEqual(s.cleared, ["2026-08-01", "2026-11-01"])
+            XCTAssertEqual(s.next, "2027-02-01")
+            XCTAssertEqual(s.later, "2027-05-01")
+        }
+    }
+
+    func testAChequeDatedTodayIsStillNext() throws {
+        let s = try XCTUnwrap(RentJar.state(household(), today: "2027-02-01"))
+        XCTAssertEqual(s.next, "2027-02-01")
+        let after = try XCTUnwrap(RentJar.state(household(), today: "2027-02-02"))
+        XCTAssertEqual(after.next, "2027-05-01")
+    }
+
+    func testOnTrack() throws {
+        let s = try XCTUnwrap(RentJar.state(household(rentIn: ["2026-11": 6500, "2026-12": 6500]), today: today))
+        XCTAssertEqual(s.months.map(\.ym), ["2026-11", "2026-12", "2027-01"])
+        XCTAssertEqual(s.months.map(\.state), [.filled, .filled, .coming])
+        XCTAssertEqual(s.share, 6500, accuracy: 0.001)
+        XCTAssertEqual(s.inJar, 13_000, accuracy: 0.001)
+        XCTAssertEqual(s.toGo, 6500, accuracy: 0.001)
+        XCTAssertEqual(s.behind, 0)
+        XCTAssertNil(s.firstMissed)
+    }
+
+    func testBehindWhenThisMonthsFirstWentByEmpty() throws {
+        let s = try XCTUnwrap(RentJar.state(household(rentIn: ["2026-11": 6500]), today: today))
+        XCTAssertEqual(s.behind, 1)
+        XCTAssertEqual(s.firstMissed?.ym, "2026-12")
+        XCTAssertEqual(s.toGo, 13_000, accuracy: 0.001)
+        XCTAssertEqual(s.expectedLevel, 2.0 / 3.0, accuracy: 0.0001)
+        XCTAssertEqual(s.level, 1.0 / 3.0, accuracy: 0.0001)
+    }
+
+    func testTakenBackOutCountsAsMissed() throws {
+        let s = try XCTUnwrap(RentJar.state(household(rentIn: ["2026-11": 6500, "2026-12": 0]), today: today))
+        XCTAssertEqual(s.behind, 1)
+    }
+
+    func testShortMonthKeepsTheChequeInItsMonth() {
+        XCTAssertEqual(RentJar.chequeDate(anchor: "2026-11-30", every: 3, step: 1), "2027-02-28")
+        XCTAssertEqual(RentJar.chequeDate(anchor: "2026-11-30", every: 3, step: 2), "2027-05-30")
+    }
+
+    func testMonthlyShare() {
+        XCTAssertEqual(RentJar.monthly(household()), 6500, accuracy: 0.001)
+        XCTAssertEqual(RentJar.monthly(household(rent: 24_000, every: 12)), 2000, accuracy: 0.001)
+    }
+
+    func testParentsBookOfTwelve() throws {
+        var h = household()
+        h.parentsBill = "p"
+        h.parentsFrom = "2026-09"
+        let paid: [String: Bool] = ["2026-09": true, "2026-10": true, "2026-11": true, "2026-12": true]
+        let bill = Bill(id: "p", day: 1, name: "Parents", amt: 2000, cat: "housing", sub: false, paid: paid)
+        let b = try XCTUnwrap(RentJar.parents(h, bills: [bill], today: today))
+        XCTAssertEqual(b.months.first, "2026-09")
+        XCTAssertEqual(b.months.last, "2027-08")
+        XCTAssertEqual(b.count, 4)
+        XCTAssertEqual(b.nextIndex, 4)
+        XCTAssertEqual(b.number(of: "2027-01"), 5)
+        // A year on, a new book starts.
+        let later = try XCTUnwrap(RentJar.parents(h, bills: [bill], today: "2027-10-03"))
+        XCTAssertEqual(later.months.first, "2027-09")
+        XCTAssertEqual(later.count, 0)
+        // No bill picked, or it was deleted.
+        XCTAssertNil(RentJar.parents(h, bills: [], today: today))
+    }
+
+    func testUntil() {
+        XCTAssertEqual(RentJar.until("2027-02-01", today: today), "7 weeks")
+        XCTAssertEqual(RentJar.until("2026-12-20", today: today), "8 days")
+        XCTAssertEqual(RentJar.until("2026-12-13", today: today), "tomorrow")
+        XCTAssertEqual(RentJar.shortDay("2027-02-01"), "Feb 1")
+    }
+}
+
+final class StudioPlanTests: XCTestCase {
+    private let today = "2026-12-12"
+
+    /// Chq25's example: 8 cheques, payday the 25th, Oct and Nov put away for the Feb cheque.
+    private func household() -> Household {
+        var h = Household.new(uid: "u", nameA: "A", nameB: "B", currency: "AED")
+        h.incomes = [Income(who: .a, amt: 20_000, day: 25), Income(who: .b, amt: 11_500, day: 1)]
+        let list: [StudioCheque] = [
+            StudioCheque(id: "1", name: "Studio", amt: 12_000, due: "2026-06-15"),
+            StudioCheque(id: "2", name: "Studio", amt: 12_000, due: "2026-10-15"),
+            StudioCheque(id: "3", name: "Studio", amt: 12_000, due: "2027-02-15", put: ["2026-10": 3000, "2026-11": 3000]),
+            StudioCheque(id: "4", name: "Studio", amt: 12_000, due: "2027-06-15"),
+            StudioCheque(id: "5", name: "Studio", amt: 14_000, due: "2027-10-15"),
+            StudioCheque(id: "6", name: "Studio", amt: 14_000, due: "2028-02-15"),
+            StudioCheque(id: "7", name: "Studio", amt: 14_000, due: "2028-06-15"),
+            StudioCheque(id: "8", name: "Handover", amt: 24_000, due: "2028-12-15", keys: true),
+        ]
+        var map: [String: StudioCheque] = [:]
+        for c in list { map[c.id] = c }
+        h.studio = map
+        return h
+    }
+
+    func testStatesAndOrder() {
+        let rows = StudioPlan.rows(household(), today: today)
+        XCTAssertEqual(rows.map(\.id), ["1", "2", "3", "4", "5", "6", "7", "8"])
+        XCTAssertEqual(rows.map(\.state), [.cleared, .cleared, .next, .later, .later, .later, .later, .later])
+        XCTAssertEqual(rows[2].number, 3)
+        XCTAssertEqual(rows[2].count, 8)
+    }
+
+    func testPaydaysBetweenCheques() {
+        let rows = StudioPlan.rows(household(), today: today)
+        XCTAssertEqual(rows[2].paydays, ["2026-10", "2026-11", "2026-12", "2027-01"])
+        XCTAssertEqual(rows[3].paydays, ["2027-02", "2027-03", "2027-04", "2027-05"])
+        XCTAssertEqual(rows[7].paydays.count, 6)
+    }
+
+    func testMonthlyPartIsWhatsLeftOverTheMonthsLeft() {
+        let rows = StudioPlan.rows(household(), today: today)
+        XCTAssertEqual(rows[2].monthly, 3000, accuracy: 0.001)
+        XCTAssertEqual(rows[2].saved, 6000, accuracy: 0.001)
+        XCTAssertEqual(rows[3].monthly, 3000, accuracy: 0.001)
+        XCTAssertEqual(rows[4].monthly, 3500, accuracy: 0.001)
+        XCTAssertEqual(rows[7].monthly, 4000, accuracy: 0.001)
+        XCTAssertEqual(rows[0].monthly, 0)
+    }
+
+    func testPutAwayThisMonth() {
+        let rows = StudioPlan.rows(household(), today: today)
+        XCTAssertTrue(StudioPlan.canPut(rows[2], nowYm: "2026-12"))
+        XCTAssertFalse(StudioPlan.canPut(rows[3], nowYm: "2026-12"))
+        XCTAssertFalse(StudioPlan.canPut(rows[0], nowYm: "2026-12"))
+        XCTAssertEqual(StudioPlan.putAmount(rows[2]), 3000, accuracy: 0.001)
+        XCTAssertEqual(StudioPlan.thisMonth(rows, nowYm: "2026-12"), 3000, accuracy: 0.001)
+
+        var h = household()
+        h.studio?["3"]?.put?["2026-12"] = 3000
+        let after = StudioPlan.rows(h, today: today)
+        XCTAssertFalse(StudioPlan.canPut(after[2], nowYm: "2026-12"))
+        XCTAssertEqual(after[2].monthly, 3000, accuracy: 0.001)
+        XCTAssertEqual(StudioPlan.thisMonth(after, nowYm: "2026-12"), 3000, accuracy: 0.001)
+    }
+
+    func testAMissedPaydayRaisesTheMonthsLeft() {
+        var h = household()
+        h.studio?["3"]?.put = ["2026-10": 3000]
+        let rows = StudioPlan.rows(h, today: today)
+        XCTAssertEqual(rows[2].missed, 1)
+        // 9,000 left over Dec and Jan.
+        XCTAssertEqual(rows[2].monthly, 4500, accuracy: 0.001)
+    }
+
+    func testRoundsUpToTheNextTen() {
+        XCTAssertEqual(StudioPlan.perMonth(rest: 10_000, months: 3), 3340, accuracy: 0.001)
+        XCTAssertEqual(StudioPlan.perMonth(rest: 0, months: 3), 0)
+        XCTAssertEqual(StudioPlan.perMonth(rest: 500, months: 0), 500, accuracy: 0.001)
+    }
+
+    func testPaydayIsTheBiggestPaysDay() {
+        XCTAssertEqual(StudioPlan.payday(household()), 25)
+    }
+
+    func testDamagedChequeStillDecodes() throws {
+        let json = #"{"id":"x","amt":"oops","due":"2027-01-01"}"#.data(using: .utf8)!
+        let c = try JSONDecoder().decode(StudioCheque.self, from: json)
+        XCTAssertEqual(c.id, "x")
+        XCTAssertEqual(c.amt, 0)
+        XCTAssertEqual(c.name, "Studio")
+        // A cheque with no amount stays off the tower.
+        var h = Household.new(uid: "u", nameA: "A", nameB: "B", currency: "AED")
+        h.studio = ["x": c]
+        XCTAssertTrue(StudioPlan.rows(h, today: today).isEmpty)
+    }
+}

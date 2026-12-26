@@ -196,7 +196,8 @@ private struct M2PotForm: View {
         let auto: Bool = m > 0 ? (goal.map { ($0.auto ?? false) || $0.monthly == 0 } ?? true) : false
         // New pots start at 0; an edited pot keeps what's in it.
         let g = Goal(id: goal?.id ?? "", name: n, target: t, startSaved: goal?.startSaved ?? 0, monthly: m,
-                     acct: acct, due: hasDue ? due : nil, auto: auto, createdAt: goal?.createdAt)
+                     acct: acct, due: hasDue ? due : nil, auto: auto, createdAt: goal?.createdAt,
+                     pic: goal?.pic)
         let id = store.save(g)
         let current: String? = store.household?.roundUpPot
         if roundUps {

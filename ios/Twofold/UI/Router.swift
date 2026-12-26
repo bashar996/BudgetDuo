@@ -19,7 +19,10 @@ enum Route: Hashable {
     case bills, debt
     /// One loan or card plan, by id (on the wide layout Debt shows it beside the list instead).
     case loan(String)
-    case pots, worth
+    /// Savings › Goals (Goal25*): the pots as pictures that fill up (`GoalsView`). It took the
+    /// place of the old Savings pots page, so it keeps its route.
+    case pots
+    case worth
     /// Subscriptions (Sub8*): weekly, monthly and yearly charges, paid from one jar in Budget.
     case subs
     /// Export for planning (Exp9*): one Markdown file of debts, budget, bills, subscriptions
@@ -35,6 +38,24 @@ enum Route: Hashable {
     /// Payoff timeline › Buyout test (Buyout10*): one new loan in place of the picked debts.
     /// It never changes the real debts.
     case buyout
+    /// Bills › Spending calendar (Heat25*): each day coloured by what was spent, with the
+    /// Bills | Spending switch. Opened from the switch on Bills; Back returns to Bills.
+    case spending
+    /// Budget › Rent jar (Rent25*): your rent cheques every few months, a share put in each 1st,
+    /// and your parents' 12 monthly cheques.
+    case rentJar
+    /// Plan ahead › Studio cheques (Chq25*): the cheques for a place you're buying, what to put
+    /// away each month and whether it fits.
+    case studio
+    /// Accounts › Match your bank (Match25*): type each bank balance once a month and log what's
+    /// missing until the app agrees. Back returns to Accounts.
+    case matchBank
+    /// Subscriptions › Renewal check (Renew25*) for one subscription, by bill id: keep it or
+    /// cancel it in two steps, 7 days before it renews. Back returns to Subscriptions.
+    case renewal(String)
+    /// Today › Money date (Date25*): this week's jars, the bills and debt payments ahead, the
+    /// debts stepping down, then each of you taps your own coin. Opened from Today on the day.
+    case moneyDate
 
     /// The page's title.
     var title: String {
@@ -54,8 +75,14 @@ enum Route: Hashable {
         case .payoff: return "Payoff timeline"
         case .payoffDebt: return "Debt"
         case .buyout: return "Buyout test"
+        case .spending: return "Spending calendar"
+        case .rentJar: return "Rent jar"
+        case .studio: return "Studio cheques"
+        case .matchBank: return "Match your bank"
+        case .renewal: return "Renewal check"
+        case .moneyDate: return "Money date"
         case .loan: return "Loan"
-        case .pots: return "Savings pots"
+        case .pots: return "Goals"
         case .worth: return "Net worth"
         }
     }
@@ -66,7 +93,8 @@ enum Route: Hashable {
         switch self {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
-        case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout: return nil
+        case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
+        case .rentJar, .studio, .matchBank, .renewal, .moneyDate: return nil
         }
     }
 
@@ -165,6 +193,15 @@ enum FormSheet: Identifiable {
     }
 }
 
+/// "Is this a subscription?" after a spend (`BillAsk.match`): the question, then (after Yes)
+/// the bill or subscription it made, which Undo deletes.
+struct BillAskPrompt: Identifiable, Equatable {
+    let id = UUID()
+    let match: BillAskMatch
+    /// The bill Yes created (nil: still asking).
+    var addedBillId: String?
+}
+
 /// Where everything is: the tab, each tab's page stack, the open sheet, the keypad and
 /// the undo toasts. One stack per tab on every layout: on the open Duo, Back sits at the top
 /// of the rail and pops the current tab's stack; folded, Back sits at the top left of the page.
@@ -200,6 +237,8 @@ final class Router {
     /// saves it (nil: the saved plan). Kept here so a debt opened from the timeline shows the
     /// same plan.
     var payoffDraft: Double?
+    /// After a spend is saved: "Is this a subscription?" (Ask25*), while its card shows.
+    var billAsk: BillAskPrompt?
 
     /// Picks a tab. Picking the tab you're on goes back to its first page.
     func select(_ t: AppTab) {
@@ -234,6 +273,25 @@ final class Router {
 
     func openSubs() {
         go(.more, .subs)
+    }
+
+    /// Studio cheques live under Plan ahead (Way25Map): the Rent jar's link opens them there, so
+    /// Back returns to Plan ahead.
+    func openStudio() {
+        go(.plan, .studio)
+    }
+
+    /// Match your bank, from its reminder: under More › Accounts, so Back returns to Accounts.
+    func openMatchBank() {
+        tab = .more
+        paths[.more] = [.accounts, .matchBank]
+    }
+
+    /// One subscription's renewal check, from its reminder: under More › Subscriptions, so Back
+    /// returns to Subscriptions.
+    func openRenewal(_ billId: String) {
+        tab = .more
+        paths[.more] = [.subs, .renewal(billId)]
     }
 
     /// Debts › Payoff timeline, starting from the saved plan.

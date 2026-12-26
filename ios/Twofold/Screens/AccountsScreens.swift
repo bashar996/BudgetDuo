@@ -19,6 +19,7 @@ import UniformTypeIdentifiers
 /// Edit card, Add a plan and Import statement. Touch and hold an account for Edit and Entries.
 /// Open Duo: a tap shows the item on the right (tap it again for All accounts). Folded and
 /// upright (Fold5Split): a tap opens the details in place of the list, with Back to the list.
+/// Under All accounts, "Match your bank" opens the monthly check (Match25, MatchScreens.swift).
 @MainActor
 struct AccountsView: View {
     @Environment(HouseholdStore.self) private var store
@@ -81,6 +82,9 @@ struct AccountsView: View {
                 pick(nil)
             }
             .rise(0)
+            // Match your bank, once a month (Match25; Way25Map: Accounts › Match your bank).
+            MatchBankEntry(ledger: L) { router.open(.matchBank) }
+                .rise(0)
             if many {
                 SearchField(text: $query, prompt: "Search \(L.accounts.count) accounts")
                     .accessibilityLabel("Search accounts")

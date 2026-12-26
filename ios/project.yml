@@ -27,6 +27,9 @@ targets:
         product: FirebaseAuth
       - package: Firebase
         product: FirebaseFirestore
+      # Home and Lock Screen widgets and the Log spending control (embedded in PlugIns/).
+      - target: TwofoldWidgets
+        embed: true
     settings:
       base:
         # Must match the iOS app registered in Firebase.
@@ -56,6 +59,56 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
+        # twofold://log (Log spending), twofold://today … from the widgets, the Log spending
+        # control and reminders (App/DeepLinks.swift).
+        CFBundleURLTypes:
+          - CFBundleURLName: app.tandem.budget
+            CFBundleURLSchemes:
+              - twofold
+    entitlements:
+      path: Twofold/Twofold.entitlements
+      properties:
+        # Shared with the widgets: the app writes the widget snapshot here (WidgetBridge).
+        com.apple.security.application-groups:
+          - group.app.tandem.budget
+
+  # The widget extension (Wid25Home, Wid25Lock): Safe today (small, medium, Lock Screen
+  # rectangular), Log spending (small, Lock Screen circular), Next bill (Lock Screen inline) and,
+  # on iOS 18, the Log spending control. No Firebase: it only reads the snapshot the app writes
+  # into the App Group (Twofold/Model/WidgetSnapshot.swift).
+  TwofoldWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: TwofoldWidgets
+      - path: Twofold/Model/WidgetSnapshot.swift
+      # The control's intent runs in the app, so both targets compile it.
+      - path: Twofold/App/LogSpendingIntent.swift
+      - path: Twofold/Resources/Fonts/Geist-Medium.ttf
+        buildPhase: resources
+      - path: Twofold/Resources/Fonts/Geist-SemiBold.ttf
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.tandem.budget.widgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        # Set the same team as the Twofold target (Signing & Capabilities), or here:
+        # DEVELOPMENT_TEAM: ABCDE12345
+    info:
+      path: TwofoldWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Twofold
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        UIAppFonts:
+          - Geist-Medium.ttf
+          - Geist-SemiBold.ttf
+    entitlements:
+      path: TwofoldWidgets/TwofoldWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.app.tandem.budget
 
   # Tandem: the Mac app. Shares the iPhone app's data, sync, statement import and the
   # glass design system (Theme, Glass, Motion, Coins); its own shell, pages and panels

@@ -4,7 +4,8 @@ import SwiftUI
 /// - Left (open Duo) / top (folded, upright, ordinary iPhones): "More · December" over
 ///   "Bills" with a 🔁 Subs button (opens Subscriptions); the summary card (the % paid ring,
 ///   "AED X to go · AED Y paid", the colour bar of paid, late and still due, and the
-///   "1 late · AED 389" pill); then the calendar (`BillCalendar`): one coin a day, bigger when
+///   "1 late · AED 389" pill), with the Bills | Spending switch above it (Spending opens the
+///   spending calendar, `Route.spending`); then the calendar (`BillCalendar`): one coin a day, bigger when
 ///   more goes out, a week column with the heaviest week ahead in amber. Tap a day to see only
 ///   its charges (`router.billDay`), tap it again (or All days ✕) for every day.
 /// - Right (open Duo) / below (narrow): "Coming up · Still to pay": Late, Next 7 days and Later
@@ -169,6 +170,10 @@ struct BillsView: View {
     private func calendarColumn(_ L: Ledger, _ M: BillsMonth) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             head(L)
+            // Bills | Spending (Heat25*): Spending opens the spending calendar over Bills.
+            SpendSwitch(picked: 0) { i in
+                if i == 1 { withAnimation(Motion.pick(reduce, Motion.spring)) { router.open(.spending) } }
+            }
             if L.bills.isEmpty {
                 BillsEmptyCard { router.form = .bill(nil) }.rise(0)
             } else {
