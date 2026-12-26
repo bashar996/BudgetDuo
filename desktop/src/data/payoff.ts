@@ -55,7 +55,11 @@ export function payoff(
     start: d.dueThisMonth ? 0 : 1,
     ends: d.endsYm ? Math.max(0, monthsBetween(opts.nowYm, d.endsYm)) : null,
   }))
-  const order = [...ds].sort(opts.strategy === 'snowball' ? (a, b) => a.b - b.b : (a, b) => b.apr - a.apr).map((d) => d.id)
+  // Avalanche: highest rate first; snowball: smallest balance first. Ties go to the smaller
+  // balance, so the order never depends on how the debts happen to be listed.
+  const order = [...ds]
+    .sort((a, b) => (opts.strategy === 'snowball' ? a.b - b.b : b.apr - a.apr) || a.b - b.b)
+    .map((d) => d.id)
   const done: Record<string, number> = {}
   const series = [ds.reduce((a, d) => a + d.b, 0)]
   let interest = 0
