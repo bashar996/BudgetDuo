@@ -10,7 +10,8 @@
     "app": "npm run build && electron .",
     "build": "tsc --noEmit && vite build",
     "dist": "npm run build && electron-builder --mac",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "build": {
     "appId": "app.twofold.desktop",
@@ -54,6 +55,7 @@
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3",
     "vite": "^6.4.6",
+    "vitest": "^2.1.9",
     "xlsx": "^0.18.5"
   },
   "author": "Twofold"

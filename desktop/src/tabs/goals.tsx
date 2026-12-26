@@ -177,8 +177,11 @@ function Body({ L }: { L: Ledger }) {
     timer.current = setTimeout(() => { timer.current = null; act.setExtra(v) }, 250)
   }
 
-  const res = extra === L.extra ? L.debtPlan : simDebt(allDebts, extra, L.strat)
-  const base = simDebt(allDebts, 0, L.strat)
+  // Like with like: both roll freed payments over to the next debt, with and without the extra.
+  const res = extra === L.extra ? L.debtFaster : simDebt(allDebts, extra, L.strat, L.calYm, true)
+  const base = simDebt(allDebts, 0, L.strat, L.calYm, true)
+  // The order list: each debt's normal date first, the faster one (at this extra) second.
+  const normal = L.debtPlan
   const saveNote = extra > 0 && base.months > res.months
     ? (base.months >= NEVER
       ? 'That extra ' + f(extra) + ' is what gets everything cleared at all — without it the balance never comes down.'
@@ -211,10 +214,10 @@ function Body({ L }: { L: Ledger }) {
         </section>
         <section>
           <div style={css('padding-bottom:6px;min-height:44px;display:flex;align-items:center')}><span style={H22}>Order of payoff</span></div>
-          {res.order.map((id, i) => {
+          {normal.order.map((id, i) => {
             const x = allDebts.find((z) => z.id === id)!
             const ln = L.loanBy[id], plan = L.planBy[id]
-            const m = res.done[id]
+            const m = normal.done[id], mf = res.done[id]
             return (
               <button key={id} className="h-row" onClick={() => (x.card ? ui.open({ kind: 'acct', acct: x.card }) : ui.open({ kind: 'loan', id: x.id }))}
                 style={css('display:flex;align-items:center;gap:12px;width:100%;padding:10px 0;background:none;border:none;border-bottom:1px solid var(--line);font:inherit;color:inherit;cursor:pointer;text-align:left')}>
@@ -225,7 +228,8 @@ function Body({ L }: { L: Ledger }) {
                 </span>
                 <span style={css('display:flex;flex-direction:column;align-items:flex-end')}>
                   <span style={css('font-size:15px;font-weight:500;white-space:nowrap')}>{f(Math.round(x.balance))}</span>
-                  <span style={css('font-size:12.5px;color:var(--mute)')}>{m ? 'clear ' + mLabel(addM(curYm, m), true) : 'not cleared at this pace'}</span>
+                  <span style={css('font-size:12.5px;color:var(--mute)')}>{m !== undefined ? 'clear ' + mLabel(addM(curYm, m), true) : 'not cleared at this pace'}</span>
+                  {mf !== undefined && <span style={css('font-size:12px;color:var(--mute)')}>{'faster ' + mLabel(addM(curYm, mf), true)}</span>}
                 </span>
               </button>
             )
@@ -264,7 +268,7 @@ export const goalsTab: TabDef = {
   stage: 'cream',
   kicker: () => 'Payoff plan, loans and cards',
   hero: (L) => {
-    const { f, allDebts, debtPlan: res, calYm: curYm } = L
+    const { f, allDebts, debtPlan: res, debtFaster: fast, calYm: curYm } = L
     const total = f(Math.round(sum(allDebts, (x) => x.balance)))
     const never = res.months >= NEVER
     const stp = Math.max(1, Math.ceil(res.series.length / 30)), dHi = res.series[0] || 1
@@ -275,14 +279,16 @@ export const goalsTab: TabDef = {
       title: mLabel(addM(curYm, i * stp), true) + ' · ' + f(Math.round(v)),
     }))
     const payments = sum(allDebts, (x) => x.min)
-    const monthly = f(Math.round(payments + L.extra)) + ' a month goes to debt in total. '
+    const fasterDate = fast.months >= NEVER ? 'not at this pace' : mLabel(addM(curYm, fast.months), true)
+    const faster = 'Faster: keep paying ' + f(Math.round(payments + L.extra)) + ' a month · ' + fasterDate + '. Faster means when a debt ends, its payment goes to the next one.'
     return {
       label: 'Debt-free by',
       num: !allDebts.length ? 'Debt-free' : never ? 'Not at this pace' : mLabel(addM(curYm, res.months), true),
       fg: LAV,
-      sub: never
-        ? monthly + 'That isn’t enough to outrun the interest, so the balance never clears. Add a little extra below.'
-        : monthly + 'As each one clears, its payment rolls onto the next.',
+      sub: !allDebts.length ? 'Nothing owed.'
+        : never
+          ? 'The set payments don’t outrun the interest, so the balance never clears. ' + faster
+          : 'Each debt on its own payment. ' + faster,
       stats: [['Owed today', total], ['Monthly payments', f(Math.round(payments))], ['Interest to go', never ? '—' : f(Math.round(res.interest))]],
       bars,
     }

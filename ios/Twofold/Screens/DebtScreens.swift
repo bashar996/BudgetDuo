@@ -130,19 +130,24 @@ struct DebtView: View {
         /// "Highest interest first" / "Smallest first"
         var how: String
         var stuck: Bool
+        /// The faster date (freed payments and the extra go to the next debt).
+        var faster: String
+        /// "AED 3,758": set payments plus extra, what the faster date keeps paying.
+        var fasterMonthly: String
     }
 
     private func summary(_ L: Ledger) -> Summary {
         let debts = L.allDebts
-        let plan = L.debtPlan()
+        // "Debt-free by" is the normal date: each debt on its own payment, nothing rolled over,
+        // loans and plans on their agreed end month (as on each loan's page).
+        let plan = L.payoffNormal
         let none = debts.isEmpty
         let stuck = !none && plan.months >= 720
         let total: Double = debts.reduce(0.0) { $0 + $1.balance }
         let setPay: Double = L.debtMonthly
         let extra: Double = L.extraPayment
-        let free: String = none ? "Debt-free"
-            : stuck ? "Not at this rate"
-            : DateKit.monthLabel(DateKit.addMonths(L.calendarYm, plan.months), short: true)
+        let free: String = none ? "Debt-free" : L.payoffLabel(plan.months)
+        let faster: String = none ? "Debt-free" : L.payoffLabel(L.payoffFaster.months)
         let split: String
         if none {
             split = "Nothing owed. Enjoy it."
@@ -155,7 +160,8 @@ struct DebtView: View {
         }
         let how: String = L.strategy == "snowball" ? "Smallest first" : "Highest interest first"
         return Summary(count: debts.count, total: total, free: free, freeLabel: none ? "No debt" : "Debt-free by",
-                       monthly: L.money.f(none ? 0 : setPay + extra), split: split, how: how, stuck: stuck)
+                       monthly: L.money.f(none ? 0 : setPay + extra), split: split, how: how, stuck: stuck,
+                       faster: faster, fasterMonthly: L.money.f(L.fasterMonthly))
     }
 
     // MARK: List
@@ -398,6 +404,17 @@ struct DebtView: View {
             Text(s.split).font(.geist(12)).foregroundStyle(s.stuck ? Tok.hot : Tok.sub)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
+            if s.count > 0 {
+                // The faster date second: freed payments (and the extra) go to the next debt.
+                Text("Faster: keep paying \(s.fasterMonthly) a month · \(s.faster)")
+                    .font(.geist(13, .medium)).foregroundStyle(Tok.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+                Text("Faster means when a debt ends, its payment goes to the next one.")
+                    .font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
+            }
             FlowRow(spacing: 8) {
                 Chip("Highest interest first", on: avalanche, height: 38, fontSize: 13, hPad: 14) {
                     store.setStrategy("avalanche")
@@ -446,7 +463,8 @@ struct DebtView: View {
     /// off (14pt medium).
     private func orderCard(_ L: Ledger) -> some View {
         let debts = L.allDebts
-        let plan = L.debtPlan()
+        let plan = L.payoffNormal
+        let fast = L.payoffFaster
         let rows: [DebtLine] = plan.order.compactMap { id in debts.first(where: { $0.id == id }) }
         return VStack(alignment: .leading, spacing: 0) {
             Cap("Pay off in this order").padding(.top, 4).padding(.bottom, 6)
@@ -455,7 +473,7 @@ struct DebtView: View {
             }
             ForEach(Array(rows.enumerated()), id: \.element.id) { k, line in
                 DebtLineRow(title: orderTitle(line, L), sub: "\(L.money.f(line.balance)) · \(DebtText.aprLine(line.apr))",
-                            value: paidOffText(line, plan, L), first: k == 0) {
+                            value: paidOffText(line, plan, L), first: k == 0, value2: fasterText(line, fast, L)) {
                     DebtNumberTile(n: k + 1)
                 }
             }
@@ -472,10 +490,16 @@ struct DebtView: View {
         return line.name
     }
 
-    /// "Paid off Apr 2027", or "Not at this rate" when the plan never clears it.
+    /// "Paid off Apr 2027" (the normal date), or "Not at this rate" when the plan never clears it.
     private func paidOffText(_ line: DebtLine, _ plan: DebtPlan, _ L: Ledger) -> String {
         guard let m = plan.done[line.id] else { return "Not at this rate" }
-        return "Paid off " + DateKit.monthLabel(DateKit.addMonths(L.calendarYm, m), short: true)
+        return "Paid off " + L.payoffLabel(m)
+    }
+
+    /// "Faster Jan 2027": the same debt when freed payments and the extra roll over.
+    private func fasterText(_ line: DebtLine, _ plan: DebtPlan, _ L: Ledger) -> String? {
+        guard let m = plan.done[line.id] else { return nil }
+        return "Faster " + L.payoffLabel(m)
     }
 
     // MARK: Loan details
@@ -921,6 +945,8 @@ private struct DebtLineRow<Leading: View>: View {
     var sub: String
     var value: String
     var first: Bool
+    /// A second, smaller date under the value (the faster payoff date).
+    var value2: String? = nil
     @ViewBuilder var leading: Leading
 
     var body: some View {
@@ -932,8 +958,14 @@ private struct DebtLineRow<Leading: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            Text(value).font(.geist(14, .medium)).foregroundStyle(Tok.text)
-                .lineLimit(1).fixedSize()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(value).font(.geist(14, .medium)).foregroundStyle(Tok.text)
+                    .lineLimit(1).fixedSize()
+                if let value2 {
+                    Text(value2).font(.geist(12)).foregroundStyle(Tok.sub)
+                        .lineLimit(1).fixedSize()
+                }
+            }
         }
         .padding(.vertical, 10)
         .overlay(alignment: .top) {

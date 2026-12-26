@@ -126,38 +126,6 @@ func m2Flow(_ t: Tx, _ id: String) -> Double {
     }
 }
 
-/// The debt payoff with a different extra each month (Ledger.debtPlan's maths).
-func m2SimDebt(_ debts: [DebtLine], extra: Double, strategy: String) -> (months: Int, interest: Double) {
-    var ds: [(id: String, b: Double, apr: Double, min: Double)] = debts.map { (id: $0.id, b: $0.balance, apr: $0.apr, min: $0.min) }
-    let order: [String] = ds.sorted { strategy == "snowball" ? $0.b < $1.b : $0.apr > $1.apr }.map { $0.id }
-    var months = 0
-    var interest = 0.0
-    while ds.contains(where: { $0.b > 0.01 }) && months < 720 {
-        months += 1
-        var pool = extra
-        for i in ds.indices {
-            if ds[i].b > 0.01 {
-                let int: Double = ds[i].b * ds[i].apr / 1200
-                interest += int
-                ds[i].b += int
-                let p: Double = min(ds[i].b, ds[i].min)
-                ds[i].b -= p
-                pool += ds[i].min - p
-            } else {
-                pool += ds[i].min
-            }
-        }
-        for id in order {
-            guard pool > 0 else { break }
-            if let i = ds.firstIndex(where: { $0.id == id }), ds[i].b > 0.01 {
-                let p: Double = min(ds[i].b, pool)
-                ds[i].b -= p
-                pool -= p
-            }
-        }
-    }
-    return (months, interest)
-}
 
 // MARK: Files and clipboard (Mac)
 
