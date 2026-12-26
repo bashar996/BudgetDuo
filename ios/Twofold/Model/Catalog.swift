@@ -111,6 +111,15 @@ enum Catalog {
         return defaultJar(id, group: group, variable: variable)
     }
 
+    /// The same, with `billCat` (your parents' rent's own category, `ParentsCat.only`) kept with
+    /// the bills whatever its saved place, so its cheque is counted once, as the bill. Use
+    /// `Ledger.jar(of:)` where there's a ledger.
+    static func jar(_ id: String, group: CatGroup, variable: Bool, _ h: Household, billCat: String?) -> String? {
+        if group == .personal { return nil }
+        if let c = billCat, c == id { return "bill" }
+        return jar(id, group: group, variable: variable, h)
+    }
+
     static func isPocketMoney(_ id: String) -> Bool { id == "allowA" || id == "allowB" }
 
     static let groups: [(CatGroup, String)] = [(.needs, "Needs"), (.wants, "Wants"), (.personal, "Pocket money")]

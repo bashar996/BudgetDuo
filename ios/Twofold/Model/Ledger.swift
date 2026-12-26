@@ -140,6 +140,14 @@ struct Ledger {
     let prevExpenses: [Tx]
     let spentByCat: [String: Double]
     let rows: [BudgetRow]
+    /// Your parents' rent bill's category and how the jars treat it (`RentJar.parentsCat`).
+    let parentsCat: ParentsCat?
+    /// This month's expenses as the spending jars count them: without your parents' cheques,
+    /// which are counted once, as their bill.
+    let jarExpenses: [Tx]
+    /// The budget rows as the spending jars count them: each one's spending (and what rolled
+    /// over) without your parents' cheques. The same as `rows` when no parents' bill is picked.
+    let jarRows: [BudgetRow]
     /// "yyyy-MM-dd" of `today`.
     let todayIso: String
     /// Loan id → its state today (from the loan and its payment entries).
@@ -205,13 +213,51 @@ struct Ledger {
         self.loanStates = loanStates ?? Ledger.computeLoanStates(debts, tx, today: iso)
 
         let names = (a: household.nameA, b: household.nameB)
-        rows = Catalog.effective(household).map { c in
+        let budgets: [String: Double] = household.budgets
+        func row(_ c: Category, spent s: [String: Double], before ps: [String: Double]) -> BudgetRow {
             let name = c.id == "allowA" ? names.a + "’s pocket money" : c.id == "allowB" ? names.b + "’s pocket money" : c.name
-            let limit = household.budgets[c.id] ?? 0
+            let limit = budgets[c.id] ?? 0
             return BudgetRow(id: c.id, group: c.group, name: name, variable: c.variable, limit: limit,
-                             carry: roll ? limit - (psp[c.id] ?? 0) : 0, spent: sp[c.id] ?? 0)
+                             carry: roll ? limit - (ps[c.id] ?? 0) : 0, spent: s[c.id] ?? 0)
+        }
+        let cats: [Category] = Catalog.effective(household)
+        let allRows: [BudgetRow] = cats.map { row($0, spent: sp, before: psp) }
+        rows = allRows
+
+        // Your parents' cheques are their bill's: the jars count without them.
+        let pc: ParentsCat? = RentJar.parentsCat(household, bills: bills, tx: tx)
+        parentsCat = pc
+        if pc == nil {
+            jarExpenses = monthExpenses
+            jarRows = allRows
+        } else {
+            let h: Household = household
+            let jExp: [Tx] = monthExpenses.filter { !RentJar.isParentsCheque($0, h) }
+            var jsp: [String: Double] = [:]
+            jExp.forEach { jsp[$0.cat, default: 0] += $0.amt }
+            var jpsp: [String: Double] = [:]
+            pExp.filter { !RentJar.isParentsCheque($0, h) }.forEach { jpsp[$0.cat, default: 0] += $0.amt }
+            jarExpenses = jExp
+            jarRows = cats.map { row($0, spent: jsp, before: jpsp) }
         }
     }
+
+    // MARK: Jars
+
+    /// Your parents' rent's own category (`ParentsCat.only`): a bill category, not a jar.
+    var parentsBillCat: String? {
+        guard let p = parentsCat, p.only else { return nil }
+        return p.id
+    }
+
+    /// Where a category's money sits on Budget (`Catalog.jar`): "wk", "kids", "home", "fun" or
+    /// "bill", nil for pocket money, with your parents' rent's own category with the bills.
+    /// Every page that builds jars from categories asks here, so the cheque counts once.
+    func jar(_ id: String, group: CatGroup, variable: Bool) -> String? {
+        Catalog.jar(id, group: group, variable: variable, household, billCat: parentsBillCat)
+    }
+
+    func jar(of r: BudgetRow) -> String? { jar(r.id, group: r.group, variable: r.variable) }
 
     // MARK: Names
 
