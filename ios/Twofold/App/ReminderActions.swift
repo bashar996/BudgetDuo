@@ -114,8 +114,9 @@ enum ReminderActions {
         let today: String = DateKit.iso(now)
         switch action {
         case paySplit:
-            await splitAsUsual(info)
-            LocalReminders.cancel(payTonightId)
+            // Short and not trimmed to fit: nothing is split, and a "Tonight" already asked for
+            // still comes (the jars are still waiting).
+            if await splitAsUsual(info) { LocalReminders.cancel(payTonightId) }
         case payTonight:
             LocalReminders.snooze(.payday, id: payTonightId, from: c, at: ReminderSnooze.tonight(now: now, cal))
 
@@ -185,14 +186,19 @@ enum ReminderActions {
     }
 
     /// Split as Usual: every jar of that payday still empty is filled, as Hold to split it all
-    /// does (the rent jar's 1st set-aside, the others ticked). Nothing moves money. The jars and
-    /// the rent jar's amount were worked out when the reminder was scheduled (`PaydayReminder`).
-    private static func splitAsUsual(_ info: [String: String]) async {
-        guard let key = info["payKey"], !key.isEmpty else { return }
+    /// does (the rent jar's 1st set-aside, the others ticked). Nothing moves money. The jars, the
+    /// rent jar's amount and how short the pay was were worked out when the reminder was
+    /// scheduled (`PaydayReminder`). While the pay is short and that payday's trims don't cover
+    /// it, nothing is split (Fix28Pay: the split waits for a trim on Payday). Returns false then.
+    @discardableResult
+    private static func splitAsUsual(_ info: [String: String]) async -> Bool {
+        guard let key = info["payKey"], !key.isEmpty else { return true }
         let kinds: [String] = (info["jars"] ?? "").split(separator: ",").map(String.init)
         let rent: Double = Double(info["rent"] ?? "") ?? 0
+        let short: Double = Double(info["short"] ?? "") ?? 0
         let ctx: AutoLogEngine.Context? = await AutoLogEngine.context()
         let record: PaydayRecord? = ctx?.household.paydayLog?[key]
+        if Payday.stillShort(short: short, record: record) { return false }
         let rentPut: Double = ctx?.household.rentIn?[key] ?? 0
         var fields: [String: ReminderLaterWrite.Value] = [:]
         for k in kinds {
@@ -202,8 +208,9 @@ enum ReminderActions {
                 fields["paydayLog.\(key).jars.\(k)"] = .bool(true)
             }
         }
-        guard !fields.isEmpty else { return }
+        guard !fields.isEmpty else { return true }
         await write(fields, ctx: ctx)
+        return true
     }
 
     /// A jar for the new place: its entries still asking are filed there, and the household

@@ -261,6 +261,173 @@ final class PaydayTests: XCTestCase {
         XCTAssertEqual(Payday.coinScale(toSplit: 16_513, income: 31_500), half, accuracy: 0.0001)
     }
 
+    // MARK: Short (Fix28Pay)
+
+    /// The Fix28Pay board: 25,667 came in, the jars take 25,987.
+    private func shortInput(other: Double = 2_280) -> PaydayInput {
+        var i = boardInput()
+        i.income = 25_667
+        i.otherJars = other
+        return i
+    }
+
+    private func num(_ v: Double) -> String { String(Int(v.rounded())) }
+
+    func testShortComparesWhatCameInWithTheJars() {
+        let p = PaydayPlan(shortInput())
+        XCTAssertEqual(p.short, 320, accuracy: 0.001)
+        XCTAssertTrue(p.isShort)
+        XCTAssertTrue(p.canFit)
+        let fits = PaydayPlan(boardInput())
+        XCTAssertEqual(fits.short, 0)
+        XCTAssertFalse(fits.isShort)
+        XCTAssertTrue(fits.cover().isEmpty)
+        XCTAssertEqual(fits.trimStep(.weekly), 0)
+    }
+
+    func testBillsRentsAndDebtsAreLocked() {
+        XCTAssertEqual(PaydayJarKind.allCases.filter(\.locked), [.bills, .rent, .parents, .debts])
+        let p = PaydayPlan(shortInput())
+        for k in [PaydayJarKind.bills, .rent, .parents, .debts] { XCTAssertEqual(p.trimStep(k), 0) }
+        // A trim stored for a locked jar never counts.
+        let t = p.trimmed(["bills": 500, "debts": 320])
+        XCTAssertEqual(t.amount(.bills), 2_729)
+        XCTAssertEqual(t.short, 320, accuracy: 0.001)
+        XCTAssertEqual(PaydayRecord(trim: ["bills": 500, "weekly": 100]).trimTotal, 100)
+    }
+
+    /// A jar's − takes up to 100, never more than the gap or what it holds.
+    func testAJarsMinusTakesUpTo100() {
+        let p = PaydayPlan(shortInput())
+        XCTAssertEqual(p.trimStep(.weekly), 100)
+        XCTAssertEqual(p.trimStep(.savings), 100)
+        let nearly = p.trimmed(["weekly": 290])
+        XCTAssertEqual(nearly.short, 30, accuracy: 0.001)
+        XCTAssertEqual(nearly.trimStep(.pocket), 30, accuracy: 0.001)
+        var small = shortInput(other: 60)
+        small.income = 25_987 - 2_280 + 60 - 320
+        let tiny = PaydayPlan(small)
+        XCTAssertEqual(tiny.short, 320, accuracy: 0.001)
+        XCTAssertEqual(tiny.trimStep(.jars), 60, accuracy: 0.001)
+        var deep = shortInput()
+        deep.income = 25_987 - 3_000
+        let empty = PaydayPlan(deep).trimmed(["jars": 2_280])
+        XCTAssertEqual(empty.short, 720, accuracy: 0.001)
+        XCTAssertEqual(empty.trimStep(.jars), 0)
+        XCTAssertEqual(empty.trimStep(.weekly), 100)
+    }
+
+    /// The trim is for this month only: the plan as Budget made it is untouched.
+    func testATrimOnlyChangesThisMonthsPlan() {
+        let base = PaydayPlan(shortInput())
+        let t = base.trimmed(["jars": 320])
+        XCTAssertEqual(t.amount(.jars), 1_960, accuracy: 0.001)
+        XCTAssertEqual(t.cut(.jars), 320, accuracy: 0.001)
+        XCTAssertEqual(t.cutTotal, 320, accuracy: 0.001)
+        XCTAssertFalse(t.isShort)
+        XCTAssertEqual(t.leftOver, 0, accuracy: 0.001)
+        XCTAssertEqual(base.amount(.jars), 2_280)
+        XCTAssertEqual(base.cutTotal, 0)
+        XCTAssertEqual(base.trimmed(nil), base)
+        XCTAssertEqual(base.trimmed([:]), base)
+        // Never below 0; a jar trimmed to 0 stays (shown as 0) and leaves the ring.
+        let all = base.trimmed(["pocket": 5_000])
+        XCTAssertEqual(all.amount(.pocket), 0)
+        XCTAssertEqual(all.cut(.pocket), 1_000)
+        XCTAssertTrue(all.has(.pocket))
+        XCTAssertFalse(all.arcs().contains { $0.id == "pocket" })
+    }
+
+    func testTakeTheGapFromOther() {
+        let p = PaydayPlan(shortInput())
+        let takes = p.cover()
+        XCTAssertEqual(takes, [PaydayTake(kind: .jars, amount: 320)])
+        XCTAssertEqual(Payday.takeLine(takes, num: num), "Take 320 from Other")
+        let after = Payday.trimAfter(p, takes: takes)
+        XCTAssertEqual(after, [.jars: 320])
+        XCTAssertFalse(p.trimmed(["jars": after[.jars] ?? 0]).isShort)
+    }
+
+    /// Other holds less: the rest from the largest jar that can be trimmed, and both are named.
+    func testOtherHoldsLessNamesBothJars() {
+        var i = shortInput()
+        i.otherJars = 200
+        i.income = 25_987 - 2_280 + 200 - 320
+        let p = PaydayPlan(i)
+        XCTAssertEqual(p.short, 320, accuracy: 0.001)
+        let takes = p.cover()
+        XCTAssertEqual(takes, [PaydayTake(kind: .jars, amount: 200), PaydayTake(kind: .weekly, amount: 120)])
+        XCTAssertEqual(Payday.takeLine(takes, num: num), "Take 200 from Other and 120 from Weekly")
+        let after = Payday.trimAfter(p, takes: takes)
+        var trim: [String: Double] = [:]
+        for (k, v) in after { trim[k.rawValue] = v }
+        XCTAssertFalse(p.trimmed(trim).isShort)
+    }
+
+    /// The largest after a trim; a tie goes to Budget's order; past the largest, the next one.
+    func testTheLargestJarCountsThisMonthsTrims() {
+        var i = boardInput()
+        i.otherJars = 0
+        i.savings = 3_000
+        i.weekly = 3_000
+        i.pocket = 1_000
+        i.income = i.bills + i.rent + i.parents + i.debts + 3_000 + 3_000 + 1_000 - 4_000
+        let p = PaydayPlan(i)
+        XCTAssertEqual(p.short, 4_000, accuracy: 0.001)
+        XCTAssertFalse(p.has(.jars))
+        XCTAssertEqual(p.cover(), [PaydayTake(kind: .savings, amount: 3_000), PaydayTake(kind: .weekly, amount: 1_000)])
+        XCTAssertEqual(Payday.takeLine(p.cover(), num: num), "Take 3000 from Savings and 1000 from Weekly")
+        let t = p.trimmed(["savings": 100])
+        XCTAssertEqual(t.cover(), [PaydayTake(kind: .weekly, amount: 3_000), PaydayTake(kind: .savings, amount: 900)])
+        // Adds to what the jar already had off.
+        XCTAssertEqual(Payday.trimAfter(t, takes: t.cover()), [.weekly: 3_000, .savings: 1_000])
+        let three = [PaydayTake(kind: .jars, amount: 200), PaydayTake(kind: .weekly, amount: 100),
+                     PaydayTake(kind: .pocket, amount: 20)]
+        XCTAssertEqual(Payday.takeLine(three, num: num), "Take 200 from Other, 100 from Weekly and 20 from Pocket")
+    }
+
+    /// When bills, rents and debts alone take more than came in, trimming can't make it fit.
+    func testNothingToTakeWhenTheLockedJarsAloneAreTooMuch() {
+        var i = shortInput()
+        i.income = 10_000
+        let p = PaydayPlan(i)
+        XCTAssertTrue(p.isShort)
+        XCTAssertFalse(p.canFit)
+        XCTAssertTrue(p.cover().isEmpty)
+        XCTAssertEqual(p.trimStep(.weekly), 100)
+    }
+
+    /// "All set" only once every jar is full and the pay covers them.
+    func testAllSetOnlyWhenEveryJarIsFullAndItFits() {
+        let p = PaydayPlan(shortInput())
+        let all = Set(p.jars.map(\.kind))
+        XCTAssertTrue(p.isDone(all))
+        XCTAssertFalse(p.isAllSet(all))
+        let t = p.trimmed(["jars": 320])
+        XCTAssertTrue(t.isAllSet(all))
+        XCTAssertFalse(t.isAllSet([.bills]))
+        XCTAssertTrue(PaydayPlan(boardInput()).isAllSet(all))
+    }
+
+    /// Savings trimmed this month: the bank line moves what's left; trimmed to 0, no line.
+    func testTheBankChecklistFollowsTheTrim() {
+        let p = PaydayPlan(shortInput()).trimmed(["savings": 320])
+        XCTAssertEqual(Payday.bankLines(p, record: PaydayRecord()).first?.amount, 2_680)
+        let none = PaydayPlan(shortInput()).trimmed(["savings": 3_000])
+        XCTAssertEqual(Payday.bankLines(none, record: PaydayRecord()).map { $0.id }, ["rent"])
+    }
+
+    /// Split as Usual from the reminder waits while the pay is short and not trimmed to fit.
+    func testSplitAsUsualWaitsWhileShort() {
+        XCTAssertFalse(Payday.stillShort(short: 0, record: nil))
+        XCTAssertFalse(Payday.stillShort(short: 0.3, record: nil))
+        XCTAssertTrue(Payday.stillShort(short: 320, record: nil))
+        XCTAssertTrue(Payday.stillShort(short: 320, record: PaydayRecord()))
+        XCTAssertTrue(Payday.stillShort(short: 320, record: PaydayRecord(trim: ["jars": 200])))
+        XCTAssertFalse(Payday.stillShort(short: 320, record: PaydayRecord(trim: ["jars": 200, "weekly": 120])))
+        XCTAssertTrue(Payday.stillShort(short: 320, record: PaydayRecord(trim: ["bills": 320])))
+    }
+
     // MARK: Stored record
 
     func testARecordDecodesLeniently() throws {
@@ -270,5 +437,12 @@ final class PaydayTests: XCTestCase {
         XCTAssertEqual(r.leftChoice, .debt)
         XCTAssertNil(r.leftAmt)
         XCTAssertTrue(r.ticked("savings"))
+        XCTAssertNil(r.trim)
+        let t = try JSONDecoder().decode(PaydayRecord.self, from: Data(#"{"trim": {"jars": 320, "weekly": 120}}"#.utf8))
+        XCTAssertEqual(t.trim, ["jars": 320, "weekly": 120])
+        XCTAssertEqual(t.trimTotal, 440, accuracy: 0.001)
+        let bad = try JSONDecoder().decode(PaydayRecord.self, from: Data(#"{"jars": {"bills": true}, "trim": "oops"}"#.utf8))
+        XCTAssertNil(bad.trim)
+        XCTAssertEqual(bad.jars, ["bills": true])
     }
 }
