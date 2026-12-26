@@ -104,8 +104,8 @@ final class AutoLogTests: XCTestCase {
         XCTAssertEqual(r?.merchant, "NETFLIX.COM")
         XCTAssertEqual(r?.amounts.count, 2)
         // In the household's currency: the AED amount the text gives.
-        guard let r else { return }
-        let local = AutoLog.localize(r, to: "AED")
+        guard let got = r else { return }
+        let local = AutoLog.localize(got, to: "AED")
         XCTAssertEqual(local.amount ?? 0, 47.71, accuracy: 0.001)
         XCTAssertNil(local.foreign)
     }

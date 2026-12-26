@@ -281,7 +281,7 @@ struct PayJarGlyph: View {
         .frame(height: sizes.jarH)
         .overlay(alignment: .topTrailing) {
             if filled {
-                Text("✓").font(.geist(12, .bold)).foregroundStyle(PayInk.lime)
+                Text("✓").font(.geist(12, .semibold)).foregroundStyle(PayInk.lime)
                     .frame(width: 25, height: 25)
                     .background(Circle().fill(PayInk.ink))
                     .overlay { Circle().strokeBorder(PayInk.lime, lineWidth: 2) }
@@ -748,7 +748,7 @@ struct PaydayView: View {
                 ZStack {
                     if on {
                         Circle().fill(Way25Ink.tickGradient)
-                        Text("✓").font(.geist(14, .bold)).foregroundStyle(PayInk.ink)
+                        Text("✓").font(.geist(14, .semibold)).foregroundStyle(PayInk.ink)
                     } else {
                         Circle().strokeBorder(Way25Ink.edge, style: StrokeStyle(lineWidth: 2, dash: [3, 3]))
                     }

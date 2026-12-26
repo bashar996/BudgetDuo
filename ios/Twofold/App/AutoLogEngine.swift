@@ -153,7 +153,7 @@ enum AutoLogEngine {
         let ref: DocumentReference = db.collection("households").document(householdId)
         var snap: DocumentSnapshot? = try? await ref.getDocument(source: .cache)
         if snap?.exists != true { snap = try? await ref.getDocument() }
-        guard let snap, let h = try? snap.data(as: Household.self) else { return nil }
+        guard let doc = snap, let h = try? doc.data(as: Household.self) else { return nil }
         let accSnap: QuerySnapshot? = try? await ref.collection("accounts").getDocuments(source: .cache)
         let accounts: [Account] = (accSnap?.documents ?? []).compactMap { try? $0.data(as: Account.self) }
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
