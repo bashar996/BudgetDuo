@@ -963,18 +963,16 @@ struct BudgetView: View {
     }
 
     /// The month (".card" 16 × 18): the caption, what's left (34pt) and "left to spend" (15pt
-    /// medium, soft), the bar with today's line, what's spent and what that leaves a day (13pt).
+    /// medium, soft), the bar with today's line and what's spent (13pt). Fix28: no daily amount
+    /// here; Safe today is the one daily amount in the app.
     private func headCard(_ L: Ledger, _ B: Blend) -> some View {
         let m = L.money
         let g = B.total
         let over = g.left < -0.5
         let big: String = over ? m.f(-g.left) : m.f(g.left)
         let word: String = over ? " over" : " left to spend"
-        let days = B.monthDaysLeft
-        let daysText: String = "\(days) day" + (days == 1 ? "" : "s")
-        let sub: String = over
-            ? m.f(g.spent) + " spent of " + m.num(g.limit) + " · move money in to cover it"
-            : m.f(g.spent) + " spent of " + m.num(g.limit) + " · about " + m.f(g.perDay) + " a day for " + daysText
+        let spentOf: String = m.f(g.spent) + " spent of " + m.num(g.limit)
+        let sub: String = over ? spentOf + " · move money in to cover it" : spentOf
         let cap: String = wide ? "Budget · \(L.monthName) · day \(L.dayIndex) of \(L.periodDays)" : "This month"
         let aria: String = m.f(g.spent) + " spent of " + m.f(g.limit) + ". By today you would expect about " + m.f(g.line) + "."
         return Button { pick(.month) } label: {
@@ -2327,22 +2325,10 @@ struct BudgetView: View {
         }
     }
 
-    /// Extra to debt in steps of 250, the debt-free date and the buffer after it, the payoff plan.
+    /// Extra to debt (Fix28Extra, `ExtraToDebtCard`): − / + in steps of 250 moves the bolt, both
+    /// debt-free dates under it, then months sooner, less interest and what's left in the buffer.
     private func extraCard(_ L: Ledger, _ B: Blend) -> some View {
-        let m = L.money
-        let extra = L.extraPayment
-        return card {
-            Cap("Extra to debt · paid with the bills")
-            stepRow("Each month", value: m.f(extra), less: "Pay \(m.num(250)) less", more: "Pay \(m.num(250)) more",
-                    minus: { store.setExtra(max(0, extra - 250)) }, plus: { store.setExtra(extra + 250) })
-            HStack(alignment: .top, spacing: 10) {
-                stat("Debt-free by", L.debtFreeLabel, color: Tok.text)
-                stat("Bill buffer after this", m.f(B.buffer), color: B.buffer < 0 ? Tok.hot : Tok.text)
-            }
-            .padding(.top, 12)
-            pill("Open payoff plan") { router.openDebts() }
-                .padding(.top, 12)
-        }
+        ExtraToDebtCard(ledger: L, buffer: B.buffer)
     }
 
     private func stat(_ label: String, _ value: String, color: Color) -> some View {

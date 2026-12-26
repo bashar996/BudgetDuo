@@ -112,6 +112,12 @@ struct Household: Codable, Equatable {
     /// The month of the first of your parents' 12 cheques ("yyyy-MM"); a new book of 12 starts
     /// every 12 months from it.
     var parentsFrom: String?
+    /// Fix28: the account the rent jar's money waits in (an account id). Missing or "": with the
+    /// everyday money, so the 30-day forecast takes the cheque off its balance. An account the
+    /// forecast leaves out (savings, say): the cheque is left out too ("From the rent jar").
+    var rentAcct: String?
+    /// Fix28: the same for the money put away for the studio cheques.
+    var studioAcct: String?
     // MARK: Studio cheques (Chq25)
     /// Cheques for a place you're buying (paid in instalments to the developer): id → cheque.
     /// See `StudioPlan`.

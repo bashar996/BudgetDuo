@@ -346,15 +346,14 @@ struct TodayView: View {
     }
 
     // This month (kept from before; the board has no card for it, so it takes the board's card
-    // look: "This month ›" like "Spent today ›", the figure, a bar, who spent, what's safe a day)
+    // look: "This month ›" like "Spent today ›", the figure, a bar, who spent). Fix28: no daily
+    // amount here; Safe today is the one daily amount in the app.
 
     private func thisMonth(_ L: Ledger) -> some View {
         let ratio: Double = L.totalSpent / max(L.totalAvail, 1)
         let catCount = L.rows.filter { $0.spent > 0 }.count
         let sub: String = "of \(L.money.f(L.totalAvail)) · \(catCount) categor\(catCount == 1 ? "y" : "ies") used"
-        let safe = L.safeToSpend
-        let perDay: String? = safe > 0 ? "About \(L.money.f(safe / Double(L.daysLeft))) a day for \(L.daysLeft) day\(L.daysLeft == 1 ? "" : "s"), bills covered"
-            : (L.totalLimit > 0 ? "Budgets are used up for now. Bills are still covered." : nil)
+        let usedUp: String? = L.safeToSpend <= 0 && L.totalLimit > 0 ? "Budgets are used up for now. Bills are still covered." : nil
         return Button { router.open(.reports) } label: {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 4) {
@@ -376,8 +375,8 @@ struct TodayView: View {
                     whoSpent(L, .joint)
                 }
                 .padding(.top, 14)
-                if let perDay {
-                    Text(perDay).font(.geist(13)).foregroundStyle(Tok.sub).padding(.top, 12)
+                if let usedUp {
+                    Text(usedUp).font(.geist(13)).foregroundStyle(Tok.sub).padding(.top, 12)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
