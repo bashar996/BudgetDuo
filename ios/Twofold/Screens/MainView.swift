@@ -246,6 +246,8 @@ struct RouteView: View {
         case .payoff: PayoffTimelineView()
         case .payoffDebt(let id): PayoffTimelineView(debt: id)
         case .buyout: BuyoutView()
+        case .rentJar: RentJarView()
+        case .studio: StudioChequesView()
         case .subs: SubscriptionsView()
         case .export: ExportView()
         case .loan(let id): LoanPage(id: id)

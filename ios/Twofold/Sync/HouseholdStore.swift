@@ -363,6 +363,14 @@ final class HouseholdStore {
         root.updateData(fields, completion: report)
     }
 
+    /// Removes household fields by path ("studio.abc": a studio cheque).
+    func removeHouseholdFields(_ paths: [String]) {
+        guard !paths.isEmpty else { return }
+        var fields: [AnyHashable: Any] = [:]
+        for p in paths { fields[p] = FieldValue.delete() }
+        root.updateData(fields, completion: report)
+    }
+
     /// Records what was moved between you this month (settle-up), so later shared
     /// spending still shows, and adds it to the settle-up history (who, when, who marked it).
     /// `amount` is what was owed (B owes A positive).

@@ -35,6 +35,12 @@ enum Route: Hashable {
     /// Payoff timeline › Buyout test (Buyout10*): one new loan in place of the picked debts.
     /// It never changes the real debts.
     case buyout
+    /// Budget › Rent jar (Rent25*): your rent cheques every few months, a share put in each 1st,
+    /// and your parents' 12 monthly cheques.
+    case rentJar
+    /// Plan ahead › Studio cheques (Chq25*): the cheques for a place you're buying, what to put
+    /// away each month and whether it fits.
+    case studio
 
     /// The page's title.
     var title: String {
@@ -54,6 +60,8 @@ enum Route: Hashable {
         case .payoff: return "Payoff timeline"
         case .payoffDebt: return "Debt"
         case .buyout: return "Buyout test"
+        case .rentJar: return "Rent jar"
+        case .studio: return "Studio cheques"
         case .loan: return "Loan"
         case .pots: return "Savings pots"
         case .worth: return "Net worth"
@@ -67,6 +75,7 @@ enum Route: Hashable {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout: return nil
+        case .rentJar, .studio: return nil
         }
     }
 
@@ -234,6 +243,12 @@ final class Router {
 
     func openSubs() {
         go(.more, .subs)
+    }
+
+    /// Studio cheques live under Plan ahead (Way25Map): the Rent jar's link opens them there, so
+    /// Back returns to Plan ahead.
+    func openStudio() {
+        go(.plan, .studio)
     }
 
     /// Debts › Payoff timeline, starting from the saved plan.

@@ -248,6 +248,32 @@ struct PlanAheadView: View {
         forYouTwo(L)
         PlanForecastCard(L: L, fc: fc).padding(.top, 12).rise(3)
         PlanBuysCard(L: L, open: openBuy).padding(.top, 12).rise(4)
+        studioLine(L).padding(.top, 12).rise(5)
+    }
+
+    /// Studio cheques (Chq25), beside the planned buys: the next cheque's date and amount, what
+    /// to put away a month and what's in; opens the Studio cheques page.
+    private func studioLine(_ L: Ledger) -> some View {
+        let m = L.money
+        let rows = StudioPlan.rows(L.household, today: L.todayIso)
+        let next: StudioRow? = StudioPlan.next(rows)
+        let title: String
+        let sub: String
+        if let n = next {
+            title = "Studio cheques · \(RentJar.shortDay(n.cheque.due))"
+            sub = "\(m.f(n.monthly)) a month · \(m.num(n.saved)) of \(m.num(n.cheque.amt)) in"
+        } else if rows.isEmpty {
+            title = "Studio cheques"
+            sub = "Buying a place in cheques? See what to put away each month"
+        } else {
+            title = "Studio cheques"
+            sub = "All \(rows.count) cleared"
+        }
+        let clearedCount: Int = rows.filter { $0.state == .cleared }.count
+        let label: String? = rows.isEmpty ? nil : "\(clearedCount) of \(rows.count) cleared"
+        let aria: String = "\(title). \(sub)"
+        return PlanLinkCard(icon: "🏗️", title: title, sub: sub, label: label, aria: aria,
+                            hint: "Opens Studio cheques") { router.open(.studio) }
     }
 
     /// "FOR YOU TWO … 4 GOALS · ADD", then the picture cards two across, 10 apart.
@@ -873,6 +899,8 @@ private enum PlanInk {
     /// The month bar's bills slice and key (the board uses the same in both looks).
     static let billSlice = Color(hex: 0xF2F5F3, opacity: 0.55)
     static let budgetSlice = Color(hex: 0xCDB0FF)
+    /// The studio cheques' slice (Chq25's 🏗️ colour, the same in both looks).
+    static let chequeSlice = Color.dyn(0x8FE3F0, 0x8FE3F0)
     /// The ring inside a buy's icon (inset 0 0 0 2px): white .3, Paper .6.
     static let iconRing = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.3, paper: 0.6)
     /// NEED / WANT badges (the same in both looks), their text #08110D.
@@ -1502,8 +1530,8 @@ private struct PlanBuyTarget: Identifiable {
     var id: String { buy?.id ?? "new" }
 }
 
-/// The numbers behind each buy, from the ledger.
-private enum PlanBuys {
+/// The numbers behind each buy, from the ledger (also read by Studio cheques).
+enum PlanBuys {
     /// The rows' colours in turn: --k13, #8FE3F0, --k11, #D7C6FF, --k10.
     static let colors: [Color] = [Color.dyn(0xF3E56B, 0x7A5F00), Color(hex: 0x8FE3F0), Color.dyn(0xF5A0A4, 0xB0353F),
                                   Color(hex: 0xD7C6FF), Color.dyn(0x9FE8CF, 0x1B6B52)]
@@ -1593,22 +1621,31 @@ private struct PlanBuyPart: Identifiable {
     let color: Color
 }
 
-/// A month of money for the bar: what comes in, the bills, the budget, the buys' set-asides
-/// and what's left (as Budget plans the month: income − bills − savings − pocket money −
-/// spending jars is its buffer; the buys come out of that).
-private struct PlanMonth {
+/// A month of money for the bar: what comes in, the bills, the budget, the buys' set-asides,
+/// the studio cheques' part this month and what's left (as Budget plans the month: income −
+/// bills − savings − pocket money − spending jars − the rent jar is its buffer; the buys and the
+/// cheques come out of that). Studio cheques reads it too.
+struct PlanMonth {
     let income: Double
     let bills: Double
     let budget: Double
     let buys: Double
+    /// What the studio cheques take this month (`StudioPlan.thisMonth`).
+    let cheques: Double
 
-    var left: Double { income - bills - budget - buys }
+    var left: Double { income - bills - budget - buys - cheques }
 
     init(_ L: Ledger, buys: Double) {
         income = L.income
         bills = PlanMonth.bills(L)
         budget = PlanMonth.budget(L)
         self.buys = buys
+        cheques = StudioPlan.thisMonth(StudioPlan.rows(L.household, today: L.todayIso), nowYm: L.calendarYm)
+    }
+
+    /// Every planned buy's monthly set-aside together.
+    static func buysTotal(_ L: Ledger) -> Double {
+        PlanBuys.sorted(L).reduce(0.0) { (sum: Double, p: Planned) -> Double in sum + (PlanBuys.perMonth(p, L) ?? 0) }
     }
 
     /// As Budget's bills: each bill this month (what was paid, else its amount; a loan's bill
@@ -1628,10 +1665,10 @@ private struct PlanMonth {
         return sum + debts + L.extraPayment
     }
 
-    /// The spending jars' limits (categories that aren't bills), pocket money and the goals'
-    /// monthly savings.
+    /// The spending jars' limits (categories that aren't bills), pocket money, the goals'
+    /// monthly savings and the rent jar's share each month (Rent25).
     static func budget(_ L: Ledger) -> Double {
-        var sum = L.goalsMonthly
+        var sum = L.goalsMonthly + RentJar.monthly(L.household)
         for r in L.rows {
             if r.group == .personal {
                 sum += r.limit
@@ -1662,6 +1699,9 @@ private struct PlanMonthBar: View {
                 key("Budget", AnyShapeStyle(PlanInk.budgetSlice))
                 key("Buys", AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xF3E56B), Color(hex: 0xF5A0A4)],
                                                          startPoint: .leading, endPoint: .trailing)))
+                if month.cheques >= 0.5 {
+                    key("Cheques", AnyShapeStyle(PlanInk.chequeSlice))
+                }
                 key(leftText, AnyShapeStyle(PlanInk.left), color: over ? Tok.hot : Tok.sub)
             }
             .padding(.top, 8)
@@ -1678,6 +1718,9 @@ private struct PlanMonthBar: View {
         for b in buys {
             out.append(PlanSlice(id: "buy-" + b.id, value: b.amount, fill: AnyShapeStyle(b.color)))
         }
+        if month.cheques >= 0.5 {
+            out.append(PlanSlice(id: "cheques", value: month.cheques, fill: AnyShapeStyle(PlanInk.chequeSlice)))
+        }
         out.append(PlanSlice(id: "left", value: max(0, month.left), fill: AnyShapeStyle(PlanInk.left)))
         return out
     }
@@ -1687,7 +1730,8 @@ private struct PlanMonthBar: View {
     private var aria: String {
         let m = L.money
         let rest: String = month.left < 0 ? "over by \(m.f(-month.left))" : "left \(m.f(month.left))"
-        let parts: String = "bills \(m.f(month.bills)), budget \(m.f(month.budget)), planned buys \(m.f(month.buys))"
+        let cheques: String = month.cheques >= 0.5 ? ", studio cheques \(m.f(month.cheques))" : ""
+        let parts: String = "bills \(m.f(month.bills)), budget \(m.f(month.budget)), planned buys \(m.f(month.buys))\(cheques)"
         return "Each month: " + parts + ", " + rest + " of \(m.f(month.income)) coming in"
     }
 

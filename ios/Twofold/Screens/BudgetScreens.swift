@@ -41,7 +41,11 @@ import SwiftUI
 //   plus one "Debt payments" line for what the payoff plan pays each month (loan installments,
 //   card minimums, the extra to debt). Loans pay with hold to pay and cards through the keypad,
 //   so that line's circle opens its details instead of paying in one tap.
-// - Bill buffer: income − bills & debt − pots' monthly amounts − pocket money − the other jars.
+// - Bill buffer: income − bills & debt − pots' monthly amounts − pocket money − the other jars
+//   − the rent jar's share each month.
+// - The rent jar (Rent25): a jar of its own after the weekly jar, for rent paid by cheque every
+//   few months (`RentJar`): what's in it for the next cheque, on track or months behind, and your
+//   parents' cheques. It opens Budget › Rent jar (`Route.rentJar`), also to set it up.
 //
 // The pace word (`BudPace`, the board's rule in Bud6Duo's `info`): a jar's "today line" is
 // where its spending would be if the money went evenly over its days: exp = limit × days gone
@@ -270,6 +274,8 @@ fileprivate struct Blend {
     let pocket: Double
     /// What the category jars hold this month (their limits, pocket money not included).
     let jarLimit: Double
+    /// The rent jar's share each month (0 when it isn't set up).
+    let rent: Double
     let buffer: Double
     let weeks: [BlendWeek]
     /// This week's index in `weeks`.
@@ -471,7 +477,9 @@ fileprivate struct Blend {
         self.savings = L.goalsMonthly
         self.pocket = pocket
         self.jarLimit = jarLimit
-        self.buffer = L.income - billsTotal - L.goalsMonthly - pocket - jarLimit
+        let rent: Double = RentJar.monthly(L.household)
+        self.rent = rent
+        self.buffer = L.income - billsTotal - L.goalsMonthly - pocket - jarLimit - rent
         self.weeks = p.weeks
         self.now = p.now
         self.base7 = Blend.r10(wkTotal * 7 / Double(days))
@@ -1111,6 +1119,7 @@ struct BudgetView: View {
             VStack(spacing: 12) {
                 if many { jarFinder(B) }
                 if !looking, let w = B.weekly { jarRow(L, B, w) }
+                if !looking { rentRow(L) }
                 ForEach(shown) { j in jarRow(L, B, j) }
                 if shown.isEmpty {
                     Text("No jars match.").font(.geist(14)).foregroundStyle(Tok.sub)
@@ -1125,6 +1134,67 @@ struct BudgetView: View {
             }
             .padding(.bottom, 12)
         }
+    }
+
+    /// The rent jar (Rent25), a jar of its own: the little jar, "Rent jar" and On track (or months
+    /// behind); what's in it for the next cheque; the next cheque and what's still to put in, and
+    /// the parents' cheques. Not set up: a line that opens the page to set it up.
+    private func rentRow(_ L: Ledger) -> some View {
+        let m = L.money
+        let jar: RentJarState? = RentJar.state(L.household, today: L.todayIso)
+        let book: ParentsBook? = RentJar.parents(L.household, bills: L.bills, today: L.todayIso)
+        let behind: Int = jar?.behind ?? 0
+        let pill: String = behind == 0 ? "On track" : (behind == 1 ? "1 month behind" : "\(behind) months behind")
+        let big: String = jar.map { m.f($0.inJar) } ?? (book.map { "\($0.count) of 12" } ?? "")
+        let word: String = jar.map { "in of \(m.num($0.amt))" } ?? (book == nil ? "" : "parents' cheques paid")
+        let parents: String = book.map { " · parents' cheque \($0.count) of 12" } ?? ""
+        let sub: String
+        if let j = jar {
+            sub = "\(RentJar.shortDay(j.next)) cheque · \(m.f(j.toGo)) still to put in\(parents)"
+        } else {
+            sub = book == nil ? "Rent paid by cheque every few months? Set it up" : "Your own rent isn't set up yet"
+        }
+        let isSet: Bool = jar != nil || book != nil
+        let pillPart: String = jar == nil ? "" : ", \(pill)"
+        let aria: String = isSet ? "Rent jar, \(big) \(word)\(pillPart). \(sub)" : "Rent jar. \(sub)"
+        let tone: BudTone = behind > 0 ? .warm : .ok
+        return Button { router.open(.rentJar) } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    BlendJarView(level: jar?.level ?? 0, tone: tone, width: 28, height: 36, top: 9, bottom: 12, planned: !isSet)
+                    Text("Rent jar").font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if jar != nil {
+                        BudWordPill(text: pill, color: behind == 0 ? BudTok.lime : BudTok.amber)
+                    } else if !isSet {
+                        LineGlyph(name: "chevron.right", size: 16, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
+                    }
+                }
+                if isSet {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(big).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
+                            .foregroundStyle(Tok.text)
+                            .contentTransition(.numericText())
+                            .lineBox(1.1, size: 26)
+                        Text(word).font(.geist(14, .medium)).foregroundStyle(Tok.sub)
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .padding(.top, 8)
+                }
+                Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+            .padding(.top, 15).padding(.horizontal, 17).padding(.bottom, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { BlendCardBackground(on: false) }
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint(isSet ? "Opens the rent jar" : "Opens the rent jar to set it up")
+        .accessibilityAddTraits(.isButton)
     }
 
     /// The jar's one category, for the filters.
@@ -2232,6 +2302,10 @@ struct BudgetView: View {
             fact("Savings pots", sub: "Moved on payday, before any spending", value: m.f(B.savings), first: false)
             fact("Pocket money", sub: "Yours to spend, no questions", value: m.f(B.pocket), first: false)
             fact("Spending jars", sub: "\(nJars) jar" + (nJars == 1 ? "" : "s") + ", one per item", value: m.f(B.jarLimit), first: false)
+            if B.rent >= 0.5 {
+                fact("Rent jar", sub: "A share of the next rent cheque, put in each 1st", value: m.f(B.rent), first: false,
+                     hint: "Opens the rent jar") { router.open(.rentJar) }
+            }
             fact("Bill buffer", sub: "What isn't in a bill or a jar. A bill that comes in higher takes the difference from here, so your jars stay the same.",
                  value: m.f(B.buffer), first: false, hot: B.buffer < 0)
         }
