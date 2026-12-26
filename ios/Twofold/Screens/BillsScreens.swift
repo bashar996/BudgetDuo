@@ -17,6 +17,10 @@ import SwiftUI
 ///   to pay (tap Paid to undo), the last 3 months, Edit (the bill form; a weekly or yearly
 ///   subscription: the subscription form), Manage (a subscription: its page in Subscriptions),
 ///   Delete (confirmed). Touch and hold a row for Edit, Mark paid / unpaid and Delete.
+/// - Fix28Real: a charge still to pay has its amount as a button; it opens the keypad
+///   (`BillAmountPad`) in place of the details: Just December (this payment) or Every month (the
+///   bill from this month on), and Hold to pay the typed amount, dated today.
+/// - Fix28Undo: paying and un-paying (anywhere on the page) show the one Undo bar (`BillPayKit`).
 /// Open Duo (Fix28Bill): the calendar and the list on the left up to the hinge, the picked
 /// charge on the right (the next one to pay until one is picked; tapping a day picks its first
 /// charge). Folded and upright: one column; a charge opens on its own page (`Route.billItem`,
@@ -47,6 +51,9 @@ struct BillsView: View {
     @State private var subEditing: SubEdit?
     /// The paid ones are unfolded under their row of coins.
     @State private var showPaid = false
+    /// Fix28Real: the charge whose amount is being typed (`BillCharge.id`), the keypad in place
+    /// of its details.
+    @State private var typing: String?
 
     init(item: String? = nil) {
         self.item = item
@@ -566,6 +573,30 @@ struct BillsView: View {
 
     @ViewBuilder
     private func details(_ c: BillCharge, _ L: Ledger, _ M: BillsMonth) -> some View {
+        if typing == c.id && !c.paid {
+            amountPad(c, L)
+        } else {
+            chargeDetails(c, L, M)
+        }
+    }
+
+    /// Fix28Real: the amount typed on the keypad. Hold to pay logs it, dated today: just this
+    /// month's payment, or the bill's amount from this month on.
+    private func amountPad(_ c: BillCharge, _ L: Ledger) -> some View {
+        BillAmountPad(name: c.bill.name, planned: c.amt, monthName: DateKit.monthName(String(c.iso.prefix(7))),
+                      weekly: c.weekly, money: L.money,
+                      onCancel: { withAnimation(Motion.pick(reduce, Motion.quick)) { typing = nil } },
+                      onPay: { v, every in
+                          let change: Bill? = BillPayKit.change(c.bill, due: c.iso, weekly: c.weekly, amount: v, everyMonth: every)
+                          BillPayKit.pay(c.bill, due: c.iso, weekly: c.weekly, amount: v, change: change, L, store, router)
+                          withAnimation(Motion.pick(reduce, Motion.quick)) { typing = nil }
+                      })
+            .id("pad-" + c.id)
+            .padding(.bottom, 12)
+    }
+
+    @ViewBuilder
+    private func chargeDetails(_ c: BillCharge, _ L: Ledger, _ M: BillsMonth) -> some View {
         detailCard(c, L)
             .rise(0)
             .id(c.id)
@@ -593,9 +624,7 @@ struct BillsView: View {
             Text(c.bill.name).font(.geist(17, .medium))
                 .multilineTextAlignment(.center)
                 .padding(.top, 12)
-            Text(L.money.f(c.amt)).font(.geist(30, .semibold)).tracking(em: -0.02, size: 30)
-                .lineBox(1.1, size: 30)
-                .lineLimit(1).minimumScaleFactor(0.6)
+            amountLine(c, L)
                 .padding(.top, 2)
             if c.late {
                 BillsLatePill(text: "Late")
@@ -611,7 +640,38 @@ struct BillsView: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 20).padding(.horizontal, 16).padding(.bottom, 16)
         .background { GlassCardBackground() }
-        .accessibilityElement(children: .combine)
+        // Still to pay, the amount is its own button (Fix28Real), so the card isn't one element.
+        .accessibilityElement(children: c.paid ? .combine : .contain)
+    }
+
+    /// The amount (30pt semibold). Still to pay (Fix28Real): a button with a ✎ disc (30pt) that
+    /// opens the keypad to type the real amount.
+    @ViewBuilder
+    private func amountLine(_ c: BillCharge, _ L: Ledger) -> some View {
+        let figure = Text(L.money.f(c.amt)).font(.geist(30, .semibold)).tracking(em: -0.02, size: 30)
+            .lineBox(1.1, size: 30)
+            .lineLimit(1).minimumScaleFactor(0.6)
+        if c.paid {
+            figure
+        } else {
+            Button {
+                withAnimation(Motion.pick(reduce, Motion.quick)) { typing = c.id }
+            } label: {
+                HStack(spacing: 10) {
+                    figure.foregroundStyle(Tok.text)
+                    Text("✎").font(.geist(14))
+                        .foregroundStyle(Tok.text)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(BillAmountPad.wash))
+                        .overlay(Circle().strokeBorder(BillAmountPad.line, lineWidth: 1))
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle(scale: 0.97))
+            .accessibilityLabel("\(L.money.f(c.amt)). Change the amount")
+            .accessibilityHint("Type what this payment really is")
+        }
     }
 
     /// 📅 the date, 🔁 how often, 🏦 the account it's paid from, the category; a subscription
@@ -741,7 +801,7 @@ struct BillsView: View {
     /// Open Duo: the charge on the right. Folded and upright: its own page.
     private func openCharge(_ id: String) {
         if wide {
-            withAnimation(Motion.pick(reduce, Motion.quick)) { selected = id }
+            withAnimation(Motion.pick(reduce, Motion.quick)) { selected = id; typing = nil }
         } else {
             withAnimation(Motion.pick(reduce)) { router.open(.billItem(id)) }
         }
@@ -786,33 +846,18 @@ struct BillsView: View {
     /// Pays a charge (or, when it's paid, undoes it). A subscription's price for the next
     /// charge becomes its price. Weekly: an entry of its own for that date; monthly and yearly:
     /// `togglePaid` (marks the month paid and logs the payment).
+    /// Fix28Undo: both offer the one Undo bar (`BillPayKit`).
     private func pay(_ c: BillCharge, _ L: Ledger) {
         if c.paid {
             unpay(c, L)
             return
         }
-        var b: Bill = c.bill
-        if b.sub, let n = b.nextAmt {
-            b.amt = n
-            b.nextAmt = nil
-            store.save(b)
-        }
-        if c.weekly {
-            let t = Tx(id: "bill-\(b.id)-\(c.iso)", date: c.iso, name: b.name, cat: b.cat, amt: b.amt, who: .joint,
-                       type: .expense, note: nil, billId: b.id, acct: L.mainAccountId ?? "", to: nil, pot: nil,
-                       potDir: nil, createdAt: Date(), debtId: nil, debtPart: nil)
-            store.save(t)
-        } else {
-            store.togglePaid(BillRow(bill: b, due: c.iso, isPaid: false), account: L.mainAccountId)
-        }
+        if typing == c.id { typing = nil }
+        BillPayKit.pay(c.bill, due: c.iso, weekly: c.weekly, L, store, router)
     }
 
     private func unpay(_ c: BillCharge, _ L: Ledger) {
-        if c.weekly {
-            if let t = c.payment { store.deleteEntry(t) }
-        } else {
-            store.togglePaid(BillRow(bill: c.bill, due: c.iso, isPaid: true), account: L.mainAccountId)
-        }
+        BillPayKit.unpay(c.bill, due: c.iso, weekly: c.weekly, payment: c.payment, L, store, router)
     }
 
     private func backButton(_ label: String, hint: String, _ run: @escaping () -> Void) -> some View {
@@ -1001,13 +1046,16 @@ fileprivate struct BillsMonth {
     private static func chargesOf(_ b: Bill, _ L: Ledger, _ ids: [String: Tx], _ dates: [String: Tx]) -> [BillCharge] {
         let weekly: Bool = BillsChargeDays.isWeekly(b)
         let stopped: Bool = L.billEnded(b) || (b.sub && (b.paused ?? false))
-        let price: Double = b.sub ? (b.nextAmt ?? b.amt) : b.amt
         var out: [BillCharge] = []
         for iso in BillsChargeDays.dates(b, from: L.period.from, to: L.period.to, L) {
+            let ym: String = String(iso.prefix(7))
             let t: Tx? = findPayment(b, iso, weekly: weekly, ids, dates)
-            let paid: Bool = weekly ? (t != nil) : (b.paid[String(iso.prefix(7))] ?? false)
+            let paid: Bool = weekly ? (t != nil) : (b.paid[ym] ?? false)
             if stopped && !paid { continue }
-            let amt: Double = paid ? (t?.amt ?? b.amt) : price
+            // Fix28Real: a month's own typed amount, else a subscription's next price, else the
+            // bill's amount as it stood that month.
+            let price: Double = BillAmount.due(b, ym: ym)
+            let amt: Double = paid ? (t?.amt ?? BillAmount.planned(b, ym: ym)) : price
             out.append(BillCharge(bill: b, iso: iso, paid: paid, late: !paid && iso < L.todayIso,
                                   amt: amt, weekly: weekly, payment: t))
         }
@@ -1042,7 +1090,8 @@ fileprivate struct BillsMonth {
             } else {
                 guard let isPaid = b.paid[String(first.prefix(7))] else { continue }
                 let t: Tx? = BillsMonth.findPayment(b, first, weekly: false, byId, byDate)
-                out.append(BillsPast(id: p.key, month: short, monthLong: long, amt: t?.amt ?? b.amt, paid: isPaid))
+                let planned: Double = BillAmount.planned(b, ym: String(first.prefix(7)))
+                out.append(BillsPast(id: p.key, month: short, monthLong: long, amt: t?.amt ?? planned, paid: isPaid))
             }
         }
         return out

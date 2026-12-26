@@ -642,7 +642,10 @@ struct RentJarView: View {
         return HoldButton("Hold to add \(m.num(amount))", doneTitle: "Added \(m.num(amount))", done: false,
                           kind: .primary, full: true, voiceLabel: "Put in \(DateKit.monthName(miss.ym)), \(m.f(amount))",
                           height: 56) {
-            store.updateHousehold(["rentIn.\(miss.ym)": amount])
+            // Fix28Undo: the one Undo bar takes it back out.
+            PotUndo.set("rentIn.\(miss.ym)", to: amount, was: L.household.rentIn?[miss.ym], back: false,
+                        text: "\(m.num(amount)) put in for \(DateKit.monthName(miss.ym))",
+                        hint: "Takes it back out of the rent jar", store, router)
         }
     }
 
@@ -653,8 +656,12 @@ struct RentJarView: View {
             .accessibilityHint("Opens Studio cheques in Plan ahead")
     }
 
+    /// Fix28Undo: the one Undo bar puts it back in.
     private func takeOut(_ r: RentMonth) {
-        store.updateHousehold(["rentIn.\(r.ym)": 0.0])
+        let month: String = DateKit.monthName(r.ym)
+        let amount: String = Money(currency: store.household?.currency ?? "").num(r.put)
+        PotUndo.set("rentIn.\(r.ym)", to: 0.0, was: r.put > 0 ? r.put : nil, back: true,
+                    text: "\(month) taken back out", hint: "Puts the \(amount) back in the rent jar", store, router)
     }
 
     /// "1st", "2nd", "3rd", "15th".

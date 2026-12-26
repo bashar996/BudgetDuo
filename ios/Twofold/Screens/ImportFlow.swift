@@ -36,10 +36,21 @@ final class ImportRecap {
         var undo: ImportUndo
         /// Skipped expenses that still need a category; picked on the Import page.
         var left: [ImportRow]
+        /// Fix28Undo: Undo took everything this import added back out.
+        var takenBack = false
     }
 
     var last: Last?
     var pickAgain = false
+
+    /// Fix28Undo: Undo on the Import page's bar took this import back out: the page says so
+    /// ("Taken back out"), with nothing left to add.
+    func takenBack(_ u: ImportUndo) {
+        guard var l = last, l.undo.txIds == u.txIds else { return }
+        l.takenBack = true
+        l.left = []
+        last = l
+    }
 }
 
 /// The boards' colours that have no token: the soft body text of state cards (--k15).
@@ -987,7 +998,7 @@ struct ImportFlowView: View {
         var m = mapping
         m.posOut = posOut
         ImportMemory.save(m, acct: acctId, shape: shape)
-        router.imported(undo)
+        router.imported(undo, store)
         firstUndo = undo
         added = chosen.count
         // Activity shows the budget month of the latest line.
@@ -1202,7 +1213,7 @@ struct ImportFlowView: View {
         let entries = chosen.map { ImportPlanner.entry($0, acctId: acctId) }
         let u = store.importEntries(entries)
         let merged = ImportUndo(txIds: (firstUndo?.txIds ?? []) + u.txIds, bills: (firstUndo?.bills ?? []) + u.bills)
-        router.imported(merged)
+        router.imported(merged, store)
         firstUndo = merged
         added += chosen.count
         let newest = entries.map { $0.tx.date }.max() ?? ""

@@ -367,12 +367,19 @@ struct StudioChequesView: View {
         return HoldButton("Hold to put away \(m.num(amount))", doneTitle: "Put away \(m.num(amount))", done: false,
                           kind: .primary, full: true, voiceLabel: "Put away \(DateKit.monthName(ym)), \(m.f(amount))",
                           height: 56) {
-            store.updateHousehold(["studio.\(id).put.\(ym)": amount])
+            // Fix28Undo: the one Undo bar takes it back out.
+            PotUndo.set("studio.\(id).put.\(ym)", to: amount, was: r.cheque.put?[ym], back: false,
+                        text: "\(m.num(amount)) put away for \(r.cheque.name)",
+                        hint: "Takes it back out", store, router)
         }
     }
 
+    /// Fix28Undo: the one Undo bar puts it back.
     private func takeOut(_ r: StudioRow, _ ym: String) {
-        store.updateHousehold(["studio.\(r.cheque.id).put.\(ym)": 0.0])
+        let was: Double? = r.cheque.put?[ym]
+        let amount: String = Money(currency: store.household?.currency ?? "").num(was ?? 0)
+        PotUndo.set("studio.\(r.cheque.id).put.\(ym)", to: 0.0, was: was, back: true,
+                    text: "\(DateKit.monthName(ym)) taken back out", hint: "Puts the \(amount) back", store, router)
     }
 }
 

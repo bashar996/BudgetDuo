@@ -122,6 +122,7 @@ struct PotsSummaryCard: View {
 struct PotsRoundUpCard: View {
     var L: Ledger
     @Environment(HouseholdStore.self) private var store
+    @Environment(Router.self) private var router
 
     var body: some View {
         if L.household.roundUps ?? false, L.roundUps > 0, let pot = L.roundUpPot, let from = L.mainAccountId {
@@ -131,7 +132,7 @@ struct PotsRoundUpCard: View {
                     .font(.geist(15)).foregroundStyle(Tok.text)
                     .fixedSize(horizontal: false, vertical: true)
                 GlowButton("Move to \(pot.name)", kind: .primary, compact: true) {
-                    store.moveRoundUps(L.roundUps, to: pot, from: from, ym: L.ym, today: DateKit.iso(L.today))
+                    PotUndo.moveRoundUps(L, to: pot, from: from, store, router)
                 }
             }
             .glassCard()
