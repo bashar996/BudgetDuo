@@ -1,19 +1,23 @@
 import SwiftUI
 
-/// Bills' month calendar (Bill8Duo / Bill8Fold / Bill8Up, the ".card" under the summary): a
-/// Sunday-first grid of the budget month's days ("S M T W T F S", 11pt grey, 4pt below) with a
+/// Bills' month calendar (Fix28Bill, Bill8Duo / Bill8Fold / Bill8Up): a Sunday-first grid of
+/// the budget month's days ("S M T W T F S", 11pt grey, 4pt below), on the open Duo with a
 /// column on the right for each week's weight, then the legend.
-/// - A day (".dc": square, 13pt corners, 5pt apart, faint glass, its date 12pt in the top left:
-///   the text colour, days gone by grey at 4.5:1 or better in Night and Paper) shows one coin in
-///   the bottom right, bigger when more goes out that day (√ of the day's total against the
-///   heaviest day). Lavender glow: still due; red with a slow pulse: late; faded with a tick:
-///   all paid; a rounded square: only subscriptions. A count badge when a day has more than one
-///   charge; the biggest charge's emoji on coins 20pt and up.
+/// - A day (Fix28 ".dy": a tile taller than wide, 47pt open, 46 folded, 62 upright and on
+///   iPhones; 14pt corners, 5pt apart, faint glass, its date 12pt in the top left: the text
+///   colour, days gone by grey at 4.5:1 or better in Night and Paper) shows one coin in the
+///   bottom right, 17 to 25pt (28 upright), bigger when more goes out that day (√ of the day's
+///   total against the heaviest day), always with the biggest charge's emoji. Lavender glow:
+///   still due; red with a slow pulse: late; faded with a small tick: all paid; a rounded
+///   square: only subscriptions. A count badge (".cx": 16pt, 11pt figure, 4pt in from the
+///   tile's top right) when a day has more than one charge.
 /// - Today has a 2pt ring, days gone by have a fainter box, a payday is dashed mint with a "+" (and a
 ///   mint 💰 coin when nothing goes out that day). The picked day has a 2pt lime ring outside a
 ///   2pt gap.
-/// - The week column (".wk"): the week's total (12pt semibold) over a 6pt bar, paid part soft
-///   lime, still-to-pay part lavender. The week ahead with the most still to pay turns amber.
+/// - The week column (".wk", open Duo only): the week's total (12pt semibold) over a 6pt bar,
+///   paid part soft lime, still-to-pay part lavender. The week ahead with the most still to pay
+///   turns amber. Folded and upright the tiles get the whole width and the picked week's total
+///   shows under the tapped day instead (`week(containing:)`, `CalendarDayStrip.note`).
 /// Every day is a button (`onPick` with the day of the month): the page shows that day above the
 /// calendar (`CalendarDayStrip`), "Nothing due" when nothing goes out. A budget month that
 /// doesn't start on the 1st runs across two months: the 1st of the next one says its month.
@@ -51,15 +55,19 @@ struct BillCalendar: View {
         var pickable: Bool { look != nil || payday }
     }
 
-    /// Coin sizes and the week column per posture (the boards' CMIN / CMAX and `wkW`).
+    /// Coin sizes, the tiles' height and the week column per posture (Fix28Bill: `--dh` and the
+    /// coins' 17 + 8·√ sizes).
     struct Sizes {
         var coinMin: CGFloat
         var coinMax: CGFloat
-        /// Nil: 72 when the card is wide (upright Duo), 44 on a narrow phone.
-        var week: CGFloat?
-        static let open = Sizes(coinMin: 16, coinMax: 32, week: 50)
-        static let folded = Sizes(coinMin: 15, coinMax: 28, week: 40)
-        static let upright = Sizes(coinMin: 20, coinMax: 44, week: nil)
+        /// The day tiles' height (taller than wide where the row allows).
+        var tile: CGFloat
+        /// The week column's width; 0: none (the picked week shows under the tapped day).
+        var week: CGFloat
+        static let open = Sizes(coinMin: 17, coinMax: 25, tile: 47, week: 50)
+        static let folded = Sizes(coinMin: 17, coinMax: 25, tile: 46, week: 0)
+        static let upright = Sizes(coinMin: 18, coinMax: 28, tile: 62, week: 0)
+        var hasWeeks: Bool { week > 0 }
     }
 
     var days: [Day]
@@ -70,8 +78,6 @@ struct BillCalendar: View {
     var sizes: Sizes = .open
     var money: Money
     var onPick: (Int) -> Void
-
-    @State private var width: CGFloat = 0
 
     /// "Dec 14", as the boards write dates.
     static func monthDay(_ iso: String) -> String {
@@ -103,16 +109,20 @@ struct BillCalendar: View {
 
     // MARK: Weeks
 
-    private struct WeekSum {
+    /// One row of the grid: what goes out that week.
+    struct WeekSum {
         var paid: Double = 0
         var due: Double = 0
-        /// The week's last day ("yyyy-MM-dd").
+        /// The week's first and last day in the budget month ("yyyy-MM-dd").
+        var first: String = ""
         var last: String = ""
+        /// The week ahead with the most still to pay.
+        var hot = false
         var total: Double { paid + due }
     }
 
     /// The grid's rows: blanks before the first day (Sunday first) and after the last.
-    private var rows: [[Day?]] {
+    static func grid(_ days: [Day]) -> [[Day?]] {
         guard let first = days.first else { return [] }
         let weekday: Int = DateKit.cal.component(.weekday, from: DateKit.date(first.iso))
         var cells: [Day?] = Array(repeating: nil, count: max(0, weekday - 1))
@@ -127,41 +137,49 @@ struct BillCalendar: View {
         return out
     }
 
-    private func weekSum(_ row: [Day?]) -> WeekSum {
-        var w = WeekSum()
-        for case let d? in row {
-            w.paid += d.paidAmt
-            w.due += d.dueAmt
-            w.last = d.iso
+    /// Every row's sums, the heaviest week ahead marked `hot`.
+    static func weeks(_ rows: [[Day?]], todayIso: String) -> [WeekSum] {
+        var out: [WeekSum] = []
+        for row in rows {
+            var w = WeekSum()
+            for case let d? in row {
+                if w.first.isEmpty { w.first = d.iso }
+                w.paid += d.paidAmt
+                w.due += d.dueAmt
+                w.last = d.iso
+            }
+            out.append(w)
         }
-        return w
-    }
-
-    /// The week ahead (not over yet) with the most still to pay.
-    private func hotWeek(_ weeks: [WeekSum]) -> Int? {
+        // The week ahead (not over yet) with the most still to pay.
         var best: Int?
         var most: Double = 0
-        for (i, w) in weeks.enumerated() where w.last >= todayIso && w.due > most {
+        for (i, w) in out.enumerated() where w.last >= todayIso && w.due > most {
             most = w.due
             best = i
         }
-        return best
+        if let best { out[best].hot = true }
+        return out
     }
 
-    private var weekWidth: CGFloat {
-        if let w = sizes.week { return w }
-        return width >= 520 ? 72 : 44
+    /// The week (row of the grid) holding this day of the month, for the line under the tapped
+    /// day when there's no week column.
+    static func week(containing day: Int, in days: [Day], todayIso: String) -> WeekSum? {
+        let rows: [[Day?]] = grid(days)
+        let sums: [WeekSum] = weeks(rows, todayIso: todayIso)
+        for (i, row) in rows.enumerated() where row.contains(where: { $0?.day == day }) {
+            return sums[i]
+        }
+        return nil
     }
 
     // MARK: Body
 
     var body: some View {
-        let rows = self.rows
-        let weeks: [WeekSum] = rows.map { weekSum($0) }
+        let rows: [[Day?]] = BillCalendar.grid(days)
+        let weeks: [WeekSum] = BillCalendar.weeks(rows, todayIso: todayIso)
         let maxWk: Double = max(1, weeks.map(\.total).max() ?? 1)
         let maxDay: Double = max(1, days.map(\.total).max() ?? 1)
-        let hot: Int? = hotWeek(weeks)
-        let wk: CGFloat = weekWidth
+        let wk: CGFloat = sizes.week
         return VStack(alignment: .leading, spacing: 0) {
             weekdays(wk)
             VStack(spacing: 5) {
@@ -170,8 +188,10 @@ struct BillCalendar: View {
                         ForEach(Array(row.enumerated()), id: \.offset) { _, d in
                             cell(d, maxDay: maxDay)
                         }
-                        weekCell(weeks[i], index: i, maxWk: maxWk, hot: i == hot)
-                            .frame(width: wk)
+                        if wk > 0 {
+                            weekCell(weeks[i], index: i, maxWk: maxWk, hot: weeks[i].hot)
+                                .frame(width: wk)
+                        }
                     }
                 }
             }
@@ -180,13 +200,6 @@ struct BillCalendar: View {
             legend
         }
         .glassCard(padding: 12)
-        .background {
-            GeometryReader { g in
-                Color.clear
-                    .onAppear { width = g.size.width }
-                    .onChange(of: g.size.width) { _, w in width = w }
-            }
-        }
     }
 
     /// ".cwh": the weekday letters over the columns, an empty slot over the week column.
@@ -197,7 +210,9 @@ struct BillCalendar: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity)
             }
-            Color.clear.frame(width: wk, height: 1)
+            if wk > 0 {
+                Color.clear.frame(width: wk, height: 1)
+            }
         }
         .frame(height: 14)
         .padding(.bottom, 4)
@@ -218,7 +233,8 @@ struct BillCalendar: View {
             .accessibilityHint(on ? "Shown above the calendar" : "Shows this day above the calendar")
         } else {
             Color.clear
-                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .frame(height: sizes.tile)
                 .accessibilityHidden(true)
         }
     }
@@ -283,7 +299,8 @@ struct BillCalendar: View {
 
 // MARK: - One day
 
-/// ".dc": the square day. Night: rgba(255,255,255,.035) with a .06 edge (gone by: .015);
+/// Fix28 ".dy": the day tile (`Sizes.tile` high, the column's width, 14pt corners).
+/// Night: rgba(255,255,255,.035) with a .06 edge (gone by: .015);
 /// Paper: rgba(255,255,255,.55) with rgba(22,32,27,.08) (gone by: .3). Today: 2pt ring in the
 /// text colour; payday: 1.5pt dashed mint on a mint tint (drawn over today's ring, as the CSS
 /// cascade does). Picked: 2pt in the page colour, then 2pt lime (Paper: ink-green).
@@ -294,23 +311,26 @@ private struct DayFace: View {
     let ratio: CGFloat
     let sizes: BillCalendar.Sizes
 
-    private static let radius: CGFloat = 13
+    private static let radius: CGFloat = 14
 
     var body: some View {
         Color.clear
-            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .frame(height: sizes.tile)
             .background { box }
             .overlay {
                 // The coin in the bottom right (5pt in), clear of the date.
                 GeometryReader { g in
-                    coin(g.size.width)
+                    coin(g.size)
                         .padding(.trailing, 5).padding(.bottom, 5)
                         .frame(width: g.size.width, height: g.size.height, alignment: .bottomTrailing)
                 }
             }
             .overlay(alignment: .topLeading) { number }
             .overlay(alignment: .topTrailing) {
-                if day.payday {
+                if day.count > 1 {
+                    countBadge
+                } else if day.payday {
                     Text("+").font(BillCalendar.fixed(11, .semibold)).foregroundStyle(Tok.cap)
                         .padding(.top, 1).padding(.trailing, 5)
                 }
@@ -357,19 +377,37 @@ private struct DayFace: View {
             .padding(.leading, 6).padding(.top, 4)
     }
 
+    /// ".cx": the number of charges that day, 16pt (11pt semibold figure in the page colour on
+    /// the text colour), 4pt in from the tile's top right.
+    private var countBadge: some View {
+        Text("\(day.count)")
+            .font(BillCalendar.fixed(11, .semibold))
+            .foregroundStyle(Tok.bg)
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 16, minHeight: 16)
+            .background(Capsule().fill(Tok.text))
+            .fixedSize()
+            .padding(.top, 4).padding(.trailing, 4)
+    }
+
+    /// Fix 6: the coin always carries the biggest charge's emoji (52% of the coin).
     @ViewBuilder
-    private func coin(_ w: CGFloat) -> some View {
+    private func coin(_ s: CGSize) -> some View {
         if let look = day.look {
-            // At most the cell less the date's corner (19pt; 24 when it says its month), so the
-            // two never meet.
-            let room: CGFloat = max(12, (w - (day.monthMark == nil ? 19 : 24)).rounded())
-            let hi: CGFloat = min(sizes.coinMax, (w * 0.73).rounded(), room)
-            let lo: CGFloat = min(sizes.coinMin, (w * 0.36).rounded(), hi)
+            // At most the tile less the date's corner (19pt across, 24 when it says its month;
+            // 21pt down), so the two never meet.
+            let across: CGFloat = s.width - (day.monthMark == nil ? 19 : 24)
+            let down: CGFloat = s.height - 21
+            let room: CGFloat = max(12, min(across, down).rounded())
+            let hi: CGFloat = min(sizes.coinMax, room)
+            let lo: CGFloat = min(sizes.coinMin, hi)
             let px: CGFloat = (lo + (hi - lo) * ratio).rounded()
-            BillCalendar.Coin(look: look, square: day.square, size: px, emoji: px >= 20 ? day.emoji : "",
-                              count: day.count, tick: look == .paid)
+            BillCalendar.Coin(look: look, square: day.square, size: px, emoji: day.emoji,
+                              tick: look == .paid, tickSize: 11)
         } else if day.payday {
-            let px: CGFloat = min(24, max(12, (w - 19).rounded()))
+            let room: CGFloat = min(s.width - 19, s.height - 21)
+            let px: CGFloat = min(24, max(12, room.rounded()))
             BillCalendar.Coin(look: .payday, size: px, emoji: "💰", emojiSize: (px * 0.54).rounded())
         }
     }
@@ -582,7 +620,8 @@ extension BillCalendar {
 /// as buttons (".dit": at least 60pt tall, 20pt corners, faint glass with a 1pt edge; a 32pt coin
 /// or emoji tile, the name 14pt semibold over the amount 12pt grey), two to a row, more wrapping
 /// onto further rows; the picked one has a 2pt mint ring inside. "Nothing due" (or the page's
-/// words) in a dashed box when the day has none. 8 apart.
+/// words) in a dashed box when the day has none. 8 apart. An optional `note` (12pt grey) sits
+/// under the items: Bills' picked week when the calendar has no week column (fix 6).
 @MainActor
 struct CalendarDayStrip: View {
     struct Item: Identifiable {
@@ -610,6 +649,8 @@ struct CalendarDayStrip: View {
     let items: [Item]
     /// "Nothing due"
     let empty: String
+    /// A line under the items ("Dec 13 – 19 · 3,641 going out, 3,291 still to pay"); nil: none.
+    var note: String? = nil
     var onTap: (String) -> Void
 
     /// var(--zl): the boxes' edge.
@@ -620,6 +661,20 @@ struct CalendarDayStrip: View {
     private static let ring = Color.dyn(0x9FE8CF, 0x1B6B52)
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            strip
+            if let note {
+                // Under the items, clear of the day tile (58 + 8).
+                Text(note).font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 70).padding(.trailing, 4)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("The day you tapped")
+    }
+
+    private var strip: some View {
         HStack(alignment: .top, spacing: 8) {
             dayTile
                 .frame(maxHeight: .infinity)
@@ -643,8 +698,6 @@ struct CalendarDayStrip: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("The day you tapped")
     }
 
     /// The items two by two.

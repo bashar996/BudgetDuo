@@ -2371,79 +2371,14 @@ struct BudgetView: View {
 
     // MARK: A bill
 
+    /// Fix 7: Budget opens the same page as Bills (`BillsView` with `embedded`: the coin, the
+    /// amount with ✎ for the real amount, the four bars, Hold to pay, Edit bill, Delete), under
+    /// Budget's own title; then the bill's payments (tap one to edit it) and All bills.
     @ViewBuilder private func billDetails(_ L: Ledger, _ B: Blend, _ b: BudBill) -> some View {
-        if typingBill == b.id && !b.row.isPaid {
-            billPad(L, b).rise(0)
-        } else {
-            billCards(L, B, b)
-        }
-    }
-
-    /// Fix28Real (in place of the steps of 50): the bill's real amount on the keypad, Just
-    /// December or Every month, and Hold to pay it, dated today.
-    private func billPad(_ L: Ledger, _ b: BudBill) -> some View {
-        let r: BillRow = b.row
-        return BillAmountPad(name: r.bill.name, planned: b.amount, monthName: DateKit.monthName(r.paidKey), money: L.money,
-                             onCancel: { withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = nil } },
-                             onPay: { v, every in
-                                 let change: Bill? = BillPayKit.change(r.bill, due: r.due, weekly: false, amount: v, everyMonth: every)
-                                 BillPayKit.pay(r, amount: v, change: change, L, store, router)
-                                 withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = nil }
-                             })
-            .id("pad-" + b.id)
-    }
-
-    /// Still to pay: the figure is a button (✎) that opens the keypad.
-    @ViewBuilder private func billFigure(_ L: Ledger, _ b: BudBill) -> some View {
-        let text: String = L.money.f(b.amount)
-        if b.row.isPaid {
-            bigFigure(text)
-        } else {
-            Button {
-                withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = b.id }
-            } label: {
-                HStack(spacing: 10) {
-                    bigFigure(text)
-                    Text("✎").font(.geist(14)).foregroundStyle(Tok.text)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(BillAmountPad.wash))
-                        .overlay(Circle().strokeBorder(BillAmountPad.line, lineWidth: 1))
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle(scale: 0.97))
-            .accessibilityLabel("\(text). Change the amount")
-            .accessibilityHint("Type what it really is this month")
-        }
-    }
-
-    @ViewBuilder private func billCards(_ L: Ledger, _ B: Blend, _ b: BudBill) -> some View {
-        let m = L.money
-        let paid = b.row.isPaid
-        card {
-            Text(paid ? "Paid this month" : "To pay this month").font(.geist(13)).foregroundStyle(Tok.sub2)
-            billFigure(L, b)
-            Text(billWhen(L, b)).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
-            if let tag = b.tag {
-                BudTag(text: tag).padding(.top, 8)
-            }
-            // Hold to pay (as Bills and Buttons): the fill and sparkle while holding, the burst
-            // when it's full; tap the paid state to undo. The checklist's circle stays one tap.
-            HoldButton("Hold to pay \(m.f(b.amount))", doneTitle: "Paid \(m.f(b.amount)) · tap to undo", done: paid,
-                       holdingTitle: "Keep holding", full: true, voiceLabel: "Pay \(b.row.bill.name)",
-                       height: 48, fontSize: 16,
-                       onConfirm: { toggle(L, b) }, onUndo: { toggle(L, b) })
-                .padding(.top, 14)
-                .accessibilityHint(paid ? "Deletes this month's payment, with Undo" : "Logs the payment from your main account")
-        }
-        .rise(0)
-        if b.varies {
-            varyCard(L, b).rise(1)
-        }
+        BillsView(item: b.id, embedded: true)
+            .id("bill-page-" + b.id)
         paymentsCard(L, b).rise(2)
         HStack(spacing: 8) {
-            pill("Edit bill") { router.form = .bill(b.row.bill) }
             pill("All bills") { router.openBills() }
         }
     }
@@ -2463,66 +2398,6 @@ struct BudgetView: View {
                     .padding(.vertical, 10)
             }
         }
-    }
-
-    /// A bill that changes each month: this month's amount (a paid bill's payment, else what
-    /// it's planned at), and how it compares with last month. Fix28Real: still to pay, the amount
-    /// opens the keypad to type it (in place of the old steps of 50); a paid one's payment is
-    /// changed from Payments below.
-    private func varyCard(_ L: Ledger, _ b: BudBill) -> some View {
-        let m = L.money
-        let r: BillRow = b.row
-        let amt = Blend.billAmount(L, r)
-        let name = r.bill.name
-        let prev = DateKit.monthName(DateKit.addMonths(r.paidKey, -1))
-        let note: String
-        if let last = Blend.lastAmount(L, r) {
-            let d = amt - last
-            if abs(d) < 0.5 { note = "Same as \(prev). The buffer is untouched." }
-            else if d > 0 { note = "\(m.f(d)) more than \(prev), taken from the bill buffer. Your jars stay the same." }
-            else { note = "\(m.f(-d)) less than \(prev), added to the bill buffer." }
-        } else {
-            note = "Whatever it comes to, the difference comes from the bill buffer, so your jars stay the same."
-        }
-        return card {
-            Cap("\(name) \(r.isPaid ? "came in" : "is due") · changes each month")
-            amountRow(L, b, value: m.f(amt))
-            soft(note, top: 8)
-        }
-    }
-
-    /// "This month   AED 820 ✎": 15pt label, the value 16pt semibold; still to pay, a 44pt
-    /// button that opens the keypad (`BillAmountPad`).
-    @ViewBuilder
-    private func amountRow(_ L: Ledger, _ b: BudBill, value: String) -> some View {
-        HStack(spacing: 10) {
-            Text("This month").font(.geist(15)).foregroundStyle(Tok.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if b.row.isPaid {
-                Text(value).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-            } else {
-                Button {
-                    withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = b.id }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(value).font(.geist(16, .semibold))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                        Text("✎").font(.geist(13))
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(BillAmountPad.wash))
-                            .overlay(Circle().strokeBorder(BillAmountPad.line, lineWidth: 1))
-                    }
-                    .foregroundStyle(Tok.text)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle(scale: 0.97))
-                .accessibilityLabel("This month, \(value). Change the amount")
-                .accessibilityHint("Type what it really is this month")
-            }
-        }
-        .padding(.top, 14)
     }
 
     // MARK: Debt payments
