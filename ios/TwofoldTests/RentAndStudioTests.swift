@@ -403,6 +403,14 @@ final class ParentsRentTests: XCTestCase {
         XCTAssertEqual(s.monthSpent, 150, accuracy: 0.001)
     }
 
+    func testTheJarsThreeMonthAverageLeavesTheChequesOut() {
+        let h = household(rent: false, parents: true, budgets: ["kids": 2000])
+        let tx: [Tx] = [cheque("2026-11", cat: "kids"), spend("nov", "2026-11-20", "kids", 90)]
+        let L = ledger(h, bills: [parentsBill(cat: "kids")], tx: tx)
+        XCTAssertEqual(L.average(of: "kids", months: 1), 2090, accuracy: 0.001)
+        XCTAssertEqual(L.jarAverage(of: "kids", months: 1), 90, accuracy: 0.001)
+    }
+
     func testAnotherBillInTheCategoryKeepsItsJar() {
         let h = household(rent: false, parents: true, budgets: ["kids": 2000])
         let school = Bill(id: "s", day: 5, name: "School bus", amt: 300, cat: "kids", sub: false, paid: [:])

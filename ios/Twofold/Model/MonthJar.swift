@@ -22,7 +22,9 @@ import Foundation
 // - Jars here are the household's categories with a limit (pocket money and debt aside). Their
 //   spending is compared with the limit as set (rollover aside), counting every entry in the
 //   category as Budget does; the times and the average entry count the category's own entries
-//   (bills and loan payments aside).
+//   (bills and loan payments aside). Fix e6: your parents' cheques never count in a jar
+//   (`RentJar.isParentsCheque`), and their own category (`Ledger.parentsBillCat`, passed in as
+//   `billCat`) is a bill category, not a jar.
 
 /// "Try it" (Month27 Try): the jar to use fewer times in a budget month, saved for both of you.
 /// Kept under the month it's for (`Household.jarTry["yyyy-MM"]`).
@@ -212,7 +214,7 @@ enum MonthJarBuilder {
     static let raceDay = 8
 
     /// The month's jar; nil when nothing was spent in it, or it hasn't started.
-    static func build(key: String, household h: Household, tx: [Tx], today: String) -> MonthJar? {
+    static func build(key: String, household h: Household, tx: [Tx], today: String, billCat: String? = nil) -> MonthJar? {
         let start: Int = Period.startDay(of: h)
         let p = Period(key: key, start: start)
         guard p.from <= today else { return nil }
@@ -301,14 +303,15 @@ enum MonthJarBuilder {
         let history: [Period] = earlier(p, tx: tx)
         var stats: [MonthJarStat] = []
         for (cat, limit) in h.budgets where limit > 0.005 {
-            guard let info = names[cat], info.group != .personal, cat != "debt" else { continue }
-            let all: [Tx] = spend.filter { $0.cat == cat }
+            guard let info = names[cat], info.group != .personal, cat != "debt", cat != billCat else { continue }
+            let all: [Tx] = spend.filter { $0.cat == cat && !RentJar.isParentsCheque($0, h) }
             let own: [Tx] = all.filter { (t: Tx) -> Bool in stoneKey(t, billCats: billCats) == nil }
             var usual: Double? = nil
             if !history.isEmpty {
                 let sums: [Double] = history.map { (q: Period) -> Double in
                     let to: String = live ? min(q.to, Period.addDays(q.from, day - 1)) : q.to
-                    return expenses(tx, from: q.from, to: to).filter { $0.cat == cat }.reduce(0) { $0 + $1.amt }
+                    return expenses(tx, from: q.from, to: to).filter { $0.cat == cat && !RentJar.isParentsCheque($0, h) }
+                        .reduce(0) { $0 + $1.amt }
                 }
                 usual = sums.reduce(0, +) / Double(sums.count)
             }
@@ -363,11 +366,12 @@ enum MonthJarBuilder {
     }
 
     /// The shelf: the last `count` budget months up to this one that have a jar, oldest first.
-    static func shelf(household h: Household, tx: [Tx], today: String, count: Int = 6) -> [MonthJar] {
+    static func shelf(household h: Household, tx: [Tx], today: String, count: Int = 6,
+                      billCat: String? = nil) -> [MonthJar] {
         let cur = Period(containing: today, start: Period.startDay(of: h))
         var out: [MonthJar] = []
         for i in stride(from: count - 1, through: 0, by: -1) {
-            if let j = build(key: cur.shifted(-i).key, household: h, tx: tx, today: today) { out.append(j) }
+            if let j = build(key: cur.shifted(-i).key, household: h, tx: tx, today: today, billCat: billCat) { out.append(j) }
         }
         return out
     }

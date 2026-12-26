@@ -326,6 +326,20 @@ struct Ledger {
         return (total / Double(months) / 10).rounded() * 10
     }
 
+    /// The same as the jars count it: without your parents' cheques (they're their bill's), so
+    /// "3-month avg" on a jar's limit never puts the cheque back in.
+    func jarAverage(of cat: String, months: Int = 3) -> Double {
+        let h: Household = household
+        var total = 0.0
+        for k in 1...months {
+            let p = period.shifted(-k)
+            total += tx.filter { (t: Tx) -> Bool in
+                t.cat == cat && t.type == .expense && p.contains(t.date) && !RentJar.isParentsCheque(t, h)
+            }.reduce(0) { $0 + $1.amt }
+        }
+        return (total / Double(months) / 10).rounded() * 10
+    }
+
     // MARK: Bills
 
     /// A paid-off loan's bill stops coming due (months it was paid still show).

@@ -222,4 +222,27 @@ final class MonthJarTests: XCTestCase {
         XCTAssertEqual(h[2], 9)
         XCTAssertEqual(h.reduce(0, +), 303, accuracy: 0.001)
     }
+
+    /// Fix e6: your parents' cheques count once, as their bill (a stone), never in a jar. Their
+    /// own category isn't a jar; a shared one keeps its jar without them.
+    func testParentsChequesStayOutOfTheJars() throws {
+        var h = household(["kids": 2000, "gifts": 500])
+        h.parentsBill = "p"
+        var t: [Tx] = [tx("2026-11-26", "Parents", "kids", 2000, bill: "p"),
+                       tx("2026-12-05", "Toys", "kids", 150),
+                       tx("2026-12-06", "Flowers", "gifts", 100)]
+        // Last month too, for the usual.
+        t.append(tx("2026-10-26", "Parents", "kids", 2000, bill: "p"))
+        t.append(tx("2026-10-30", "Toys", "kids", 90))
+        let j = try XCTUnwrap(MonthJarBuilder.build(key: "2026-12", household: h, tx: t, today: "2027-01-02"))
+        let kids = try XCTUnwrap(j.jars.first { $0.cat == "kids" })
+        XCTAssertEqual(kids.spent, 150, accuracy: 0.001)
+        XCTAssertEqual(kids.usual ?? -1, 90, accuracy: 0.001)
+        XCTAssertEqual(j.billsTotal, 2000, accuracy: 0.001)
+        // Kids & family used only for the cheques: a bill category, no jar.
+        let only = try XCTUnwrap(MonthJarBuilder.build(key: "2026-12", household: h, tx: t, today: "2027-01-02",
+                                                       billCat: "kids"))
+        XCTAssertFalse(only.jars.contains { $0.cat == "kids" })
+        XCTAssertTrue(only.jars.contains { $0.cat == "gifts" })
+    }
 }

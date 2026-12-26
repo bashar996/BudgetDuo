@@ -946,9 +946,9 @@ struct MonthJarView: View {
 
     @ViewBuilder
     private func content(_ L: Ledger) -> some View {
-        let shelf: [MonthJar] = MonthJarBuilder.shelf(household: L.household, tx: L.tx, today: L.todayIso)
+        let shelf: [MonthJar] = MonthJarBuilder.shelf(household: L.household, tx: L.tx, today: L.todayIso, billCat: L.parentsBillCat)
         let found: MonthJar? = shelf.first { (j: MonthJar) -> Bool in j.key == monthKey }
-            ?? MonthJarBuilder.build(key: monthKey, household: L.household, tx: L.tx, today: L.todayIso)
+            ?? MonthJarBuilder.build(key: monthKey, household: L.household, tx: L.tx, today: L.todayIso, billCat: L.parentsBillCat)
         if let jar = found {
             let onShelf: Bool = shelf.contains(where: { (j: MonthJar) -> Bool in j.key == jar.key })
             let all: [MonthJar] = onShelf ? shelf : shelf + [jar]

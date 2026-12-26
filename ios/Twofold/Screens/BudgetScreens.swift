@@ -2508,24 +2508,26 @@ struct BudgetView: View {
 
     private func count(_ f: BudgetFilter, _ L: Ledger) -> Int {
         switch f {
-        case .all: return L.rows.count
-        case .over: return L.rows.filter { isOver($0) }.count
-        case .near: return L.rows.filter { isNear($0) }.count
+        // As the jars count them (`Ledger.jarRows`): your parents' cheques are their bill's.
+        case .all: return L.jarRows.count
+        case .over: return L.jarRows.filter { isOver($0) }.count
+        case .near: return L.jarRows.filter { isNear($0) }.count
         }
     }
 
     /// Categories (a jar's, or every one): each with what's spent of its limit; tap one for its
     /// limit card. With many categories, search and filters look through all of them. New
-    /// category at the end.
+    /// category at the end. Spending as the jars count it (`Ledger.jarRows`), so your parents'
+    /// cheques never make a category look over.
     private func catsCard(_ L: Ledger, title: String, rows: [BudgetRow]) -> some View {
-        let many = L.rows.count > BudgetView.manyAt
+        let many = L.jarRows.count > BudgetView.manyAt
         let looking = many && (!search.trimmingCharacters(in: .whitespaces).isEmpty || filter != .all)
-        let shown: [BudgetRow] = looking ? L.rows.filter { keep($0) && matches($0) } : rows
+        let shown: [BudgetRow] = looking ? L.jarRows.filter { keep($0) && matches($0) } : rows
         return card {
             Cap(looking ? "Every category" : title)
             if many {
                 VStack(alignment: .leading, spacing: 10) {
-                    SearchField(text: $search, prompt: "Search \(L.rows.count) categories")
+                    SearchField(text: $search, prompt: "Search \(L.jarRows.count) categories")
                         .accessibilityLabel("Search categories")
                     FlowRow(spacing: 6) {
                         ForEach(BudgetFilter.allCases, id: \.self) { f in
@@ -2573,7 +2575,7 @@ struct BudgetView: View {
 
     /// The picked category's limit card.
     @ViewBuilder private func limitCard(_ L: Ledger) -> some View {
-        if let id = cat, let row = L.rows.first(where: { $0.id == id }) {
+        if let id = cat, let row = L.jarRows.first(where: { $0.id == id }) {
             VStack(spacing: 0) {
                 BlendLimitCard(L: L, row: row).id(row.id)
             }
@@ -2799,7 +2801,7 @@ struct BudgetView: View {
             pocketCard(L, B).rise(4)
         }
         savingsCard(L, B).rise(5)
-        catsCard(L, title: "Every category · limits", rows: L.rows.filter { $0.group != .personal })
+        catsCard(L, title: "Every category · limits", rows: L.jarRows.filter { $0.group != .personal })
             .rise(6)
         limitCard(L)
         HStack(spacing: 8) {
@@ -3704,7 +3706,7 @@ private struct BlendLimitCard: View {
     }
 
     private var averageLine: some View {
-        let avg = L.average(of: row.id)
+        let avg = L.jarAverage(of: row.id)
         return Button {
             withAnimation(Motion.quick) { limit = avg }
             saved = false
