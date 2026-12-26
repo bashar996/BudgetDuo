@@ -101,6 +101,7 @@ struct BillAmountPad: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(Router.self) private var router
     @Environment(\.railShown) private var railShown
+    @Environment(\.halfPane) private var halfPane
 
     init(name: String, planned: Double, monthName: String, weekly: Bool = false, money: Money,
          onCancel: @escaping () -> Void, onPay: @escaping (Double, Bool) -> Void) {
@@ -116,8 +117,9 @@ struct BillAmountPad: View {
 
     private static let keys: [String] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫"]
 
-    /// Fix 33c: the keys are 64 high upright and on iPhones, 52 on the open Duo and folded.
-    private var keyHeight: CGFloat { router.isWide || railShown ? 52 : 64 }
+    /// Fix 33c: the keys are 64 high upright, on iPhones and in a half pane; 52 on the open Duo
+    /// (as BillsView's `wide`: isWide && !halfPane) and folded.
+    private var keyHeight: CGFloat { (router.isWide && !halfPane) || railShown ? 52 : 64 }
 
     private var value: Double { BillAmount.value(text) }
     private var shown: String { text.isEmpty ? "0" : text }

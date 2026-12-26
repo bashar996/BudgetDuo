@@ -661,6 +661,8 @@ struct CalendarDayStrip: View {
     var note: String? = nil
     /// The day's total under the date ("383"); nil: none.
     var total: String? = nil
+    /// "yyyy-MM-dd" of the day shown: a busy day folds back to one row when it changes.
+    var iso: String = ""
     var onTap: (String) -> Void
 
     /// A busy day's items all shown ("+6" tapped), until another day is shown.
@@ -716,7 +718,7 @@ struct CalendarDayStrip: View {
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: aria) { all = false }
+        .onChange(of: iso.isEmpty ? "\(weekday) \(day)" : iso) { all = false }
     }
 
     /// The items in one row: both of two; on a busy day two (or one, when two don't fit at
@@ -735,9 +737,20 @@ struct CalendarDayStrip: View {
         }
     }
 
+    /// The busy day's first `shown` items, the picked one always among them (moved to the front
+    /// when it would sit inside "+N"), so its ring shows.
+    private func visible(_ shown: Int) -> [Item] {
+        var out: [Item] = Array(items.prefix(shown))
+        if !out.contains(where: { $0.selected }), let picked = items.first(where: { $0.selected }) {
+            out.removeLast()
+            out.insert(picked, at: 0)
+        }
+        return out
+    }
+
     private func busyRow(_ shown: Int) -> some View {
         HStack(spacing: 8) {
-            ForEach(Array(items.prefix(shown))) { it in
+            ForEach(visible(shown)) { it in
                 button(it)
                     .frame(minWidth: 118, idealWidth: 118, maxWidth: .infinity)
             }

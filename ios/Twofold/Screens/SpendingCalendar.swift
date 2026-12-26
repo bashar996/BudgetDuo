@@ -577,7 +577,7 @@ struct SpendingCalendarView: View {
         // Fix 33f: the day's total under the date.
         let shown: String? = total < 0.005 ? nil : L.money.num(total)
         return CalendarDayStrip(weekday: DateKit.weekdays[SpendHeat.weekday(iso)], day: d, aria: aria, items: items,
-                                empty: "Nothing spent from the jars", total: shown) { id in
+                                empty: "Nothing spent from the jars", total: shown, iso: iso) { id in
             withAnimation(Motion.pick(reduce)) {
                 router.open(.activityItem(account: nil, month: month, tx: id))
             }
