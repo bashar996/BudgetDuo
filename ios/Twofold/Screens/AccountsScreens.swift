@@ -751,8 +751,8 @@ struct MSThinBar: View {
 
 /// A credit card drawn as a payment card (".pcard"): 20pt corners, the card's diagonal colour
 /// (135°) with a white sheen from the top left (115°, .18 → 0 at 42%), a soft drop and a 1pt
-/// light along the top. Top: the name (14pt 600) and the tag pill ("Owed" 11pt with the
-/// amount 18pt 600). Middle: the gold chip (34 × 26) and the two network circles. Foot: the
+/// light along the top. Top: the name (14pt 600) and the tag: "Owed" 11pt right-aligned above
+/// the amount 18pt 600. Middle: the gold chip (34 × 26) and the two network circles. Foot: the
 /// last four digits in mono (15pt, .12em) with the due date (11pt) and the 5pt limit bar.
 /// The list's card is 152pt high (14 × 16 in); `big` is the details' card: 1.586 wide to high,
 /// at most 360pt, 18 × 20 in, the digits 19pt and the chip 40 × 30. Picked: a 2pt lime ring
@@ -775,7 +775,6 @@ struct MSPayCard: View {
     ]
     private static let ink = Color(hex: 0xF7FAF8)
     private static let soft = Color(hex: 0xF7FAF8, opacity: 0.75)
-    private static let tagFill = Color.dyn(0xFFFFFF, 0x16201B, night: 0.08, paper: 0.07)
 
     var body: some View {
         let p: [UInt32] = MSPayCard.palettes[((palette % 4) + 4) % 4]
@@ -810,15 +809,16 @@ struct MSPayCard: View {
         HStack(alignment: .top, spacing: 12) {
             Text(name).font(.geist(14, .semibold)).foregroundStyle(MSPayCard.ink).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(alignment: .center, spacing: 0) {
+            // Fix 33b: "Owed" (11pt) above the amount (18/600), right-aligned, 2pt apart.
+            VStack(alignment: .trailing, spacing: 2) {
                 Text(tagLabel).font(.geist(11, .medium)).foregroundStyle(MSPayCard.soft)
-                Text(tagValue).font(.geist(18, .semibold)).foregroundStyle(MSPayCard.ink).lineLimit(1)
-                    .padding(.top, 2)
+                    .lineBox(1.2, size: 11)
+                Text(tagValue).font(.geist(18, .semibold)).foregroundStyle(MSPayCard.ink)
+                    .lineBox(1.15, size: 18)
             }
+            .lineLimit(1)
             .fixedSize()
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .background(Capsule().fill(MSPayCard.tagFill))
+            .accessibilityElement(children: .combine)
         }
     }
 

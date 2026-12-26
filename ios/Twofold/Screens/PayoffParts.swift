@@ -489,10 +489,13 @@ private struct PayoffMonthTile: View {
 /// "Paid each month" (".area", 92pt): the normal plan's payments stacked a block per debt (the
 /// longest at the bottom) under a dashed step line that falls as each ends; the faster plan's
 /// level lime line, with what it adds shaded under it. "Debt payments in Budget" on the right.
+/// Fix 33l: the lime line, its shading and "stays at" glide with the extra slider (the
+/// slider's change is animated); with Reduce Motion they jump.
 @MainActor
 struct PayoffPaidCard: View {
     let tl: PayoffTimeline
     let ledger: Ledger
+    @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         let L = ledger
@@ -515,10 +518,12 @@ struct PayoffPaidCard: View {
                 HStack(spacing: 6) {
                     Capsule().fill(PayoffLook.fast).frame(width: 18, height: 3)
                     Text("⚡ stays at " + L.money.num(tl.monthly))
+                        .contentTransition(.numericText(value: tl.monthly))
                 }
             }
             .font(.geist(12)).foregroundStyle(Tok.sub2)
             .padding(.top, 10)
+            .transaction { t in if reduce { t.animation = nil } }
             .accessibilityHidden(true)
         }
         .padding(.vertical, 14).padding(.horizontal, 18)
@@ -529,22 +534,66 @@ struct PayoffPaidCard: View {
 
     private var chart: some View {
         let L = ledger
-        let blocks = tl.chartBlocks
-        let colors: [Color] = blocks.map { PayoffLook.color($0.id, L) }
         let nEnd: String = PayoffLook.when(tl.normal.months, L)
         let fEnd: String = PayoffLook.when(tl.faster.months, L)
         let aria: String = "Paid each month. Normal: starts at \(L.money.f(tl.setPay)) and falls to \(L.money.f(tl.fallsTo)), ends \(nEnd). Faster: stays at \(L.money.f(tl.monthly)), ends \(fEnd)"
+        let end: Int = Swift.min(tl.faster.months, tl.span - 1) + 1
+        return PayoffPaidChart(tl: tl, colors: tl.chartBlocks.map { PayoffLook.color($0.id, L) },
+                               level: tl.monthly, endX: tl.x(end))
+            .frame(height: 92)
+            .transaction { t in if reduce { t.animation = nil } }
+            .accessibilityElement()
+            .accessibilityLabel(aria)
+            .accessibilityAddTraits(.isImage)
+    }
+
+    private var axis: some View {
+        GeometryReader { g in
+            ForEach(tl.years(nowYm: ledger.calendarYm)) { y in
+                Text(String(y.year)).font(.geist(11)).foregroundStyle(Tok.sub)
+                    .fixedSize()
+                    .offset(x: g.size.width * CGFloat(tl.x(y.at)))
+            }
+        }
+        .frame(height: 14)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The "Paid each month" drawing: the normal plan's blocks and dashed step line, the faster
+/// plan's level line at `level` up to `endX` (0…1 across) with its shading. `level` and `endX`
+/// animate, so the line glides as the slider moves (fix 33l).
+private struct PayoffPaidChart: View, Animatable {
+    let tl: PayoffTimeline
+    let colors: [Color]
+    var level: Double
+    var endX: Double
+
+    var animatableData: AnimatablePair<Double, Double> {
+        get { AnimatablePair(level, endX) }
+        set {
+            level = newValue.first
+            endX = newValue.second
+        }
+    }
+
+    var body: some View {
+        let tl = tl
+        let colors = colors
+        let level: Double = level
+        let endX: Double = endX
         return Canvas { ctx, size in
             let W = size.width, H = size.height
-            let topV: Double = Swift.max(tl.monthly, tl.setPay) * 1.08
+            let blocks = tl.chartBlocks
+            let topV: Double = Swift.max(level, tl.setPay) * 1.08
             let px = { (b: Int) -> CGFloat in W * CGFloat(tl.x(b)) }
             let py = { (v: Double) -> CGFloat in H - CGFloat(v / Swift.max(1, topV)) * H }
-            let fEnd: Int = Swift.min(tl.faster.months, tl.span - 1) + 1
+            let fx: CGFloat = W * CGFloat(endX)
             if tl.fasterEnds {
-                ctx.fill(Path(CGRect(x: 0, y: py(tl.monthly), width: px(fEnd), height: H - py(tl.monthly))),
+                ctx.fill(Path(CGRect(x: 0, y: py(level), width: fx, height: H - py(level))),
                          with: .color(PayoffLook.fast.opacity(0.2)))
             }
-            for (k, b) in blocks.enumerated() {
+            for (k, b) in blocks.enumerated() where k < colors.count {
                 let r = CGRect(x: 0, y: py(b.base + b.min), width: px(b.to), height: py(b.base) - py(b.base + b.min))
                 ctx.fill(Path(r), with: .color(colors[k].opacity(0.85)))
             }
@@ -558,29 +607,13 @@ struct PayoffPaidCard: View {
             }
             ctx.stroke(stairs, with: .color(PayoffLook.norm), style: StrokeStyle(lineWidth: 2, dash: [4, 4]))
             if tl.fasterEnds {
-                var level = Path()
-                level.move(to: CGPoint(x: 0, y: py(tl.monthly)))
-                level.addLine(to: CGPoint(x: px(fEnd), y: py(tl.monthly)))
-                level.addLine(to: CGPoint(x: px(fEnd), y: H))
-                ctx.stroke(level, with: .color(PayoffLook.fast), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
+                var line = Path()
+                line.move(to: CGPoint(x: 0, y: py(level)))
+                line.addLine(to: CGPoint(x: fx, y: py(level)))
+                line.addLine(to: CGPoint(x: fx, y: H))
+                ctx.stroke(line, with: .color(PayoffLook.fast), style: StrokeStyle(lineWidth: 3, lineJoin: .round))
             }
         }
-        .frame(height: 92)
-        .accessibilityElement()
-        .accessibilityLabel(aria)
-        .accessibilityAddTraits(.isImage)
-    }
-
-    private var axis: some View {
-        GeometryReader { g in
-            ForEach(tl.years(nowYm: ledger.calendarYm)) { y in
-                Text(String(y.year)).font(.geist(11)).foregroundStyle(Tok.sub)
-                    .fixedSize()
-                    .offset(x: g.size.width * CGFloat(tl.x(y.at)))
-            }
-        }
-        .frame(height: 14)
-        .accessibilityHidden(true)
     }
 }
 
