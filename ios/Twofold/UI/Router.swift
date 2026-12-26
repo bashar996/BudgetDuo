@@ -56,6 +56,9 @@ enum Route: Hashable {
     /// Today › Money date (Date25*): this week's jars, the bills and debt payments ahead, the
     /// debts stepping down, then each of you taps your own coin. Opened from Today on the day.
     case moneyDate
+    /// Settings › Reminders (Rem26*): this phone's reminder switches, quiet time and a preview of
+    /// each notification. Back returns to Settings.
+    case reminders
 
     /// The page's title.
     var title: String {
@@ -81,6 +84,7 @@ enum Route: Hashable {
         case .matchBank: return "Match your bank"
         case .renewal: return "Renewal check"
         case .moneyDate: return "Money date"
+        case .reminders: return "Reminders"
         case .loan: return "Loan"
         case .pots: return "Goals"
         case .worth: return "Net worth"
@@ -94,7 +98,7 @@ enum Route: Hashable {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
-        case .rentJar, .studio, .matchBank, .renewal, .moneyDate: return nil
+        case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .reminders: return nil
         }
     }
 
@@ -292,6 +296,13 @@ final class Router {
     func openRenewal(_ billId: String) {
         tab = .more
         paths[.more] = [.subs, .renewal(billId)]
+    }
+
+    /// Settings › Reminders, from anywhere (Settings as a sheet): under More › Settings, so Back
+    /// returns to Settings.
+    func openReminders() {
+        tab = .more
+        paths[.more] = [.settings, .reminders]
     }
 
     /// Debts › Payoff timeline, starting from the saved plan.

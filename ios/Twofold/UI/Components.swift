@@ -489,6 +489,15 @@ extension SplitPage where Trailing == EmptyView {
     }
 }
 
+extension SplitPage {
+    /// With something at the right of the title (Rem26's "🔔 4 on").
+    init(title: String, cap: String? = nil, route: Route? = nil, spacing: CGFloat = 14,
+         @ViewBuilder trailing: () -> Trailing, @ViewBuilder list: () -> ListPart, @ViewBuilder detail: () -> DetailPart) {
+        self.init(title: title, cap: cap, route: route, note: nil, spacing: spacing,
+                  trailing: trailing, list: list, detail: detail)
+    }
+}
+
 
 // MARK: Sync issues
 

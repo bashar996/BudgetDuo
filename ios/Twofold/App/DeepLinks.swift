@@ -138,6 +138,17 @@ final class NotificationLinks: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
+        // A button on the evening nudge (Note26: a usual spend, Type It, Nothing Today):
+        // `LocalReminders` does it, then the system is told it's done (a usual spend is logged
+        // without opening the app).
+        let action: String = response.actionIdentifier
+        if action.hasPrefix(LocalReminders.nudgeActionPrefix) {
+            Task { @MainActor in
+                LocalReminders.perform(action: action)
+                completionHandler()
+            }
+            return
+        }
         let link: String? = response.notification.request.content.userInfo["link"] as? String
         if response.actionIdentifier == UNNotificationDefaultActionIdentifier, let link, let url = URL(string: link) {
             Task { @MainActor in
