@@ -700,6 +700,7 @@ private struct ShellBarTab: View {
 
 /// One glass pill at a time, above the bar (upright), over the bottom of the page left of the
 /// rail (folded) or bottom right, left of the rail (open):
+/// "64 in Dining out" after Log spending saves (Fix28Saved: 4s, no Undo),
 /// "Is this a subscription?" after a spend (Ask25*, `BillAskCard`: 15s, then 8s once added),
 /// "Settled AED … · Undo" (6s), "Imported n entries · Undo" (8s), "Deleted … · Undo" (5s),
 /// then any error (5s, tap to put away). Swipe one down to put it away early.
@@ -717,6 +718,7 @@ struct ShellToasts: View {
 
     /// Which toast shows (changes animate).
     private var key: String {
+        if let n = router.saved { return "saved-" + n.id.uuidString }
         if let a = router.billAsk { return "ask-\(a.id.uuidString)-\(a.addedBillId == nil ? "q" : "y")" }
         if let r = router.settleUndo { return "settle-" + r.id }
         if let u = router.importUndo { return "import-" + u.id.uuidString }
@@ -728,7 +730,9 @@ struct ShellToasts: View {
     private var money: Money { Money(currency: store.household?.currency ?? "") }
 
     @ViewBuilder private var current: some View {
-        if let a = router.billAsk {
+        if let n = router.saved {
+            savedBar(n)
+        } else if let a = router.billAsk {
             askCard(a)
         } else if let r = router.settleUndo {
             undoToast("Settled \(money.f(abs(r.amount))) ·", label: "Undo settle up", key: "settle-" + r.id, seconds: 6) {
@@ -755,6 +759,21 @@ struct ShellToasts: View {
         } else if let e = store.error {
             errorToast(e)
         }
+    }
+
+    /// Round 28 (Fix28Saved): "64 in Dining out · 156 left · by Bashar" with a coin dropping into
+    /// a small jar, for 4 seconds, after Log spending saves and closes. No Undo. VoiceOver reads it
+    /// once the keypad has gone (so the screen change doesn't cut it off). "Is this a
+    /// subscription?" waits until it has gone.
+    private func savedBar(_ n: SavedNote) -> some View {
+        // A new id for each save, so its coin drops again.
+        SavedSpendBar(note: n)
+            .id(n.id)
+            .shellNavGlass(radius: 26)
+            .modifier(ShellToastChrome(key: "saved-" + n.id.uuidString, seconds: 4, announce: n.spoken, wide: wide,
+                                       announceDelay: 0.7) {
+                if router.saved?.id == n.id { router.saved = nil }
+            })
     }
 
     /// Ask25: "Is this a subscription?" after a spend (15s), then "Added to Subscriptions ·
@@ -827,6 +846,8 @@ private struct ShellToastChrome: ViewModifier {
     var seconds: Double
     var announce: String
     var wide: Bool
+    /// Seconds before VoiceOver reads it (0: as soon as it shows).
+    var announceDelay: Double = 0
     var expire: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -842,10 +863,16 @@ private struct ShellToastChrome: ViewModifier {
             .padding(.bottom, wide ? 18 : 10)
             .transition(reduce ? AnyTransition.opacity : AnyTransition.move(edge: .bottom).combined(with: .opacity))
             .task(id: key) {
-                do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+                if announceDelay > 0 {
+                    do { try await Task.sleep(for: .seconds(announceDelay)) } catch { return }
+                    AccessibilityNotification.Announcement(announce).post()
+                }
+                do { try await Task.sleep(for: .seconds(max(0, seconds - announceDelay))) } catch { return }
                 expire()
             }
-            .onAppear { AccessibilityNotification.Announcement(announce).post() }
+            .onAppear {
+                if announceDelay <= 0 { AccessibilityNotification.Announcement(announce).post() }
+            }
     }
 }
 

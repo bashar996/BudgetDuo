@@ -5,14 +5,20 @@ import UIKit
 /// Open Duo (`router.isWide`): the left half is the stage (dark room, walls, pedestal, noise)
 /// with ×, Expense / Income / Move, the date chip, the LCD amount screen, the name field and
 /// the category tiles; the right half has Who, Paid from, the 3×4 keypad and Save.
-/// Folded / phone: one column in the board's order. The top (bar, amount, name) stays put,
-/// categories, who and the account scroll in between, and the keypad and Save are pinned at
-/// the bottom, so Save is never pushed off, even on an iPhone SE. While the name is being
-/// typed the keypad steps aside, so the system keyboard never covers Save.
+/// Folded / phone (Round 28, Fix28Log): one column in the order amount, place, recent places,
+/// then jar, who and paid from as three tiles above the keypad. Tapping a tile swaps the keypad
+/// for its choices and picking one swaps back, so Save never moves and nothing needs scrolling.
+/// While the name is being typed the tiles and keypad step aside, so the keyboard never covers
+/// Save.
+/// The place fills the rest in (`PlaceMatch`): a known place brings back its latest spend's jar,
+/// person and account ("✨ Like last time"); a new one picks no jar ("Which jar?", dashed, its
+/// grid opens once the name is typed) and Save waits for one. Nothing picked by hand is changed
+/// by a later match. The jar is never previewed before saving (the owner's rule).
 /// Save saves the entry and closes the screen (the owner kept "after Save, the keypad closes"
-/// on the Compare board); VoiceOver hears "Saved AED 64 to Dining out". A new spend that repeats
-/// last month's at the same payee (`BillAsk.match`) then asks "Is this a subscription?" (Ask25*,
-/// `router.billAsk`, shown by `ShellToasts`).
+/// on the Compare board); the page it closes to shows "64 in Dining out · 156 left · by Bashar"
+/// for 4 seconds with a coin dropping into a small jar, read out by VoiceOver (Fix28Saved,
+/// `router.saved`, shown by `ShellToasts`; no Undo). A new spend that repeats last month's at
+/// the same payee (`BillAsk.match`) then asks "Is this a subscription?" (Ask25*, `router.billAsk`).
 @MainActor
 struct AddEntryView: View {
     @Environment(HouseholdStore.self) private var store
@@ -22,8 +28,12 @@ struct AddEntryView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var d: EntryDraft
     @State private var confirmDelete = false
-    /// "Saved AED 64 to Dining out" in the status pill, for 2.6s after a save.
-    @State private var savedNote: String?
+    /// Folded / phone: the tile whose choices show in the keypad's place (nil: the keypad).
+    @State private var sw: AddSwap?
+    /// The place typed, when it's known (`PlaceMatch.find`): "✨ Like last time".
+    @State private var hit: PlaceHit?
+    /// The places spent at most recently, for the chips under the field.
+    @State private var recents: [String] = []
     /// Counts saves: plays Save's burst and a success tap before the screen closes.
     @State private var saves = 0
     /// Saved and about to close (after Save's burst): a second tap doesn't save twice.
@@ -71,12 +81,12 @@ struct AddEntryView: View {
         .overlayPreferenceValue(AddDateAnchor.self) { a in datePopover(a) }
         .sensoryFeedback(.impact(weight: .light), trigger: d.amt)
         .sensoryFeedback(.success, trigger: saves)
-        .task(id: saves) {
-            guard saves > 0 else { return }
-            do { try await Task.sleep(for: .seconds(2.6)) } catch { return }
-            savedNote = nil
-        }
-        .animation(Motion.pick(reduce, Motion.quick), value: savedNote)
+        .onAppear { prepare() }
+        .onChange(of: d.name) { _, _ in refill() }
+        // A new place's jar grid opens once its name is typed (Fix28LogNew).
+        .onChange(of: naming) { _, now in if !now { openJarIfNew() } }
+        .animation(Motion.pick(reduce, Motion.quick), value: sw)
+        .animation(Motion.pick(reduce, Motion.quick), value: hit)
         .animation(Motion.pick(reduce, Motion.quick), value: naming)
         .animation(Motion.pick(reduce, Motion.quick), value: dateOpen)
         .animation(Motion.pick(reduce, Motion.quick), value: d.error)
@@ -130,6 +140,7 @@ struct AddEntryView: View {
                 topBar(L)
                 amountDisplay(L, compact: false).padding(.top, 22)
                 nameField.padding(.top, 16)
+                recentRow
             }
             .padding(.horizontal, 20).padding(.top, 18)
             ScrollView {
@@ -197,40 +208,47 @@ struct AddEntryView: View {
         }
     }
 
-    /// Folded / phone: one column. Top fixed, the middle scrolls, keypad and Save pinned.
-    /// The board's own key size off the open Duo (`.key`: 56pt, 24pt digits, 10 apart), 48pt
-    /// on short screens; the board's 132pt amount screen when there's room for it (800pt and
-    /// up), else a shorter one, so the categories, Who and Paid from keep some room between.
+    /// Folded / phone (Fix28Log, Fix28LogNew): one column. The bar stays at the top; the amount,
+    /// the place and the recent places sit under it (they scroll only if the text is very large);
+    /// then the jar, who and paid from tiles, the keypad (or the open tile's choices, in the same
+    /// space) and Save, pinned at the bottom, so Save never moves. The board's own key size off
+    /// the open Duo (`.key`: 56pt, 24pt digits, 10 apart), smaller on short screens (44pt at
+    /// least) and larger on tall ones; the board's 132pt amount screen when there's room for it
+    /// (800pt and up), else a shorter one.
     private func narrow(_ L: Ledger, _ geo: GeometryProxy) -> some View {
-        let compact = geo.size.height < 800
-        let shortKeys = geo.size.height < 700
-        let keyH: CGFloat = shortKeys ? 48 : 56
+        let h = geo.size.height
+        let compact = h < 800
+        let shortKeys = h < 700
+        let keyH: CGFloat = shortKeys ? 44 : (compact ? 50 : (h >= 900 ? 64 : 56))
+        let gap: CGFloat = shortKeys ? 8 : 10
+        let tileH: CGFloat = shortKeys ? 60 : (compact ? 68 : 76)
         // Where the name field's top lands, so the pedestal sits behind it as on the board (232).
         let fieldTop: CGFloat = compact ? 172 : 214
         return VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                topBar(L)
-                amountDisplay(L, compact: compact).padding(.top, compact ? 10 : 16)
-                nameField.padding(.top, compact ? 10 : 14)
-            }
-            .padding(.horizontal, 16).padding(.top, 8)
+            topBar(L)
+                .padding(.horizontal, 16).padding(.top, 8)
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    pickSection(L)
-                    whoSection(L)
-                    accountSection(L)
-                    deleteLink
+                VStack(alignment: .leading, spacing: 0) {
+                    amountDisplay(L, compact: compact)
+                    nameField.padding(.top, compact ? 10 : 14)
+                    recentRow
+                    links
+                    if !d.txId.isEmpty {
+                        deleteLink.padding(.top, 14)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 16)
+                .padding(.horizontal, 16).padding(.top, compact ? 10 : 16).padding(.bottom, 8)
             }
-            .scrollIndicators(.visible)
+            .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.immediately)
             .frame(maxHeight: .infinity)
-            VStack(spacing: shortKeys ? 10 : 14) {
+            VStack(spacing: gap) {
                 if !naming {
-                    keypad(keyH: keyH, font: 24, gap: shortKeys ? 8 : 10)
+                    choiceTiles(L, height: tileH)
+                        .transition(.opacity)
+                    swapArea(L, keyH: keyH, gap: gap)
                         .transition(.opacity)
                 }
                 saveButton(L)
@@ -346,7 +364,15 @@ struct AddEntryView: View {
 
     private func pickType(_ t: TxType, _ L: Ledger) {
         d.type = t; d.error = ""
-        if t == .income { d.cat = "income" } else if d.cat == "income" || d.cat == "transfer" { d.cat = L.catOr("groceries") }
+        sw = nil
+        if t == .income {
+            d.cat = "income"
+        } else if d.cat == "income" || d.cat == "transfer" {
+            // Round 28: back to a spend with no jar ("Which jar?") until the place or a tap picks one.
+            d.cat = ""
+            d.picks.remove(.jar)
+        }
+        refill()
     }
 
     // MARK: Date
@@ -448,27 +474,42 @@ struct AddEntryView: View {
 
     private var placeholder: String {
         if pot != nil || d.type == .transfer { return "Add a note" }
-        return d.type == .income ? "Where from?" : "What was it? e.g. Carrefour"
+        return d.type == .income ? "Where from?" : "Where? e.g. Carrefour"
     }
 
-    /// The board's field: 48pt capsule, 20pt in, faint glass.
+    /// A spend typed by hand (not editing, not a pot): the place fills in the rest (Round 28).
+    private var fillsIn: Bool { d.txId.isEmpty && d.type == .expense && pot == nil }
+
+    /// The board's field: 48pt capsule, 20pt in, faint glass. For a spend (Fix28Log `.wht`): the
+    /// known place's jar (📍 for a new one) on the left and "✨ Like last time" on the right.
     private var nameField: some View {
-        TextField("", text: $d.name, prompt: Text(placeholder).foregroundStyle(AddInk.placeholder))
-            .font(.geist(15, .medium)).foregroundStyle(AddInk.fieldText)
-            .focused($naming)
-            .submitLabel(.done)
-            .onSubmit { naming = false }
-            .onChange(of: d.name) { _, _ in d.error = "" }
-            .padding(.horizontal, 20).frame(height: 48)
-            .background {
-                Capsule().fill(LinearGradient(colors: [AddInk.fieldTop, AddInk.fieldBottom], startPoint: .top, endPoint: .bottom))
-                    .overlay(Capsule().strokeBorder(naming ? Tok.cap : Tok.fieldBorder, lineWidth: naming ? 1.5 : 1))
+        HStack(spacing: 10) {
+            if fillsIn {
+                Text(hit.map { Catalog.emoji($0.cat) } ?? "📍").font(.system(size: 16))
+                    .accessibilityHidden(true)
             }
-            .accessibilityLabel(d.type == .expense ? "What was it?" : placeholder)
+            TextField("", text: $d.name, prompt: Text(placeholder).foregroundStyle(AddInk.placeholder))
+                .font(.geist(15, .medium)).foregroundStyle(AddInk.fieldText)
+                .focused($naming)
+                .submitLabel(.done)
+                .onSubmit { naming = false }
+                .onChange(of: d.name) { _, _ in d.error = "" }
+                .accessibilityLabel(d.type == .expense ? "Where did you spend it?" : placeholder)
+            if fillsIn && hit != nil {
+                AddLikeLastTime()
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+            }
+        }
+        .padding(.leading, fillsIn ? 18 : 20).padding(.trailing, fillsIn && hit != nil ? 6 : 20)
+        .frame(height: 48)
+        .background {
+            Capsule().fill(LinearGradient(colors: [AddInk.fieldTop, AddInk.fieldBottom], startPoint: .top, endPoint: .bottom))
+                .overlay(Capsule().strokeBorder(naming ? Tok.cap : Tok.fieldBorder, lineWidth: naming ? 1.5 : 1))
+        }
     }
 
-    /// The board's status pill (`.pill`, 10 × 18, 14pt): "Saved AED 64 to Dining out" after a
-    /// save, or what's missing (in the warm colour).
+    /// The board's status pill (`.pill`, 10 × 18, 14pt): what's missing (in the warm colour).
+    /// What was saved shows on the page the keypad closes to (`SavedSpendBar`).
     @ViewBuilder
     private var errorPill: some View {
         if !d.error.isEmpty {
@@ -478,13 +519,101 @@ struct AddEntryView: View {
                 .background { AddPillFill(shape: Capsule()) }
                 .transition(.opacity.combined(with: .move(edge: .top)))
                 .accessibilityAddTraits(.updatesFrequently)
-        } else if let savedNote {
-            Text(savedNote).font(.geist(14)).foregroundStyle(Tok.text)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 18).padding(.vertical, 10)
-                .background { AddPillFill(shape: Capsule()) }
-                .transition(.opacity.combined(with: .move(edge: .top)))
-                .accessibilityAddTraits(.updatesFrequently)
+        }
+    }
+
+    // MARK: Filling in from the place (Round 28)
+
+    /// Opening: the recent places, then what the place (if any) fills in.
+    private func prepare() {
+        guard let L = store.ledger() else { return }
+        let skip: Set<String> = Set(L.rows.map { PlaceMatch.key($0.name) })
+        recents = PlaceMatch.recent(L.tx, limit: 3, skip: skip)
+        refill()
+    }
+
+    /// The accounts a spend can be paid from.
+    private func paidFromIds(_ L: Ledger) -> Set<String> {
+        Set(L.accounts.filter { $0.type != .invest }.map(\.id))
+    }
+
+    /// The place changed (or the type): a known place brings back its jar, person and account;
+    /// a new one clears the jar and goes back to this phone's person and the last account.
+    /// Anything picked by hand stays.
+    private func refill() {
+        guard fillsIn, let L = store.ledger() else {
+            if hit != nil { hit = nil }
+            return
+        }
+        let accts: Set<String> = paidFromIds(L)
+        let jars: Set<String> = Set(L.rows.map(\.id))
+        let found: PlaceHit? = PlaceMatch.find(d.name, in: L.tx, rules: L.household.autoCats, jars: jars, accounts: accts)
+        if found != hit { hit = found }
+        let last: String = PlaceMatch.lastAccount(L.tx, me: store.me, allowed: accts) ?? (L.mainAccountId ?? d.acct)
+        let now = PlaceChoice(cat: d.cat, who: d.who, acct: d.acct)
+        let next: PlaceChoice = PlaceMatch.apply(found, to: now, picks: d.picks, me: store.me, lastAcct: last)
+        if next.cat != d.cat { d.cat = next.cat }
+        if next.who != d.who { d.who = next.who }
+        if next.acct != d.acct { d.acct = next.acct }
+        // A known place picked its jar: the grid has nothing left to ask.
+        if sw == .jar && !d.cat.isEmpty && !d.picks.contains(.jar) { sw = nil }
+    }
+
+    /// A new place typed with no jar yet: its jar grid opens in the keypad's place.
+    private func openJarIfNew() {
+        guard fillsIn, !router.isWide, d.cat.isEmpty, hit == nil else { return }
+        guard !d.name.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        sw = .jar
+    }
+
+    /// A spend still needs its jar before it can be saved.
+    private var needsJar: Bool { d.type == .expense && pot == nil && d.cat.isEmpty }
+
+    private func pickJar(_ id: String) {
+        d.cat = id
+        d.picks.insert(.jar)
+        d.error = ""
+        sw = nil
+    }
+
+    private func pickWho(_ w: Who) {
+        d.who = w
+        d.picks.insert(.who)
+        sw = nil
+    }
+
+    /// Fix28Log `.rec`: the three places spent at most recently and New place (which clears the
+    /// field to type one). Spends only, not when editing.
+    @ViewBuilder
+    private var recentRow: some View {
+        if fillsIn && (!recents.isEmpty || !d.name.isEmpty) {
+            let typed: String = PlaceMatch.key(d.name)
+            ViewThatFits(in: .horizontal) {
+                recentChips(recents, typed: typed)
+                recentChips(Array(recents.prefix(2)), typed: typed)
+                recentChips(Array(recents.prefix(1)), typed: typed)
+                recentChips([], typed: typed)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Recent places")
+            .padding(.top, 8)
+        }
+    }
+
+    private func recentChips(_ names: [String], typed: String) -> some View {
+        HStack(spacing: 8) {
+            ForEach(names, id: \.self) { n in
+                AddRecentChip(label: n, on: !typed.isEmpty && PlaceMatch.key(n) == typed) {
+                    d.name = n
+                    refill()
+                    naming = false
+                }
+            }
+            AddRecentChip(label: "New place", on: !typed.isEmpty && hit == nil) {
+                d.name = ""
+                naming = true
+            }
+            .accessibilityHint("Clears the place so you can type a new one")
         }
     }
 
@@ -502,20 +631,25 @@ struct AddEntryView: View {
         links
     }
 
+    /// Fix28Log's Duo panel: "Jar" and every jar. No "left after this": the jar is never previewed
+    /// before saving (the owner's rule); a spend with no jar yet says so instead.
     private func categorySection(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Cap("Category")
+                Cap("Jar")
                 Spacer(minLength: 8)
-                if let left = leftText(L) {
-                    Text(left.text).font(.geist(12)).foregroundStyle(left.over ? Tok.hot : Tok.sub)
-                        .lineLimit(1).minimumScaleFactor(0.8)
+                if needsJar {
+                    let unnamed: Bool = d.name.trimmingCharacters(in: .whitespaces).isEmpty
+                    let ask: String = unnamed || hit != nil ? "Pick one" : "New place, so pick one"
+                    Text(ask)
+                        .font(.geist(12)).foregroundStyle(Tok.sub)
+                        .lineLimit(1)
                 }
             }
             let many = L.rows.count >= AddEntryView.manyCategories
             LazyVGrid(columns: AddEntryView.grid6, spacing: 12) {
                 ForEach(many ? recentCategories(L) : L.rows) { r in
-                    AddTile(icon: Catalog.emoji(r.id), name: r.name, on: d.cat == r.id) { d.cat = r.id; d.error = "" }
+                    AddTile(icon: Catalog.emoji(r.id), name: r.name, on: d.cat == r.id) { pickJar(r.id) }
                 }
                 if many {
                     AddTile(icon: "⋯", name: "All \(L.rows.count)", on: false) {
@@ -540,38 +674,32 @@ struct AddEntryView: View {
         }
     }
 
-    /// "AED 220 left in Dining out (after this)", or how far over it goes.
-    private func leftText(_ L: Ledger) -> (text: String, over: Bool)? {
-        guard let row = L.rows.first(where: { $0.id == d.cat }) else { return nil }
-        if row.avail <= 0 && row.spent <= 0 { return ("No limit set for \(row.name)", false) }
+    /// What's left in the jar this month once this spend is saved (nil: no limit set, or not
+    /// this month). Worked out only when saving, for the bar afterwards: never shown before.
+    private func leftAfterSaving(_ L: Ledger, cat: String, amount: Double) -> Double? {
+        guard let row = L.rows.first(where: { $0.id == cat }) else { return nil }
+        if row.avail <= 0 && row.spent <= 0 { return nil }
+        guard L.period.contains(DateKit.iso(d.date)) else { return nil }
         var left = row.left
-        let inMonth = L.period.contains(DateKit.iso(d.date))
-        var typed = 0.0
-        if inMonth {
-            typed = amountValue
-            // An entry being edited already counts in what's spent.
-            if let old = store.tx.first(where: { $0.id == d.txId }), old.type == .expense, old.cat == row.id, L.period.contains(old.date) {
-                left += old.amt
-            }
+        // An entry being edited already counts in what's spent.
+        if let old = store.tx.first(where: { $0.id == d.txId }), old.type == .expense, old.cat == row.id, L.period.contains(old.date) {
+            left += old.amt
         }
-        left -= typed
-        let after = typed > 0 ? " after this" : ""
-        if left >= 0 { return ("\(L.money.f(left)) left in \(row.name)\(after)", false) }
-        return ("\(L.money.f(-left)) over in \(row.name)\(after)", true)
+        return left - amount
     }
 
-    /// The five categories used most recently (the picked one always among them).
-    private func recentCategories(_ L: Ledger) -> [BudgetRow] {
+    /// The `count` categories used most recently (the picked one always among them).
+    private func recentCategories(_ L: Ledger, count: Int = 5) -> [BudgetRow] {
         var ids: [String] = []
         let recent = L.tx.filter { $0.type == .expense }.sorted { $0.date > $1.date }
         for t in recent where !ids.contains(t.cat) && L.rows.contains(where: { $0.id == t.cat }) {
             ids.append(t.cat)
-            if ids.count == 5 { break }
+            if ids.count == count { break }
         }
-        for r in L.rows where ids.count < 5 && !ids.contains(r.id) { ids.append(r.id) }
+        for r in L.rows where ids.count < count && !ids.contains(r.id) { ids.append(r.id) }
         if !ids.contains(d.cat), L.rows.contains(where: { $0.id == d.cat }) {
             ids.insert(d.cat, at: 0)
-            ids = Array(ids.prefix(5))
+            ids = Array(ids.prefix(count))
         }
         return ids.compactMap { id in L.rows.first { $0.id == id } }
     }
@@ -612,7 +740,7 @@ struct AddEntryView: View {
             Cap("Who")
             HStack(spacing: 8) {
                 ForEach([Who.a, .b, .joint]) { w in
-                    AddChip(L.name(w), on: d.who == w, fill: true) { d.who = w }
+                    AddChip(L.name(w), on: d.who == w, fill: true) { pickWho(w) }
                 }
             }
             .accessibilityElement(children: .contain)
@@ -654,6 +782,7 @@ struct AddEntryView: View {
                 Cap(d.type == .income ? "Paid into" : "Paid from")
                 accountChips(L, options: L.accounts.filter { $0.type != .invest }, selected: d.acct, purpose: .paidFrom) { id in
                     d.acct = id; d.error = ""
+                    d.picks.insert(.acct)
                 }
             }
         }
@@ -691,15 +820,15 @@ struct AddEntryView: View {
         }
     }
 
-    private func recentAccounts(_ L: Ledger, options: [Account], selected: String) -> [Account] {
+    private func recentAccounts(_ L: Ledger, options: [Account], selected: String, count: Int = 2) -> [Account] {
         let allowed = Set(options.map(\.id))
         var ids: [String] = []
         if allowed.contains(selected) { ids.append(selected) }
         let recent = L.tx.sorted { $0.date > $1.date }
-        for t in recent where ids.count < 2 {
-            for id in [t.acct, t.to ?? ""] where allowed.contains(id) && !ids.contains(id) && ids.count < 2 { ids.append(id) }
+        for t in recent where ids.count < count {
+            for id in [t.acct, t.to ?? ""] where allowed.contains(id) && !ids.contains(id) && ids.count < count { ids.append(id) }
         }
-        for a in options where ids.count < 2 && !ids.contains(a.id) { ids.append(a.id) }
+        for a in options where ids.count < count && !ids.contains(a.id) { ids.append(a.id) }
         return ids.compactMap { id in options.first { $0.id == id } }
     }
 
@@ -736,15 +865,223 @@ struct AddEntryView: View {
         }
     }
 
-    /// The board's full-width primary pill, 58pt, 17pt label, breathing while there's an amount.
+    /// The board's full-width primary pill, 58pt, 17pt label, breathing while it can save.
+    /// A spend with no jar yet (Fix28LogNew): "Pick a jar first", dimmed; tapping it opens the
+    /// jars (folded and upright) rather than saving.
     private func saveButton(_ L: Ledger) -> some View {
         let has = amountValue > 0
-        let label = has ? saveLabel + " · " + L.money.currency + " " + shownAmount : "Type an amount"
-        return Button { save() } label: { Text(label) }
-            .buttonStyle(AddSaveStyle())
+        let waits = has && needsJar
+        let amountText: String = L.money.currency + " " + shownAmount
+        let label: String = !has ? "Type an amount" : (waits ? "Pick a jar first" : saveLabel + " · " + amountText)
+        return Button {
+            if waits { askForJar() } else { save() }
+        } label: { Text(label) }
+            .buttonStyle(AddSaveStyle(dim: waits))
             .disabled(!has)
-            .glowPulse(has)
+            .glowPulse(has && !waits)
             .glowBurst(trigger: saves, paper: scheme == .light, reduceMotion: reduce)
+            .accessibilityHint(waits ? (router.isWide ? "Pick a jar above to save" : "Shows the jars") : "")
+    }
+
+    /// Save tapped before a jar was picked.
+    private func askForJar() {
+        naming = false
+        if router.isWide {
+            d.error = "Pick a jar first"
+        } else {
+            sw = .jar
+        }
+    }
+
+    // MARK: Jar, who and paid from (folded and upright)
+
+    /// Fix28Log `.s3`: three tiles above the keypad. A spend: the jar ("Which jar?" with a dashed
+    /// edge until one is picked), who and paid from. Income: Income, who, paid into. A move: to,
+    /// who, from. A pot: the pot, who, from or into.
+    private func choiceTiles(_ L: Ledger, height: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            firstTile(L, height: height)
+            AddPickTile(name: L.name(d.who), height: height, open: sw == .who,
+                        a11y: "Who: \(L.name(d.who)). Change", action: { toggle(.who) }) {
+                AddFace(who: d.who, size: 28)
+            }
+            accountTile(L, height: height)
+        }
+    }
+
+    @ViewBuilder
+    private func firstTile(_ L: Ledger, height: CGFloat) -> some View {
+        if let pot {
+            AddPickTile(name: pot.name, height: height, open: false, enabled: false, a11y: title, action: {}) {
+                Text("🫙").font(.system(size: 24))
+            }
+        } else {
+            switch d.type {
+            case .expense:
+                let row: BudgetRow? = L.rows.first { $0.id == d.cat }
+                let name: String = row?.name ?? (d.cat.isEmpty ? "Which jar?" : L.categoryName(d.cat))
+                AddPickTile(name: name, height: height, open: sw == .jar, ask: d.cat.isEmpty,
+                            a11y: d.cat.isEmpty ? "Which jar? Pick a jar" : "Jar: \(name). Change", action: { toggle(.jar) }) {
+                    Text(d.cat.isEmpty ? "🫙" : Catalog.emoji(d.cat)).font(.system(size: 24))
+                }
+            case .income:
+                AddPickTile(name: "Income", height: height, open: false, enabled: false, a11y: "Category: Income", action: {}) {
+                    Text(Catalog.emoji("income")).font(.system(size: 24))
+                }
+            case .transfer:
+                let to: Account? = L.accounts.first { $0.id == d.to }
+                let name: String = to.map { "To " + $0.name } ?? "To which?"
+                AddPickTile(name: name, height: height, open: sw == .to, ask: to == nil,
+                            a11y: to.map { "To: \(accountLabel($0)). Change" } ?? "Move to which account? Pick one",
+                            action: { toggle(.to) }) {
+                    Text("➡️").font(.system(size: 22))
+                }
+            }
+        }
+    }
+
+    /// What the third tile picks: where a spend or income is paid, where a move or pot money
+    /// comes from (or goes into).
+    private var accountPurpose: AddAccountPick {
+        if pot != nil { return .pot }
+        return d.type == .transfer ? .from : .paidFrom
+    }
+
+    @ViewBuilder
+    private func accountTile(_ L: Ledger, height: CGFloat) -> some View {
+        if L.accounts.isEmpty {
+            AddPickTile(name: "Add an account", height: height, open: false, ask: true, a11y: "Add an account first",
+                        action: {
+                            dismiss()
+                            router.form = .account(nil)
+                        }) {
+                Text("💳").font(.system(size: 22))
+            }
+        } else {
+            let p = accountPurpose
+            let pick = accountPick(p, L)
+            let acct: Account? = L.accounts.first { $0.id == pick.selected }
+            let name: String = acct.map { accountLabel($0) } ?? "Pick one"
+            AddPickTile(name: name, height: height, open: sw == .acct, ask: acct == nil,
+                        a11y: "\(pick.title): \(name). Change", action: { toggle(.acct) }) {
+                Text(acct.map(AddEntryView.accountIcon) ?? "💳").font(.system(size: 22))
+            }
+        }
+    }
+
+    static func accountIcon(_ a: Account) -> String {
+        switch a.type {
+        case .cash: return "💵"
+        case .card: return "💳"
+        case .save: return "🐷"
+        case .invest: return "📈"
+        case .current: return "🏦"
+        }
+    }
+
+    /// Tapping a tile shows its choices in the keypad's place; tapping it again goes back.
+    private func toggle(_ s: AddSwap) {
+        naming = false
+        dateOpen = false
+        sw = sw == s ? nil : s
+    }
+
+    /// The keypad, or the open tile's choices in exactly its space, so Save never moves.
+    private func swapArea(_ L: Ledger, keyH: CGFloat, gap: CGFloat) -> some View {
+        let padH: CGFloat = keyH * 4 + gap * 3
+        return ZStack {
+            switch sw {
+            case nil:
+                keypad(keyH: keyH, font: 24, gap: gap)
+                    .transition(.opacity)
+            case .jar?:
+                jarChoices(L, rowH: keyH, gap: gap)
+                    .transition(.opacity)
+            case .who?:
+                whoChoices(L, height: min(padH, 120))
+                    .transition(.opacity)
+            case .acct?:
+                accountChoices(L, accountPurpose, rowH: keyH, gap: gap, height: padH)
+                    .transition(.opacity)
+            case .to?:
+                accountChoices(L, .to, rowH: keyH, gap: gap, height: padH)
+                    .transition(.opacity)
+            }
+        }
+        .frame(height: padH)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Fix28LogNew `.cg`: the jars four across, as many rows as the keypad has (16 jars; more:
+    /// the 15 used most recently and "All").
+    private func jarChoices(_ L: Ledger, rowH: CGFloat, gap: CGFloat) -> some View {
+        let fit = 16
+        let many: Bool = L.rows.count > fit
+        let shown: [BudgetRow] = many ? recentCategories(L, count: fit - 1) : L.rows
+        let cols = Array(repeating: GridItem(.flexible(), spacing: gap), count: 4)
+        return LazyVGrid(columns: cols, spacing: gap) {
+            ForEach(shown) { r in
+                AddMiniTile(icon: Catalog.emoji(r.id), name: r.name, on: d.cat == r.id, height: rowH) { pickJar(r.id) }
+            }
+            if many {
+                AddMiniTile(icon: "⋯", name: "All \(L.rows.count)", on: false, height: rowH) {
+                    naming = false
+                    allCategories = true
+                }
+                .accessibilityLabel("All \(L.rows.count) jars")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Jar")
+    }
+
+    /// Fix28Log `.w3`: the two of you and Joint, as three tall buttons.
+    private func whoChoices(_ L: Ledger, height: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            ForEach([Who.a, .b, .joint]) { w in
+                AddWhoButton(who: w, name: L.name(w), on: d.who == w, height: height) { pickWho(w) }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Who")
+    }
+
+    /// Fix28Log `.p3`: the accounts three across (up to 12; more: the 11 used most recently and
+    /// "All", which opens the list with search).
+    @ViewBuilder
+    private func accountChoices(_ L: Ledger, _ p: AddAccountPick, rowH: CGFloat, gap: CGFloat, height: CGFloat) -> some View {
+        let a = accountPick(p, L)
+        if a.accounts.isEmpty {
+            Text(p == .to ? "Add a second account to move money between them." : "Add an account first.")
+                .font(.geist(14)).foregroundStyle(Tok.sub)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            let fit = 12
+            let many: Bool = a.accounts.count > fit
+            let shown: [Account] = many ? recentAccounts(L, options: a.accounts, selected: a.selected, count: fit - 1) : a.accounts
+            let tileH: CGFloat = shown.count <= 3 && !many ? min(height, 110) : rowH
+            let cols = Array(repeating: GridItem(.flexible(), spacing: gap), count: 3)
+            LazyVGrid(columns: cols, spacing: gap) {
+                ForEach(shown) { acct in
+                    AddMiniTile(icon: AddEntryView.accountIcon(acct), name: acct.name,
+                                sub: acct.last4.flatMap { $0.isEmpty ? nil : "··" + $0 },
+                                on: a.selected == acct.id, height: tileH) {
+                        a.pick(acct.id)
+                        sw = nil
+                    }
+                }
+                if many {
+                    AddMiniTile(icon: "⋯", name: "All \(a.accounts.count)", on: false, height: tileH) {
+                        naming = false
+                        accountSheet = p
+                    }
+                    .accessibilityLabel("All \(a.accounts.count) accounts")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(a.title)
+        }
     }
 
     private func key(_ k: String) {
@@ -775,6 +1112,8 @@ struct AddEntryView: View {
         guard !d.acct.isEmpty else { d.error = L.accounts.isEmpty ? "Add an account first" : "Pick an account"; return }
         let isX = d.type == .transfer, isInc = d.type == .income
         if isX && (d.acct.isEmpty || d.to.isEmpty || d.acct == d.to) { d.error = "Pick two different accounts"; return }
+        // Round 28: a spend waits for its jar (never guessed for a new place).
+        if needsJar { askForJar(); return }
         let cat = isX ? "transfer" : isInc ? "income" : (d.cat == "income" || d.cat == "transfer") ? L.catOr("groceries") : d.cat
         let trimmed = d.name.trimmingCharacters(in: .whitespaces)
         let name = trimmed.isEmpty ? (isX ? "Transfer" : isInc ? "Income" : L.categoryName(cat)) : trimmed
@@ -793,38 +1132,70 @@ struct AddEntryView: View {
             ? BillAsk.match(name: trimmed, amount: amt, date: t.date, cat: cat, history: store.tx, bills: L.bills,
                             declined: L.household.billAskNo ?? [])
             : nil
+        // Fix28Saved: what the bar on the page underneath says, worked out before saving (what's
+        // left in the jar counts this spend once, whether or not the sync has it yet).
+        let note: SavedNote = savedNote(t, L)
         store.save(t)
         // Wait26: a wait-list item bought and logged comes off the list.
         if existing == nil, let w = d.waitId, !w.isEmpty {
             store.removeHouseholdFields(["waitList.\(w)"])
         }
-        if let ask {
-            router.undo = nil; router.importUndo = nil; router.settleUndo = nil
-            router.billAsk = BillAskPrompt(match: ask)
-        }
         // After Save the keypad closes, for every entry (the owner's decision on the Compare
         // board: "after Save, the keypad closes (keep current)"), rather than the board's
-        // stay-open-and-clear prototype.
-        AccessibilityNotification.Announcement("Saved \(L.money.f(amt)) to \(savedTarget(t, L))").post()
+        // stay-open-and-clear prototype. The page it closes to shows the saved bar (4s, read out
+        // by VoiceOver, no Undo), then "Is this a subscription?" if it asks.
+        let r = router
+        let finish: () -> Void = {
+            r.undo = nil; r.importUndo = nil; r.settleUndo = nil
+            r.saved = note
+            if let ask { r.billAsk = BillAskPrompt(match: ask) }
+        }
         // Save's burst (glowBurst) and a success tap play first, then the keypad closes.
         // Reduce Motion: no burst, it closes at once.
         saves += 1
-        if reduce { dismiss(); return }
+        if reduce { finish(); dismiss(); return }
         closing = true
         let close = dismiss
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(450))
+            finish()
             close()
         }
     }
 
-    /// Where the money went, for "Saved AED 64 to …": the category, the account income went
-    /// into, or the account money moved to.
-    private func savedTarget(_ t: Tx, _ L: Ledger) -> String {
+    /// Fix28Saved's bar: "64 in Dining out" over "156 left · by Bashar" (an income: "500 into
+    /// Current"; a move: "500 to Savings"). VoiceOver: "AED 64 in Dining out, AED 156 left, by
+    /// Bashar". The amounts in the bar are plain numbers, as on the board.
+    private func savedNote(_ t: Tx, _ L: Ledger) -> SavedNote {
+        let m = L.money
+        let by: String = t.who == .joint ? "Joint" : "by " + L.name(t.who)
         switch t.type {
-        case .expense: return L.categoryName(t.cat)
-        case .income: return L.accountName(t.acct)
-        case .transfer: return L.accountName(t.to ?? "")
+        case .expense:
+            let jar: String = L.categoryName(t.cat)
+            let left: Double? = leftAfterSaving(L, cat: t.cat, amount: t.amt)
+            var shown: [String] = []
+            var spoken: [String] = [m.f(t.amt) + " in " + jar]
+            if let left {
+                let over: Bool = left < 0
+                let word: String = over ? " over" : " left"
+                shown.append(m.num(abs(left)) + word)
+                spoken.append(m.f(abs(left)) + word)
+            }
+            shown.append(by)
+            spoken.append(by)
+            return SavedNote(title: m.num(t.amt) + " in " + jar, detail: shown.joined(separator: " · "),
+                             spoken: spoken.joined(separator: ", "), icon: Catalog.emoji(t.cat))
+        case .income:
+            let into: String = L.accountName(t.acct)
+            return SavedNote(title: m.num(t.amt) + " into " + into, detail: by,
+                             spoken: m.f(t.amt) + " into " + into + ", " + by, icon: nil)
+        case .transfer:
+            // A move to an account, or into (out of) a pot.
+            let out: Bool = pot != nil && d.potDir == .out
+            let place: String = pot?.name ?? L.accountName(t.to ?? "")
+            let words: String = (out ? " out of " : " to ") + place
+            return SavedNote(title: m.num(t.amt) + words, detail: by,
+                             spoken: m.f(t.amt) + words + ", " + by, icon: nil)
         }
     }
 
@@ -832,7 +1203,7 @@ struct AddEntryView: View {
 
     private func categoryList(_ L: Ledger) -> AddCategoryList {
         AddCategoryList(rows: L.rows, selected: d.cat,
-                        onPick: { id in d.cat = id; d.error = ""; allCategories = false },
+                        onPick: { id in pickJar(id); allCategories = false },
                         onDone: { allCategories = false })
     }
 
@@ -842,7 +1213,7 @@ struct AddEntryView: View {
         switch p {
         case .paidFrom:
             return (d.type == .income ? "Paid into" : "Paid from", L.accounts.filter { $0.type != .invest }, d.acct,
-                    { id in d.acct = id; d.error = "" })
+                    { id in d.acct = id; d.error = ""; d.picks.insert(.acct) })
         case .from:
             return ("Move from", L.accounts, d.acct, { id in
                 d.acct = id; d.error = ""
@@ -862,7 +1233,7 @@ struct AddEntryView: View {
     private func accountList(_ p: AddAccountPick, _ L: Ledger) -> AddAccountList {
         let a = accountPick(p, L)
         return AddAccountList(title: a.title, accounts: a.accounts, selected: a.selected, ledger: L,
-                              onPick: { id in a.pick(id); accountSheet = nil },
+                              onPick: { id in a.pick(id); accountSheet = nil; sw = nil },
                               onDone: { accountSheet = nil })
     }
 
@@ -889,6 +1260,17 @@ struct AddEntryView: View {
 private enum AddAccountPick: String, Identifiable {
     case paidFrom, from, to, pot
     var id: String { rawValue }
+}
+
+/// Folded / phone: which tile's choices show in the keypad's place.
+private enum AddSwap: Equatable {
+    /// The jar (a spend).
+    case jar
+    case who
+    /// Paid from / paid into / from / the pot's account (the third tile).
+    case acct
+    /// Where a move goes (a move's first tile).
+    case to
 }
 
 /// One line of the date pill.
@@ -1373,13 +1755,16 @@ private struct AddKeyBody: View {
     }
 }
 
-/// `.gb` at the board's Save size: 58pt, 17pt semibold.
+/// `.gb` at the board's Save size: 58pt, 17pt semibold. `dim`: it can't save yet but still
+/// answers a tap ("Pick a jar first" opens the jars).
 private struct AddSaveStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { AddSaveBody(configuration: configuration) }
+    var dim = false
+    func makeBody(configuration: Configuration) -> some View { AddSaveBody(configuration: configuration, dim: dim) }
 }
 
 private struct AddSaveBody: View {
     let configuration: ButtonStyleConfiguration
+    var dim = false
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -1394,7 +1779,7 @@ private struct AddSaveBody: View {
             .background { GlowFill(kind: .primary) }
             .contentShape(Capsule())
             .scaleEffect(configuration.isPressed && !reduce ? 0.96 : 1)
-            .opacity(enabled ? 1 : 0.42)
+            .opacity(enabled && !dim ? 1 : 0.42)
             .animation(Motion.quick, value: configuration.isPressed)
     }
 }
@@ -1467,6 +1852,305 @@ private struct AddCalendarIcon: Shape {
         path.move(to: p(5, 10)); path.addLine(to: p(19, 10))
         path.move(to: p(9, 3)); path.addLine(to: p(9, 7))
         path.move(to: p(15, 3)); path.addLine(to: p(15, 7))
+        return path
+    }
+}
+
+// MARK: - Round 28: place, tiles, choices, the saved bar
+
+/// Fix28Log `.lrn`: "✨ Like last time" inside the field (lime to sky, dark ink in both looks).
+private struct AddLikeLastTime: View {
+    var body: some View {
+        Text("✨ Like last time")
+            .font(.geist(13, .semibold))
+            .foregroundStyle(Color(hex: 0x08110D))
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            .background {
+                Capsule().fill(LinearGradient(colors: [Color(hex: 0xD8F59A), Color(hex: 0x8FE3F0)],
+                                              startPoint: .leading, endPoint: .trailing))
+            }
+            .accessibilityLabel("Like last time: jar, who and paid from are filled in from the last time")
+    }
+}
+
+/// Fix28Log `.rec button`: a 44pt outlined pill, 13pt; the picked one lit with the accent edge.
+private struct AddRecentChip: View {
+    var label: String
+    var on: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.geist(13, .medium))
+                .lineLimit(1)
+                .foregroundStyle(AddInk.chipText)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background {
+                    Capsule().fill(on ? AddInk.fieldTop : Color.clear)
+                        .overlay(Capsule().strokeBorder(on ? Tok.cap : Tok.fieldBorder, lineWidth: on ? 1.5 : 1))
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle(scale: 0.95))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Fix28Log `.s3 button`: one of the three tiles over the keypad (22 corner, the icon over a
+/// 14pt name). `open`: its choices show (accent ring); `ask`: nothing picked yet (dashed edge,
+/// with words that say so, never colour alone); `enabled` false: fixed (Income, a pot).
+private struct AddPickTile<Icon: View>: View {
+    var name: String
+    var height: CGFloat
+    var open: Bool
+    var ask = false
+    var enabled = true
+    var a11y: String
+    var action: () -> Void
+    @ViewBuilder var icon: Icon
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        Button(action: action) {
+            VStack(spacing: 6) {
+                icon.frame(height: 28)
+                Text(name)
+                    .font(.geist(14, .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, 6)
+            .foregroundStyle(AddInk.chipText)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background { AddFill(shape: shape, on: false, kind: .tile) }
+            .overlay {
+                if ask {
+                    shape.strokeBorder(Tok.cap, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                }
+            }
+            .overlay {
+                if open {
+                    shape.strokeBorder(Tok.cap, lineWidth: 2)
+                }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(PressStyle(scale: 0.96))
+        .disabled(!enabled)
+        .accessibilityLabel(a11y)
+        .accessibilityValue(open ? "Choices showing" : "")
+    }
+}
+
+/// A choice in the keypad's place (a jar, an account): the icon over its 11pt name, as tall as a
+/// key, lit when picked.
+private struct AddMiniTile: View {
+    var icon: String
+    var name: String
+    var sub: String? = nil
+    var on: Bool
+    var height: CGFloat
+    var action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let label: String = sub.map { name + " " + $0 } ?? name
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Text(icon).font(.system(size: height >= 56 ? 20 : 16))
+                Text(label)
+                    .font(.geist(11, .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .padding(.horizontal, 3)
+            .foregroundStyle(on ? Tok.onLit : AddInk.tileText)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background { AddFill(shape: shape, on: on, kind: .tile) }
+            .contentShape(shape)
+        }
+        .buttonStyle(PressStyle(scale: 0.94))
+        .accessibilityLabel(sub.map { name + ", " + $0 } ?? name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Fix28Log `.w3 button`: a tall button with the person's coin face and name.
+private struct AddWhoButton: View {
+    var who: Who
+    var name: String
+    var on: Bool
+    var height: CGFloat
+    var action: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        Button(action: action) {
+            VStack(spacing: 8) {
+                AddFace(who: who, size: 40)
+                Text(name).font(.geist(14, .semibold)).lineLimit(1)
+            }
+            .padding(.horizontal, 6)
+            .foregroundStyle(on ? Tok.onLit : AddInk.chipText)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .background { AddFill(shape: shape, on: on, kind: .tile) }
+            .contentShape(shape)
+        }
+        .buttonStyle(PressStyle(scale: 0.95))
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// The boards' coin faces: mint for the first of you, lilac for the second, both for Joint.
+private struct AddFace: View {
+    var who: Who
+    var size: CGFloat
+
+    static let colorA = Color(hex: 0x9FE8D0)
+    static let colorB = Color(hex: 0xDDB0F5)
+
+    var body: some View {
+        Group {
+            if who == .joint {
+                HStack(spacing: -size * 0.3) {
+                    AddFaceDisc(fill: AddFace.colorA, size: size * 0.78)
+                    AddFaceDisc(fill: AddFace.colorB, size: size * 0.78)
+                }
+            } else {
+                AddFaceDisc(fill: who == .a ? AddFace.colorA : AddFace.colorB, size: size)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// One face, drawn from the board's 40×40 SVG.
+private struct AddFaceDisc: View {
+    var fill: Color
+    var size: CGFloat
+
+    var body: some View {
+        Canvas { ctx, sz in
+            let s: CGFloat = sz.width / 40
+            let disc = Path(ellipseIn: CGRect(x: 1.5 * s, y: 1.5 * s, width: 37 * s, height: 37 * s))
+            ctx.fill(disc, with: .color(fill))
+            ctx.stroke(disc, with: .color(.white), lineWidth: 2 * s)
+            let ink = Color(hex: 0x14231C)
+            let eyes: [CGFloat] = [14.5, 25.5]
+            for x in eyes {
+                let eye = CGRect(x: (x - 1.9) * s, y: (19 - 1.9) * s, width: 3.8 * s, height: 3.8 * s)
+                ctx.fill(Path(ellipseIn: eye), with: .color(ink))
+            }
+            var smile = Path()
+            smile.move(to: CGPoint(x: 15.5 * s, y: 24 * s))
+            smile.addQuadCurve(to: CGPoint(x: 24.5 * s, y: 24 * s), control: CGPoint(x: 20 * s, y: 28.5 * s))
+            ctx.stroke(smile, with: .color(ink), style: StrokeStyle(lineWidth: 2 * s, lineCap: .round))
+        }
+        .frame(width: size, height: size)
+    }
+}
+
+/// Fix28Saved `.tst`: the bar on the page Log spending closed to. One coin drops into a small
+/// jar beside "64 in Dining out" over "156 left · by Bashar", and the jar's emoji on the right.
+/// VoiceOver reads it as one line (`note.spoken`). Reduce Motion: the coin is already in.
+/// The glass, timer and placing are `ShellToasts`'.
+struct SavedSpendBar: View {
+    var note: SavedNote
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SavedCoinJar()
+            VStack(alignment: .leading, spacing: 3) {
+                Text(note.title)
+                    .font(.geist(17, .semibold))
+                    .foregroundStyle(Tok.text)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(note.detail)
+                    .font(.geist(13))
+                    .foregroundStyle(Tok.sub2)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let icon = note.icon {
+                Text(icon).font(.system(size: 24))
+            }
+        }
+        .padding(.leading, 12).padding(.trailing, 16).padding(.vertical, 8)
+        .frame(minHeight: 66)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(note.spoken)
+    }
+}
+
+/// The board's small jar (46×54, drawn at 42×50): lid, glass, a little liquid, and the coin that
+/// drops in (1.1s, after 0.8s, as `zdrp`).
+private struct SavedCoinJar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var dropped = false
+
+    private static let k: CGFloat = 42.0 / 46.0
+
+    var body: some View {
+        let k = SavedCoinJar.k
+        let coinY: CGFloat = dropped ? 22 : -12
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 3.5 * k, style: .continuous)
+                .fill(Color(hex: 0xBDEFD9))
+                .frame(width: 28 * k, height: 7 * k)
+                .offset(x: 9 * k, y: 2 * k)
+            RoundedRectangle(cornerRadius: 12 * k, style: .continuous)
+                .fill(Color.white.opacity(0.12))
+                .overlay(RoundedRectangle(cornerRadius: 12 * k, style: .continuous).strokeBorder(Tok.text.opacity(0.45), lineWidth: 1.5))
+                .frame(width: 38 * k, height: 42 * k)
+                .offset(x: 4 * k, y: 10 * k)
+            SavedLiquid()
+                .fill(Color(hex: 0xA9EBC9))
+                .frame(width: 46 * k, height: 54 * k)
+            Circle()
+                .fill(Color(hex: 0xF3E56B))
+                .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.5))
+                .frame(width: 16 * k, height: 16 * k)
+                .offset(x: 15 * k, y: coinY * k)
+        }
+        .frame(width: 46 * k, height: 54 * k, alignment: .topLeading)
+        .clipShape(Rectangle())
+        .accessibilityHidden(true)
+        .onAppear {
+            if reduce {
+                dropped = true
+            } else {
+                withAnimation(.spring(response: 0.6, dampingFraction: 0.6).delay(0.8)) { dropped = true }
+            }
+        }
+    }
+}
+
+/// The jar's liquid (M6 34 q9.5-4 17 0 t17 0 v7 q0 9-9 9 H15 q-9 0-9-9z in 46×54).
+private struct SavedLiquid: Shape {
+    func path(in r: CGRect) -> Path {
+        let sx: CGFloat = r.width / 46
+        let sy: CGFloat = r.height / 54
+        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * sx, y: r.minY + y * sy) }
+        var path = Path()
+        path.move(to: p(6, 34))
+        path.addQuadCurve(to: p(23, 34), control: p(15.5, 30))
+        path.addQuadCurve(to: p(40, 34), control: p(30.5, 38))
+        path.addLine(to: p(40, 41))
+        path.addQuadCurve(to: p(31, 50), control: p(40, 50))
+        path.addLine(to: p(15, 50))
+        path.addQuadCurve(to: p(6, 41), control: p(6, 50))
+        path.closeSubpath()
         return path
     }
 }

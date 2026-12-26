@@ -177,6 +177,20 @@ enum RouteGroup {
     }
 }
 
+/// Round 28 (Fix28Saved): the bar after Log spending saves: a coin drops into a small jar beside
+/// "64 in Dining out" over "156 left · by Bashar", for 4 seconds, read out by VoiceOver.
+struct SavedNote: Identifiable, Equatable {
+    let id = UUID()
+    /// "64 in Dining out".
+    let title: String
+    /// "156 left · by Bashar".
+    let detail: String
+    /// What VoiceOver reads: "AED 64 in Dining out, AED 156 left, by Bashar".
+    let spoken: String
+    /// The jar's emoji (nil for income and moves).
+    let icon: String?
+}
+
 /// What's being typed in the add-entry screen.
 struct EntryDraft: Identifiable, Equatable {
     var id = UUID()
@@ -198,6 +212,9 @@ struct EntryDraft: Identifiable, Equatable {
     var debtPart: String?
     /// Wait26: logging a wait-list item; saving the new entry takes it off the list.
     var waitId: String?
+    /// Round 28: jar, who and paid from picked by hand (or given by the page that opened the
+    /// keypad), so a place typed later never changes them (`PlaceMatch.apply`).
+    var picks: PlacePicks = []
     var error = ""
 
     init(who: Who, acct: String) {
@@ -299,6 +316,9 @@ final class Router {
     var payoffDraft: Double?
     /// After a spend is saved: "Is this a subscription?" (Ask25*), while its card shows.
     var billAsk: BillAskPrompt?
+    /// Round 28 (Fix28Saved): what Log spending just saved, for the 4-second bar on the page it
+    /// closed to ("64 in Dining out, 156 left, by Bashar"). It has no Undo.
+    var saved: SavedNote?
 
     /// Picks a tab. Picking the tab you're on goes back to its first page.
     func select(_ t: AppTab) {
@@ -407,10 +427,21 @@ final class Router {
         path.count >= 2 ? path[path.count - 2].title : tab.rawValue
     }
 
+    /// Opens the keypad. Round 28 (Fix28LogNew): a new entry starts with no jar ("Which jar?")
+    /// and Paid from the account last used; the place typed fills them in (AddEntryView). What
+    /// `configure` sets counts as picked by hand, so a place match never changes it.
     func add(_ store: HouseholdStore, _ L: Ledger, configure: (inout EntryDraft) -> Void = { _ in }) {
-        var d = EntryDraft(who: store.me, acct: L.mainAccountId ?? "")
-        d.cat = L.catOr("groceries")
+        var d = EntryDraft(who: store.me, acct: "")
+        d.cat = ""
         configure(&d)
+        if !d.cat.isEmpty { d.picks.insert(.jar) }
+        if d.who != store.me { d.picks.insert(.who) }
+        if !d.acct.isEmpty { d.picks.insert(.acct) }
+        if d.acct.isEmpty {
+            let paidFrom: Set<String> = Set(L.accounts.filter { $0.type != .invest }.map(\.id))
+            let last: String? = d.type == .expense ? PlaceMatch.lastAccount(L.tx, me: store.me, allowed: paidFrom) : nil
+            d.acct = last ?? L.mainAccountId ?? ""
+        }
         entry = d
     }
 
