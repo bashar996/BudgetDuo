@@ -366,9 +366,10 @@ fileprivate struct Blend {
         return L.tx.first { $0.id == "bill-\(r.bill.id)-\(r.paidKey)" }
     }
 
-    /// What a bill came to this month: its payment when it's paid, else its amount.
+    /// What a bill came to this month: its payment when it's paid, else what it's planned at
+    /// (Fix28Real: the month's own typed amount, else the bill's amount as it stood then).
     static func billAmount(_ L: Ledger, _ r: BillRow) -> Double {
-        payment(L, r)?.amt ?? r.bill.amt
+        payment(L, r)?.amt ?? r.planned
     }
 
     /// Last month's payment of the bill, if it was paid.
@@ -657,8 +658,9 @@ enum BudgetPayday {
 ///   limit: ± 50, the 3-month average, rename or regroup, delete) and See all spending
 ///   (Activity). The weekly jar: the same for this week, its categories under Edit limit, its
 ///   weeks, how a week that went over or under carries on, and how it works;
-/// - a bill: what it came to, Mark paid / not paid, this month's amount in steps of 50 when it
-///   changes each month, its payments, Edit bill, All bills;
+/// - a bill: what it came to, Mark paid / not paid (with the one Undo bar, Fix28Undo), the
+///   amount typed on the keypad while it's still to pay (Fix28Real: tap the figure, or this
+///   month's amount when it changes each month), its payments, Edit bill, All bills;
 /// - debt payments: each loan (hold to pay) and card (Pay: in full, minimum, other on the
 ///   keypad), the extra to debt with the debt-free date, Open payoff plan (Debts under More);
 /// - the month: where the money goes (income opens your pay; the bill buffer), Left to assign
@@ -700,6 +702,8 @@ struct BudgetView: View {
     @State private var kept: [BudgetKept] = []
     /// What the last Move money in tap did (cleared when you pick something else).
     @State private var moveNote: String?
+    /// Fix28Real: the bill whose amount is being typed (its id), the keypad in place of its card.
+    @State private var typingBill: String?
 
     /// Above this many categories search and filters show.
     private static let manyAt = 12
@@ -1078,18 +1082,16 @@ struct BudgetView: View {
         return L.money.f(d.amount) + " · " + when + " · payoff plan"
     }
 
-    /// Paid: delete this month's payment entry (Undo on the toast; deleting it also marks the
-    /// bill unpaid). Not paid: log the payment and mark it paid, as Bills does (the checklist's
-    /// Pay and the details' Hold to pay both hold to confirm).
+    /// Paid: delete this month's payment entry (deleting it also marks the bill unpaid). Not
+    /// paid: log the payment and mark it paid, as Bills does (the checklist's Pay and the
+    /// details' Hold to pay both hold to confirm). Fix28Undo: either way the one Undo bar shows
+    /// (`BillPayKit`); Undo puts back the exact payment.
     private func toggle(_ L: Ledger, _ b: BudBill) {
         if b.row.isPaid {
-            if let t = b.payment {
-                router.delete(t, store)
-            } else {
-                store.togglePaid(b.row, account: L.mainAccountId)
-            }
+            BillPayKit.unpay(b.row, payment: b.payment, L, store, router)
         } else {
-            store.togglePaid(b.row, account: L.mainAccountId)
+            if typingBill == b.id { typingBill = nil }
+            BillPayKit.pay(b.row, L, store, router)
         }
     }
 
@@ -2141,11 +2143,58 @@ struct BudgetView: View {
     // MARK: A bill
 
     @ViewBuilder private func billDetails(_ L: Ledger, _ B: Blend, _ b: BudBill) -> some View {
+        if typingBill == b.id && !b.row.isPaid {
+            billPad(L, b).rise(0)
+        } else {
+            billCards(L, B, b)
+        }
+    }
+
+    /// Fix28Real (in place of the steps of 50): the bill's real amount on the keypad, Just
+    /// December or Every month, and Hold to pay it, dated today.
+    private func billPad(_ L: Ledger, _ b: BudBill) -> some View {
+        let r: BillRow = b.row
+        return BillAmountPad(name: r.bill.name, planned: b.amount, monthName: DateKit.monthName(r.paidKey), money: L.money,
+                             onCancel: { withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = nil } },
+                             onPay: { v, every in
+                                 let change: Bill? = BillPayKit.change(r.bill, due: r.due, weekly: false, amount: v, everyMonth: every)
+                                 BillPayKit.pay(r, amount: v, change: change, L, store, router)
+                                 withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = nil }
+                             })
+            .id("pad-" + b.id)
+    }
+
+    /// Still to pay: the figure is a button (✎) that opens the keypad.
+    @ViewBuilder private func billFigure(_ L: Ledger, _ b: BudBill) -> some View {
+        let text: String = L.money.f(b.amount)
+        if b.row.isPaid {
+            bigFigure(text)
+        } else {
+            Button {
+                withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = b.id }
+            } label: {
+                HStack(spacing: 10) {
+                    bigFigure(text)
+                    Text("✎").font(.geist(14)).foregroundStyle(Tok.text)
+                        .frame(width: 30, height: 30)
+                        .background(Circle().fill(BillAmountPad.wash))
+                        .overlay(Circle().strokeBorder(BillAmountPad.line, lineWidth: 1))
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle(scale: 0.97))
+            .accessibilityLabel("\(text). Change the amount")
+            .accessibilityHint("Type what it really is this month")
+        }
+    }
+
+    @ViewBuilder private func billCards(_ L: Ledger, _ B: Blend, _ b: BudBill) -> some View {
         let m = L.money
         let paid = b.row.isPaid
         card {
             Text(paid ? "Paid this month" : "To pay this month").font(.geist(13)).foregroundStyle(Tok.sub2)
-            bigFigure(m.f(b.amount))
+            billFigure(L, b)
             Text(billWhen(L, b)).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
             if let tag = b.tag {
                 BudTag(text: tag).padding(.top, 8)
@@ -2161,7 +2210,7 @@ struct BudgetView: View {
         }
         .rise(0)
         if b.varies {
-            varyCard(L, b.row).rise(1)
+            varyCard(L, b).rise(1)
         }
         paymentsCard(L, b).rise(2)
         HStack(spacing: 8) {
@@ -2187,10 +2236,13 @@ struct BudgetView: View {
         }
     }
 
-    /// A bill that changes each month: this month's amount in steps of 50 (a paid bill's
-    /// payment, else the bill), and how it compares with last month.
-    private func varyCard(_ L: Ledger, _ r: BillRow) -> some View {
+    /// A bill that changes each month: this month's amount (a paid bill's payment, else what
+    /// it's planned at), and how it compares with last month. Fix28Real: still to pay, the amount
+    /// opens the keypad to type it (in place of the old steps of 50); a paid one's payment is
+    /// changed from Payments below.
+    private func varyCard(_ L: Ledger, _ b: BudBill) -> some View {
         let m = L.money
+        let r: BillRow = b.row
         let amt = Blend.billAmount(L, r)
         let name = r.bill.name
         let prev = DateKit.monthName(DateKit.addMonths(r.paidKey, -1))
@@ -2205,36 +2257,41 @@ struct BudgetView: View {
         }
         return card {
             Cap("\(name) \(r.isPaid ? "came in" : "is due") · changes each month")
-            stepRow("This month", value: m.f(amt), less: "\(name) \(m.f(50)) less", more: "\(name) \(m.f(50)) more",
-                    minus: { setBillAmount(L, r, max(0, amt - 50)) }, plus: { setBillAmount(L, r, amt + 50) })
+            amountRow(L, b, value: m.f(amt))
             soft(note, top: 8)
         }
     }
 
-    private func setBillAmount(_ L: Ledger, _ r: BillRow, _ v: Double) {
-        if r.isPaid, var t = Blend.payment(L, r) {
-            t.amt = v
-            store.save(t)
-        } else {
-            var b = r.bill
-            b.amt = v
-            store.save(b)
-        }
-    }
-
-    /// "This month  (−) AED 820 (+)": 15pt label, 40pt round glass buttons, the value 16pt
-    /// semibold in an 80pt slot, 10pt apart.
-    private func stepRow(_ label: String, value: String, less: String, more: String,
-                         minus: @escaping () -> Void, plus: @escaping () -> Void) -> some View {
+    /// "This month   AED 820 ✎": 15pt label, the value 16pt semibold; still to pay, a 44pt
+    /// button that opens the keypad (`BillAmountPad`).
+    @ViewBuilder
+    private func amountRow(_ L: Ledger, _ b: BudBill, value: String) -> some View {
         HStack(spacing: 10) {
-            Text(label).font(.geist(15)).foregroundStyle(Tok.text)
+            Text("This month").font(.geist(15)).foregroundStyle(Tok.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            RoundButton(icon: "minus", label: less, size: 40, action: minus)
-            Text(value).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .contentTransition(.numericText())
-                .frame(minWidth: 80)
-            RoundButton(icon: "plus", label: more, size: 40, action: plus)
+            if b.row.isPaid {
+                Text(value).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            } else {
+                Button {
+                    withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = b.id }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(value).font(.geist(16, .semibold))
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                        Text("✎").font(.geist(13))
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(BillAmountPad.wash))
+                            .overlay(Circle().strokeBorder(BillAmountPad.line, lineWidth: 1))
+                    }
+                    .foregroundStyle(Tok.text)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle(scale: 0.97))
+                .accessibilityLabel("This month, \(value). Change the amount")
+                .accessibilityHint("Type what it really is this month")
+            }
         }
         .padding(.top, 14)
     }

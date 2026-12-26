@@ -1146,7 +1146,7 @@ struct AddEntryView: View {
         // by VoiceOver, no Undo), then "Is this a subscription?" if it asks.
         let r = router
         let finish: () -> Void = {
-            r.undo = nil; r.importUndo = nil; r.settleUndo = nil
+            r.undo = nil; r.settleUndo = nil; r.dropUndo()
             r.saved = note
             if let ask { r.billAsk = BillAskPrompt(match: ask) }
         }

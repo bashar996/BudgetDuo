@@ -108,7 +108,7 @@ struct TodayView: View {
     @ViewBuilder private func nextBill(_ L: Ledger) -> some View {
         if let b = upcoming(L).first {
             let late: Bool = !b.isPaid && L.daysUntil(b.due) < 0
-            let amt: String = L.money.f(b.bill.amt)
+            let amt: String = L.money.f(b.planned)
             let sub: String = b.isPaid ? "Paid · \(amt)" : late ? "Overdue · \(amt)" : "Next bill · \(amt)"
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
@@ -318,7 +318,7 @@ struct TodayView: View {
 
     /// "In 2 days · AED 33" (the board's wording), "Due today", "Overdue", "Paid".
     private func billNote(_ b: BillRow, _ L: Ledger) -> String {
-        let amt = L.money.f(b.bill.amt)
+        let amt = L.money.f(b.planned)
         if b.isPaid { return "Paid · \(amt)" }
         let n = L.daysUntil(b.due)
         let when: String = n < 0 ? "Overdue" : n == 0 ? "Due today" : n == 1 ? "Tomorrow" : "In \(n) days"
@@ -334,15 +334,16 @@ struct TodayView: View {
             .fixedSize(horizontal: true, vertical: false)
     }
 
+    /// Fix28Undo: paying and un-paying both show the one Undo bar (`BillPayKit`).
     private func pay(_ b: BillRow, _ L: Ledger) {
         guard !b.isPaid else { return }
         justPaid.insert(b.id)
-        store.togglePaid(b, account: L.mainAccountId)
+        BillPayKit.pay(b, L, store, router)
     }
 
     private func unpay(_ b: BillRow, _ L: Ledger) {
         guard b.isPaid else { return }
-        store.togglePaid(b, account: L.mainAccountId)
+        BillPayKit.unpay(b, L, store, router)
     }
 
     // This month (kept from before; the board has no card for it, so it takes the board's card

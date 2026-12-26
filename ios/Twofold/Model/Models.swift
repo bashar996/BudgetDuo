@@ -312,6 +312,14 @@ struct Bill: Codable, Identifiable, Equatable {
     var nextAmt: Double?
     /// An emoji for its tile and its coin on the calendar.
     var icon: String?
+
+    // Round 28 (Fix28Real, `BillAmount`): the real amount typed on a bill's page. Optional, so
+    // older documents still read.
+    /// "yyyy-MM" → that month's own amount ("Just December"); other months keep theirs.
+    var amts: [String: Double]?
+    /// "yyyy-MM" → what the bill was before "Every month" changed it from that month on, so the
+    /// months before still show what they were.
+    var amtBefore: [String: Double]?
 }
 
 /// A savings pot (`households/{code}/goals/{id}`). Like accounts, what's saved is

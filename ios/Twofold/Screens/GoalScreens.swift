@@ -15,7 +15,8 @@ import UIKit
 // then "+ Add a goal" and All goals (totals, auto-save for every goal, round-ups and the
 // month-end sweep). Right: the picked goal big (300pt) with its percent and marks at 25 / 50 /
 // 75%, what's in it and what's left, "Hold to add" (its monthly amount, or 500, never past the
-// goal; tap to undo), the picture picker (four pictures and your photo), then the goal's facts
+// goal; the one Undo bar takes it back, Fix28Undo), the picture picker (four pictures and your
+// photo), then the goal's facts
 // (goal, each month, needed by, ready by, kept in) with Edit, its auto-save and round-ups
 // switches, recent moves, and Deposit any amount / Withdraw / Edit goal / Delete.
 // Folded and upright: one column; the grid, "+ Add a goal", then All goals. Tapping a goal
@@ -351,9 +352,6 @@ struct GoalsView: View {
     @State private var selected: String?
     @State private var deleteId: String?
     @State private var removePhotoId: String?
-    /// The deposit "Hold to add" just made, while it can be undone.
-    @State private var lastAdded: Tx?
-    @State private var addedTask: Task<Void, Never>?
     // Your own photo.
     @State private var showPicker = false
     @State private var photoItem: PhotosPickerItem?
@@ -420,7 +418,6 @@ struct GoalsView: View {
             } message: {
                 Text(photoTrouble ?? "")
             }
-            .onDisappear { addedTask?.cancel() }
         }
     }
 
@@ -613,17 +610,16 @@ struct GoalsView: View {
     }
 
     /// "Hold to add AED 500": the goal's monthly amount (or 500), never past the goal; the
-    /// entry is made at once (from the main account) and can be undone for a few seconds.
+    /// entry is made at once (from the main account). Fix28Undo: the one Undo bar takes it back
+    /// out, for as long as you stay on the page.
     @ViewBuilder
     private func hold(_ g: Goal, _ L: Ledger, _ saved: Double) -> some View {
         let amount: Double = GoalArt.holdAmount(g, saved: saved)
-        let added: Tx? = lastAdded.flatMap { (t: Tx) -> Tx? in t.pot == g.id ? t : nil }
-        if amount > 0 || added != nil {
-            let shown: Double = added?.amt ?? amount
-            HoldButton("Hold to add \(L.money.f(amount))", doneTitle: "Added \(L.money.f(shown)) · tap to undo", done: added != nil,
+        if amount > 0 {
+            HoldButton("Hold to add \(L.money.f(amount))", doneTitle: "Added \(L.money.f(amount))", done: false,
                        holdingTitle: "Keep holding", kind: .primary, full: true,
                        voiceLabel: "Add \(L.money.f(amount)) to \(g.name)", height: 56, fontSize: 16,
-                       onConfirm: { add(g, amount, L) }, onUndo: { undoAdd() })
+                       onConfirm: { add(g, amount, L) })
         } else {
             Text("Goal reached. Deposit more any time below.")
                 .font(.geist(14)).foregroundStyle(Tok.sub)
@@ -637,20 +633,12 @@ struct GoalsView: View {
             PotKit.deposit(g, L, store, router, amount: amount)
             return
         }
-        let t: Tx? = store.depositToGoal(g, amount: amount, from: from, today: L.todayIso)
-        lastAdded = t
-        addedTask?.cancel()
-        addedTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(5))
-            if Task.isCancelled { return }
-            lastAdded = nil
+        guard let t = store.depositToGoal(g, amount: amount, from: from, today: L.todayIso) else { return }
+        let money: String = L.money.f(amount)
+        let name: String = g.name
+        router.offerUndo(text: "\(money) added to \(name)", hint: "Takes the \(money) back out of \(name)") { [store] in
+            store.deleteEntry(t)
         }
-    }
-
-    private func undoAdd() {
-        addedTask?.cancel()
-        if let t = lastAdded { store.deleteEntry(t) }
-        lastAdded = nil
     }
 
     // MARK: Picture picker
@@ -918,7 +906,7 @@ struct GoalsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             Button("Move") {
-                store.moveRoundUps(L.roundUps, to: g, from: from, ym: L.ym, today: DateKit.iso(L.today))
+                PotUndo.moveRoundUps(L, to: g, from: from, store, router)
             }
             .buttonStyle(GlowStyle(kind: .outline, height: 36, fontSize: 13, hPad: 14))
             .accessibilityLabel("Move \(L.money.f(L.roundUps)) to \(g.name)")
@@ -941,7 +929,7 @@ struct GoalsView: View {
         store.deleteGoal(g.id)
         if L.household.roundUpPot == g.id { store.setRoundUpPot(nil) }
         if selected == g.id { selected = nil }
-        if lastAdded?.pot == g.id { lastAdded = nil }
+        router.dropUndo()
         deleteId = nil
     }
 }

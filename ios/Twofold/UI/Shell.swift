@@ -562,9 +562,13 @@ struct ShellFoldedBottom: View {
     static func bottomGap(homeIndicator: Bool) -> CGFloat { homeIndicator ? 0 : 12 }
 
     var body: some View {
-        // Log spending is on the rail now (ShellLogPlus); only the toasts float here.
-        ShellToasts(wide: false)
-            .padding(.bottom, ShellFoldedBottom.bottomGap(homeIndicator: homeIndicator))
+        // Log spending is on the rail now (ShellLogPlus); only the toasts float here, with the
+        // Undo bar (Fix28Undo) across the page under them.
+        VStack(spacing: 0) {
+            ShellToasts(wide: false)
+            UndoBarHost(sides: 14, bottom: 10)
+        }
+        .padding(.bottom, ShellFoldedBottom.bottomGap(homeIndicator: homeIndicator))
     }
 }
 
@@ -619,10 +623,15 @@ struct ShellBottom: View {
     var body: some View {
         VStack(spacing: 0) {
             ShellToasts(wide: false)
-            ShellLogPlus(size: 62)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.trailing, 24)
-                .padding(.bottom, 14)
+            // Fix28Undo (Up): the Undo bar sits left of the plus, on its row.
+            HStack(spacing: 14) {
+                UndoBarHost(sides: 0, bottom: 0)
+                ShellLogPlus(size: 62)
+            }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 18)
+            .padding(.trailing, 24)
+            .padding(.bottom, 14)
             ShellTabBar()
         }
         // The bar is 598 wide on the 626pt upright boards (14 from each side): wider windows
@@ -702,8 +711,9 @@ private struct ShellBarTab: View {
 /// rail (folded) or bottom right, left of the rail (open):
 /// "64 in Dining out" after Log spending saves (Fix28Saved: 4s, no Undo),
 /// "Is this a subscription?" after a spend (Ask25*, `BillAskCard`: 15s, then 8s once added),
-/// "Settled AED … · Undo" (6s), "Imported n entries · Undo" (8s), "Deleted … · Undo" (5s),
-/// then any error (5s, tap to put away). Swipe one down to put it away early.
+/// "Settled AED … · Undo" (6s), "Deleted … · Undo" (5s), then any error (5s, tap to put away).
+/// Swipe one down to put it away early. Round 28 (Fix28Undo): Undo after paying, un-paying,
+/// money set aside and an import is the one Undo bar (`UndoBarHost`), which has no countdown.
 @MainActor
 struct ShellToasts: View {
     var wide: Bool
@@ -721,7 +731,6 @@ struct ShellToasts: View {
         if let n = router.saved { return "saved-" + n.id.uuidString }
         if let a = router.billAsk { return "ask-\(a.id.uuidString)-\(a.addedBillId == nil ? "q" : "y")" }
         if let r = router.settleUndo { return "settle-" + r.id }
-        if let u = router.importUndo { return "import-" + u.id.uuidString }
         if let t = router.undo { return "delete-" + t.id }
         if let e = store.error { return "error-" + e }
         return ""
@@ -735,22 +744,14 @@ struct ShellToasts: View {
         } else if let a = router.billAsk {
             askCard(a)
         } else if let r = router.settleUndo {
-            undoToast("Settled \(money.f(abs(r.amount))) ·", label: "Undo settle up", key: "settle-" + r.id, seconds: 6) {
+            undoToast("Settled \(money.f(abs(r.amount))) ·", label: "Takes the settle-up back", key: "settle-" + r.id, seconds: 6) {
                 store.undoSettle(r)
                 router.settleUndo = nil
             } expire: {
                 if router.settleUndo?.id == r.id { router.settleUndo = nil }
             }
-        } else if let u = router.importUndo {
-            undoToast("Imported \(u.count) \(u.count == 1 ? "entry" : "entries") ·", label: "Undo import",
-                      key: "import-" + u.id.uuidString, seconds: 8) {
-                store.undoImport(u)
-                router.importUndo = nil
-            } expire: {
-                if router.importUndo?.id == u.id { router.importUndo = nil }
-            }
         } else if let t = router.undo {
-            undoToast("Deleted \(t.name) ·", label: "Undo delete", key: "delete-" + t.id, seconds: 5) {
+            undoToast("Deleted \(t.name) ·", label: "Puts the entry back", key: "delete-" + t.id, seconds: 5) {
                 store.restore(t)
                 router.undo = nil
             } expire: {
@@ -787,31 +788,13 @@ struct ShellToasts: View {
             })
     }
 
+    /// Delete and settle up keep their few seconds, in the one Undo bar's look (Fix28Undo).
     private func undoToast(_ text: String, label: String, key: String, seconds: Double,
                            undo: @escaping () -> Void, expire: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            Text(text)
-                .font(.geist(14, .medium))
-                .foregroundStyle(Tok.text)
-                .lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button(action: undo) {
-                Text("Undo")
-                    .font(.geist(14, .semibold))
-                    .foregroundStyle(Tok.cap)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.press)
-            .accessibilityLabel(label)
-        }
-        .padding(.leading, 18)
-        .padding(.trailing, 6)
-        .padding(.vertical, 4)
-        .shellNavGlass(radius: 26)
-        .modifier(ShellToastChrome(key: key, seconds: seconds, announce: text.replacingOccurrences(of: " ·", with: ""),
-                                   wide: wide, expire: expire))
+        let words: String = text.replacingOccurrences(of: " ·", with: "")
+        let look = UndoOffer(icon: .done, text: words, hint: label, tab: router.tab, scope: [], deeper: false, run: {})
+        return UndoBar(offer: look, undo: undo)
+            .modifier(ShellToastChrome(key: key, seconds: seconds, announce: words, wide: wide, expire: expire))
     }
 
     private func errorToast(_ e: String) -> some View {
