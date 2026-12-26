@@ -25,6 +25,16 @@ enum Route: Hashable {
     /// Export for planning (Exp9*): one Markdown file of debts, budget, bills, subscriptions
     /// and planned buys, shared with the system share sheet. Opened from More; Back returns there.
     case export
+    /// Folded and upright: one card or loan from Debts on its own page (open Duo shows it beside
+    /// the list instead), so the folded rail's Back closes it and the page needs no Back of its own.
+    case debtItem(String)
+    /// Debts › Payoff timeline (Payoff10*): the normal and faster plans, one bar per debt.
+    case payoff
+    /// Folded and upright: one debt picked on the timeline (open Duo shows it in the right pane).
+    case payoffDebt(String)
+    /// Payoff timeline › Buyout test (Buyout10*): one new loan in place of the picked debts.
+    /// It never changes the real debts.
+    case buyout
 
     /// The page's title.
     var title: String {
@@ -40,6 +50,10 @@ enum Route: Hashable {
         case .subs: return "Subscriptions"
         case .export: return "Export for planning"
         case .debt: return "Debts"
+        case .debtItem: return "Debt"
+        case .payoff: return "Payoff timeline"
+        case .payoffDebt: return "Debt"
+        case .buyout: return "Buyout test"
         case .loan: return "Loan"
         case .pots: return "Savings pots"
         case .worth: return "Net worth"
@@ -52,7 +66,7 @@ enum Route: Hashable {
         switch self {
         case .bills, .subs, .debt, .activity, .accounts, .reports, .us, .settings: return .more
         case .pots, .worth: return .savings
-        case .importStatement, .settle, .loan, .export: return nil
+        case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout: return nil
         }
     }
 
@@ -182,6 +196,10 @@ final class Router {
     var settleUndo: SettleRecord?
     /// Bills: the day picked on the calendar (the list shows only that day's bills).
     var billDay: Int?
+    /// Payoff timeline: the extra a month being tried on the slider, until "Use this plan"
+    /// saves it (nil: the saved plan). Kept here so a debt opened from the timeline shows the
+    /// same plan.
+    var payoffDraft: Double?
 
     /// Picks a tab. Picking the tab you're on goes back to its first page.
     func select(_ t: AppTab) {
@@ -216,6 +234,12 @@ final class Router {
 
     func openSubs() {
         go(.more, .subs)
+    }
+
+    /// Debts › Payoff timeline, starting from the saved plan.
+    func openPayoff() {
+        payoffDraft = nil
+        open(.payoff)
     }
 
     /// The chips at the top of a page: switch to a sibling page in place (Back still goes

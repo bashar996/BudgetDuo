@@ -2,43 +2,51 @@ import SwiftUI
 
 // MARK: Debts
 
-/// More › Debts (Debt7Duo / Debt7Fold / Debt7Up), on `SplitPage`. It replaces the old Debt &
-/// cards screen and the debt jars.
-/// List: "All debts" with the total, the Payoff plan item (debt-free by, paid each month), the
-/// cards drawn as payment cards, the loans with their paid rings, "+ Add a loan or card".
-/// Details: the payoff plan (debt-free date, monthly amount, Highest interest first / Smallest
-/// first, extra each month) and "Pay off in this order"; a card (its big face, owed this
+/// More › Debts (Debt7Duo / Debt7Fold / Debt7Up, with Debts10*'s Payoff timeline card), on
+/// `SplitPage`. It replaces the old Debt & cards screen and the debt jars.
+/// List: "All debts" with the total, the Payoff timeline card (normal end, faster end and a thin
+/// bar per debt; it opens Debts › Payoff timeline, which now holds the order, the extra, the
+/// monthly amount and the payoff order), the cards drawn as payment cards, the loans with their
+/// paid rings, "+ Add a loan or card".
+/// Details: a card (its big face, owed this
 /// statement, the Pay pill — Pay in full, Minimum or Other amount, each opening the keypad,
 /// never a one-tap payment — its installment plans, Edit card, Add an installment plan); a loan
 /// (the big ring, left to pay, Hold to pay the next installment, the last payments, Pay extra
 /// once and Loan details: the loan's own page with the schedule, payments, settle early and
-/// delete). Open Duo: list left, details right; the rail's Back returns to More. Folded and
-/// upright: one column; picking an item opens its details in place of the list, with Back to
-/// the list.
+/// delete). Open Duo: list left, details right (the first card, else the first loan, until
+/// you pick); the rail's Back returns to More. Folded and upright: one column; picking an item
+/// opens it as its own page (`Route.debtItem`), so there's one Back: the rail's when folded,
+/// beside the title upright.
 @MainActor
 struct DebtView: View {
+    /// `Route.debtItem`: this card or loan on its own page (folded and upright).
+    var item: String?
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.halfPane) private var halfPane
-    /// Whose details show: `DebtView.payoff`, a loan's id or a card's account id.
-    @State private var sel: String = DebtView.payoff
-    /// Folded / upright: the details are open in place of the list.
-    @State private var narrowOpen = false
+    /// Whose details show: a loan's id or a card's account id (empty: the first one).
+    @State private var sel: String
     /// The picked loan's Pay extra once panel.
     @State private var extraOpen = false
 
-    static let payoff = "payoff"
+    init(item: String? = nil) {
+        self.item = item
+        _sel = State(initialValue: item ?? "")
+    }
 
     private var wide: Bool { router.isWide && !halfPane }
 
     var body: some View {
         if let L = store.ledger() {
-            if !wide && narrowOpen && !Self.isEmpty(L) {
-                DebtNarrowPage(cap: pageCap(L), title: pageTitle(L), back: { closeDetail() }) {
+            if item != nil && !wide && !Self.isEmpty(L) {
+                DebtNarrowPage(cap: "Debts", title: pageTitle(L)) {
                     detailPart(L)
                 }
-                .transition(.opacity)
+                .onChange(of: itemExists(L)) { _, exists in
+                    // Deleted here or on the other phone: back to Debts.
+                    if !exists, let item, router.path.last == Route.debtItem(item) { router.back() }
+                }
             } else {
                 page(L)
             }
@@ -74,28 +82,29 @@ struct DebtView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// The picked item, or the payoff plan when nothing (or something since deleted) is picked.
+    /// The picked item; nothing picked (or it's since been deleted): the first card, else the
+    /// first loan.
     private func current(_ L: Ledger) -> String {
-        if sel == Self.payoff { return sel }
         if L.loans.contains(where: { $0.id == sel }) || L.cards.contains(where: { $0.id == sel }) { return sel }
-        return Self.payoff
+        return L.cards.first?.id ?? L.loans.first?.id ?? ""
+    }
+
+    /// The card or loan this page shows still exists.
+    private func itemExists(_ L: Ledger) -> Bool {
+        guard let item else { return true }
+        return L.loans.contains(where: { $0.id == item }) || L.cards.contains(where: { $0.id == item })
     }
 
     private func pick(_ id: String) {
-        if id != sel { extraOpen = false }
         if wide {
+            if id != sel { extraOpen = false }
             withAnimation(Motion.pick(reduce, Motion.quick)) { sel = id }
         } else {
-            sel = id
-            withAnimation(Motion.pick(reduce)) { narrowOpen = true }
+            withAnimation(Motion.pick(reduce)) { router.open(.debtItem(id)) }
         }
     }
 
-    private func closeDetail() {
-        withAnimation(Motion.pick(reduce)) { narrowOpen = false }
-    }
-
-    /// The details' caption: "Debts", "Debts · Card", "Debts · Loan".
+    /// The details' caption: "Debts · Card", "Debts · Loan".
     private func pageCap(_ L: Ledger) -> String {
         let id = current(L)
         if L.loans.contains(where: { $0.id == id }) { return "Debts · Loan" }
@@ -103,65 +112,14 @@ struct DebtView: View {
         return "Debts"
     }
 
-    /// The details' title: "Payoff plan", the card's or the loan's name.
+    /// The details' title: the card's or the loan's name.
     private func pageTitle(_ L: Ledger) -> String {
         let id = current(L)
         if let d = L.loans.first(where: { $0.id == id }) { return d.name }
         if let a = L.cards.first(where: { $0.id == id }) {
             return DebtText.cardFaceName(a, L, owner: L.cards.count >= 4)
         }
-        return "Payoff plan"
-    }
-
-    // MARK: Payoff numbers
-
-    /// What the Payoff plan item and card show, worked out once.
-    private struct Summary {
-        /// Debts in the plan (loans, card plans and cards still owing).
-        var count: Int
-        var total: Double
-        /// "Mar 2029", "Not at this rate", "Debt-free"
-        var free: String
-        var freeLabel: String
-        /// "AED 3,758"
-        var monthly: String
-        /// "AED 3,258 in set payments plus AED 500 extra"
-        var split: String
-        /// "Highest interest first" / "Smallest first"
-        var how: String
-        var stuck: Bool
-        /// The faster date (freed payments and the extra go to the next debt).
-        var faster: String
-        /// "AED 3,758": set payments plus extra, what the faster date keeps paying.
-        var fasterMonthly: String
-    }
-
-    private func summary(_ L: Ledger) -> Summary {
-        let debts = L.allDebts
-        // "Debt-free by" is the normal date: each debt on its own payment, nothing rolled over,
-        // loans and plans on their agreed end month (as on each loan's page).
-        let plan = L.payoffNormal
-        let none = debts.isEmpty
-        let stuck = !none && plan.months >= 720
-        let total: Double = debts.reduce(0.0) { $0 + $1.balance }
-        let setPay: Double = L.debtMonthly
-        let extra: Double = L.extraPayment
-        let free: String = none ? "Debt-free" : L.payoffLabel(plan.months)
-        let faster: String = none ? "Debt-free" : L.payoffLabel(L.payoffFaster.months)
-        let split: String
-        if none {
-            split = "Nothing owed. Enjoy it."
-        } else if stuck {
-            split = "The payments don’t cover the interest. Add a bit more each month."
-        } else if extra > 0.005 {
-            split = "\(L.money.f(setPay)) in set payments plus \(L.money.f(extra)) extra"
-        } else {
-            split = "\(L.money.f(setPay)) in set payments, nothing extra"
-        }
-        let how: String = L.strategy == "snowball" ? "Smallest first" : "Highest interest first"
-        return Summary(count: debts.count, total: total, free: free, freeLabel: none ? "No debt" : "Debt-free by",
-                       monthly: L.money.f(none ? 0 : setPay + extra), split: split, how: how, stuck: stuck,
-                       faster: faster, fasterMonthly: L.money.f(L.fasterMonthly))
+        return "Debts"
     }
 
     // MARK: List
@@ -174,10 +132,10 @@ struct DebtView: View {
                 .rise(0)
         } else {
             let on: String = wide ? current(L) : ""
-            let s = summary(L)
-            DebtLay(title: "All debts", value: L.money.f(s.total), top: 16)
+            let total: Double = L.allDebts.reduce(0.0) { $0 + $1.balance }
+            DebtLay(title: "All debts", value: L.money.f(total), top: 16)
                 .padding(.top, wide ? 18 : 0)
-            payoffItem(s, on: on == Self.payoff)
+            PayoffTimelineCard(ledger: L) { router.openPayoff() }
                 .padding(.bottom, 12)
                 .rise(0)
             if !L.cards.isEmpty {
@@ -212,39 +170,6 @@ struct DebtView: View {
             loanItem(d, L, on: on == d.id)
                 .padding(.bottom, 12)
         }
-    }
-
-    /// The Payoff plan item (".card.icard", 14 × 16): "Payoff plan" (15pt medium), the order
-    /// (12pt soft) and a chevron; 10 below, "Debt-free by" and "Paid each month" (12pt) over
-    /// their figures (19pt semibold), side by side.
-    private func payoffItem(_ s: Summary, on: Bool) -> some View {
-        Button { pick(Self.payoff) } label: {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 10) {
-                    Text("Payoff plan").font(.geist(15, .medium)).foregroundStyle(Tok.text)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text(s.how).font(.geist(12)).foregroundStyle(Tok.sub)
-                        .lineLimit(1).minimumScaleFactor(0.8)
-                    LineGlyph(name: "chevron.right", size: 18, weight: 2.2)
-                        .foregroundStyle(Tok.text)
-                        .opacity(0.6)
-                }
-                HStack(alignment: .top, spacing: 10) {
-                    DebtSmallFigure(label: s.freeLabel, value: s.free, hot: s.stuck)
-                    DebtSmallFigure(label: "Paid each month", value: s.monthly, hot: false)
-                }
-            }
-            .padding(.vertical, 14).padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background { DebtItemGlass(radius: 34, on: on) }
-            .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
-        }
-        .buttonStyle(.press)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Payoff plan, \(s.freeLabel.lowercased()) \(s.free), \(s.monthly) a month")
-        .accessibilityAddTraits(on ? [.isButton, .isSelected] : [.isButton])
-        .accessibilityHint("Shows the payoff plan")
     }
 
     /// A loan (".card.loan", 26pt corners, 14 × 16, 14pt gaps): the paid ring, the name (15pt
@@ -376,130 +301,7 @@ struct DebtView: View {
             loanDetail(d, L)
         } else if let k = L.cards.firstIndex(where: { $0.id == id }) {
             cardDetail(L.cards[k], L, index: k)
-        } else if !Self.isEmpty(L) {
-            payoffCard(L).padding(.bottom, 12).rise(0)
-            orderCard(L).padding(.bottom, 12).rise(1)
         }
-    }
-
-    // MARK: Payoff plan
-
-    /// The payoff plan (".card", 22): "PAYOFF PLAN · ALL 5 DEBTS"; Debt-free by and Paid each
-    /// month (12pt over 28pt semibold), 10 below; the split (12pt, 6 below); the order chips
-    /// (38pt, 13pt, 14 below) and what the order does (12pt, 8 below); Extra each month (14
-    /// below); the note about Budget (12pt, 8 below).
-    private func payoffCard(_ L: Ledger) -> some View {
-        let s = summary(L)
-        let avalanche = L.strategy != "snowball"
-        let note: String = avalanche ? "Pays the least interest overall." : "Clears small debts first, so you see progress sooner."
-        let cap: String = s.count == 0 ? "Payoff plan"
-            : s.count == 1 ? "Payoff plan · 1 debt" : "Payoff plan · all \(s.count) debts"
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap(cap)
-            HStack(alignment: .top, spacing: 12) {
-                DebtBigFigure(label: s.freeLabel, value: s.free, hot: s.stuck)
-                DebtBigFigure(label: "Paid each month", value: s.monthly, hot: false)
-            }
-            .padding(.top, 10)
-            Text(s.split).font(.geist(12)).foregroundStyle(s.stuck ? Tok.hot : Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
-            if s.count > 0 {
-                // The faster date second: freed payments (and the extra) go to the next debt.
-                Text("Faster: keep paying \(s.fasterMonthly) a month · \(s.faster)")
-                    .font(.geist(13, .medium)).foregroundStyle(Tok.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-                Text("Faster means when a debt ends, its payment goes to the next one.")
-                    .font(.geist(12)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 2)
-            }
-            FlowRow(spacing: 8) {
-                Chip("Highest interest first", on: avalanche, height: 38, fontSize: 13, hPad: 14) {
-                    store.setStrategy("avalanche")
-                }
-                Chip("Smallest first", on: !avalanche, height: 38, fontSize: 13, hPad: 14) {
-                    store.setStrategy("snowball")
-                }
-            }
-            .padding(.top, 14)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Payoff order")
-            Text(note).font(.geist(12)).foregroundStyle(Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-            extraStepper(L).padding(.top, 14)
-            Text("The monthly total is the Debt payments bill in Budget, so both stay the same number.")
-                .font(.geist(12)).foregroundStyle(Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 8)
-        }
-        .glassCard()
-    }
-
-    /// "Extra each month" (15pt) with the 40pt round − and + (250 a step) around the amount
-    /// (16pt semibold, 76 wide, centred), 10 apart.
-    private func extraStepper(_ L: Ledger) -> some View {
-        let extra = L.extraPayment
-        return HStack(spacing: 10) {
-            Text("Extra each month").font(.geist(15)).foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            RoundButton(icon: "minus", label: "Pay 250 less", size: 40) { store.setExtra(max(0, extra - 250)) }
-            Text(L.money.f(extra)).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                .lineLimit(1).fixedSize()
-                .frame(minWidth: 76)
-                .contentTransition(.numericText())
-                .animation(Motion.pick(reduce), value: extra)
-                .accessibilityLabel("Extra each month, \(L.money.f(extra))")
-            RoundButton(icon: "plus", label: "Pay 250 more", size: 40) { store.setExtra(extra + 250) }
-        }
-        .frame(minHeight: 40)
-    }
-
-    /// "Pay off in this order" (".card" 12 × 18): a numbered row per debt still owing, in the
-    /// plan's order: its name (14pt) over "AED 1,820 · 36% a year" (12pt), and when it's paid
-    /// off (14pt medium).
-    private func orderCard(_ L: Ledger) -> some View {
-        let debts = L.allDebts
-        let plan = L.payoffNormal
-        let fast = L.payoffFaster
-        let rows: [DebtLine] = plan.order.compactMap { id in debts.first(where: { $0.id == id }) }
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Pay off in this order").padding(.top, 4).padding(.bottom, 6)
-            if rows.isEmpty {
-                PlanSoftNote("Nothing owed.")
-            }
-            ForEach(Array(rows.enumerated()), id: \.element.id) { k, line in
-                DebtLineRow(title: orderTitle(line, L), sub: "\(L.money.f(line.balance)) · \(DebtText.aprLine(line.apr))",
-                            value: paidOffText(line, plan, L), first: k == 0, value2: fasterText(line, fast, L)) {
-                    DebtNumberTile(n: k + 1)
-                }
-            }
-        }
-        .glassCard(vertical: 12, horizontal: 18)
-    }
-
-    /// A card by its face name, a card plan as "Phone installments", a loan by its name.
-    private func orderTitle(_ line: DebtLine, _ L: Ledger) -> String {
-        if let a = L.cards.first(where: { $0.id == line.id }) {
-            return DebtText.cardFaceName(a, L, owner: L.cards.count >= 4)
-        }
-        if let p = L.plans.first(where: { $0.id == line.id }) { return DebtText.planTitle(p) }
-        return line.name
-    }
-
-    /// "Paid off Apr 2027" (the normal date), or "Not at this rate" when the plan never clears it.
-    private func paidOffText(_ line: DebtLine, _ plan: DebtPlan, _ L: Ledger) -> String {
-        guard let m = plan.done[line.id] else { return "Not at this rate" }
-        return "Paid off " + L.payoffLabel(m)
-    }
-
-    /// "Faster Jan 2027": the same debt when freed payments and the extra roll over.
-    private func fasterText(_ line: DebtLine, _ plan: DebtPlan, _ L: Ledger) -> String? {
-        guard let m = plan.done[line.id] else { return nil }
-        return "Faster " + L.payoffLabel(m)
     }
 
     // MARK: Loan details
@@ -792,32 +594,37 @@ struct DebtView: View {
 
 // MARK: Pieces
 
-/// Folded and upright (Debt7Fold / Debt7Up, an item picked): the details in place of the list.
-/// Back (the 50pt nav-glass circle, 12 before the title) beside the caption over what's open
-/// (24pt semibold), 4 in and 14 above the cards; the page's padding (18 top; 16 left and 8
-/// before the folded rail, else 18; 24 below with the rail, else 20).
+/// Folded and upright (Debt7Fold / Debt7Up, an item picked, `Route.debtItem`): the item on its
+/// own page. Upright, Back (the 50pt nav-glass circle, 12 before the title) sits beside the
+/// caption, which names where it goes ("Debts"), over what's open (24pt semibold), 4 in and
+/// 14 above the cards. Folded, Back is the rail's (one Back per screen). The page's padding
+/// (18 top; 16 left and 8 before the folded rail, else 18; 24 below with the rail, else 20).
 @MainActor
 private struct DebtNarrowPage<Content: View>: View {
     var cap: String
     var title: String
-    var back: () -> Void
     @ViewBuilder var content: Content
+    @Environment(Router.self) private var router
     @Environment(\.barInset) private var barInset
     @Environment(\.railShown) private var railShown
+    @Environment(\.accessibilityReduceMotion) private var reduce
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .center, spacing: 12) {
-                    Button(action: back) {
-                        LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
-                            .foregroundStyle(Tok.text)
-                            .frame(width: 50, height: 50)
-                            .navGlass(radius: 25)
-                            .contentShape(Circle())
+                    if !railShown && router.canGoBack {
+                        Button { withAnimation(Motion.pick(reduce)) { router.back() } } label: {
+                            LineGlyph(name: "chevron.left", size: 22, weight: 2.4)
+                                .foregroundStyle(Tok.text)
+                                .frame(width: 50, height: 50)
+                                .navGlass(radius: 25)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(PressStyle(scale: 0.94))
+                        .accessibilityLabel("Back")
+                        .accessibilityHint("Back to \(cap)")
                     }
-                    .buttonStyle(PressStyle(scale: 0.94))
-                    .accessibilityLabel("Back to Debts")
                     VStack(alignment: .leading, spacing: 2) {
                         Cap(cap)
                         Text(title).font(.geist(24, .semibold)).tracking(em: -0.02, size: 24)
@@ -864,45 +671,6 @@ private struct DebtLay: View {
         .padding(.top, top).padding(.bottom, 10).padding(.horizontal, 6)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// The Payoff plan item's figures (".paysum"): label 12pt soft over the value (19pt
-/// semibold, -.01em), 2 apart, each half the width.
-private struct DebtSmallFigure: View {
-    var label: String
-    var value: String
-    var hot: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
-            Text(value).font(.geist(19, .semibold)).tracking(em: -0.01, size: 19)
-                .foregroundStyle(hot ? Tok.hot : Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.6)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// The payoff card's figures: label 12pt soft over the value (28pt semibold, -.02em).
-private struct DebtBigFigure: View {
-    var label: String
-    var value: String
-    var hot: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduce
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(label).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
-            Text(value).font(.geist(28, .semibold)).tracking(em: -0.02, size: 28)
-                .foregroundStyle(hot ? Tok.hot : Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.5)
-                .contentTransition(.numericText())
-                .animation(Motion.pick(reduce), value: value)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -1001,7 +769,7 @@ private struct DebtCardActions: ViewModifier {
 
 /// A list item's glass (".card"), and when it's the picked one the 1.5pt ring in the text
 /// colour (`box-shadow: inset 0 0 0 1.5px currentColor`).
-private struct DebtItemGlass: View {
+struct DebtItemGlass: View {
     var radius: CGFloat
     var on: Bool
     var body: some View {
@@ -1015,22 +783,6 @@ private struct DebtItemGlass: View {
     }
 }
 
-/// The payoff order's number tile (".ti" 36pt, 12pt corners, the number 14pt semibold).
-private struct DebtNumberTile: View {
-    var n: Int
-    var body: some View {
-        let s = RoundedRectangle(cornerRadius: 12, style: .circular)
-        Text("\(n)").font(.geist(14, .semibold)).foregroundStyle(Tok.text)
-            .frame(width: 36, height: 36)
-            .background {
-                s.fill(LinearGradient(colors: [Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 1),
-                                               Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.7)],
-                                      startPoint: .top, endPoint: .bottom))
-                    .overlay(s.strokeBorder(Color.dyn(0xFFFFFF, 0x16201B, night: 0.1, paper: 0.1), lineWidth: 1))
-            }
-            .accessibilityHidden(true)
-    }
-}
 
 /// A ".gg" glass pill as a menu's label (menus can't take a button style).
 struct DebtGlassLabel: View {

@@ -80,6 +80,8 @@ struct DebtPlan {
     let done: [String: Int]
     /// ids in payoff order
     let order: [String]
+    /// What's still owed altogether: before this month (`left[0]`), then after each month.
+    var left: [Double] = []
 }
 
 struct ForecastEvent: Identifiable {
@@ -582,9 +584,15 @@ struct Ledger {
             return (id: d.id, b: d.balance, apr: d.apr, min: d.min, start: d.dueThisMonth ? 0 : 1, ends: ends)
         }
         let snowball = strategy == "snowball"
-        let order: [String] = ds.sorted { snowball ? $0.b < $1.b : $0.apr > $1.apr }.map { $0.id }
+        // Avalanche: highest rate first; snowball: smallest balance first. Ties go to the smaller
+        // balance, so the order never depends on how the debts happen to be listed.
+        let order: [String] = ds.sorted { (a, b) -> Bool in
+            if !snowball && a.apr != b.apr { return a.apr > b.apr }
+            return a.b < b.b
+        }.map { $0.id }
         var interest = 0.0
         var done: [String: Int] = [:]
+        var left: [Double] = [ds.reduce(0) { $0 + Swift.max(0, $1.b) }]
         var k = 0
         while ds.contains(where: { $0.b > 0.01 }) && k < never {
             var pool = extra
@@ -609,6 +617,7 @@ struct Ledger {
                 }
             }
             for d in ds where d.b <= 0.01 && done[d.id] == nil { done[d.id] = k }
+            left.append(ds.reduce(0) { $0 + Swift.max(0, $1.b) })
             k += 1
         }
         let normal = !rollover && extra <= 0
@@ -624,7 +633,7 @@ struct Ledger {
         }
         let isNever = ds.contains { done[$0.id] == nil }
         let months: Int = isNever ? never : ds.reduce(0) { Swift.max($0, done[$1.id] ?? 0) }
-        return DebtPlan(months: months, interest: interest, done: done, order: order)
+        return DebtPlan(months: months, interest: interest, done: done, order: order, left: left)
     }
 
     /// "Mar 2029" for a payoff plan's months, or "Not at this rate".

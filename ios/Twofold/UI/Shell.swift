@@ -58,8 +58,13 @@ enum ShellActions {
     /// Where Back goes, by name (a loan by its own name).
     static func backTarget(_ store: HouseholdStore, _ router: Router) -> String {
         let p = router.path
-        if p.count >= 2, case .loan(let id) = p[p.count - 2], let d = store.debts.first(where: { $0.id == id }) {
-            return d.name
+        guard p.count >= 2 else { return router.backTitle }
+        switch p[p.count - 2] {
+        case .loan(let id), .debtItem(let id), .payoffDebt(let id):
+            if let d = store.debts.first(where: { $0.id == id }) { return d.name }
+            if let a = store.accounts.first(where: { $0.id == id }) { return a.name }
+        default:
+            break
         }
         return router.backTitle
     }
