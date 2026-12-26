@@ -1092,13 +1092,6 @@ struct BudgetView: View {
         }
     }
 
-    /// The details: "Paid Dec 1", "Paid today", "Due Dec 18 · in 6 days", "Due today",
-    /// "Overdue since Dec 3".
-    private func billWhen(_ L: Ledger, _ b: BudBill) -> String {
-        if b.row.isPaid { return paidText(L, b) }
-        return dueText(L, b.row.due)
-    }
-
     /// The checklist: "Paid Dec 1" once paid, else "AED 350 · due Dec 18 · in 6 days" (the
     /// amount moves into the line while Pay sits on the right).
     private func billSub(_ L: Ledger, _ b: BudBill) -> String {
