@@ -106,6 +106,9 @@ enum Route: Hashable {
     case accountItem(String)
     /// Net worth › "cash", "save", "invest", "asset-<id>", "owe", or "" for the overview.
     case worthItem(String)
+    /// Budget › Extra to debt (Fix28Extra): the extra paid on top of the debts each month, with
+    /// the bolt and both debt-free dates. Its own page, opened from Budget.
+    case extraDebt
 
     /// The page's title.
     var title: String {
@@ -151,6 +154,7 @@ enum Route: Hashable {
         case .budgetItem: return "Budget"
         case .accountItem: return "Accounts"
         case .worthItem: return "Net worth"
+        case .extraDebt: return "Extra to debt"
         }
     }
 
@@ -166,6 +170,7 @@ enum Route: Hashable {
         case .wants, .wantItem, .wantAdd: return nil
         case .settingsItem, .activityItem, .usItem, .goalItem, .importItem: return nil
         case .billItem, .subItem, .budgetItem, .accountItem, .worthItem: return nil
+        case .extraDebt: return nil
         }
     }
 

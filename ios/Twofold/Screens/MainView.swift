@@ -290,6 +290,7 @@ struct RouteView: View {
         case .budgetItem(let item): BudgetView(item: item)
         case .accountItem(let id): AccountsView(item: id)
         case .worthItem(let id): NetWorthView(item: id)
+        case .extraDebt: ExtraToDebtPage()
         }
     }
 }
