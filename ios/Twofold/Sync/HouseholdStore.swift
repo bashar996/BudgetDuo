@@ -330,6 +330,14 @@ final class HouseholdStore {
         col("bills").document(billId).updateData(["paid.\(ym)": on], completion: report)
     }
 
+    /// Fix 16: skips one month of a bill (`BillSkip`), or brings it back. Only that month's key
+    /// is written, so a skip or payment from the other phone isn't overwritten.
+    func setBillSkipped(_ billId: String, ym: String, _ on: Bool) {
+        guard !billId.isEmpty else { return }
+        let value: Any = on ? true : FieldValue.delete()
+        col("bills").document(billId).updateData(["skip.\(ym)": value], completion: report)
+    }
+
     /// `amt`, `amts`, `amtBefore` and `nextAmt`, missing ones deleted.
     private static func amountFields(_ b: Bill) -> [AnyHashable: Any] {
         var f: [AnyHashable: Any] = ["amt": b.amt]

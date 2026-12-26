@@ -27,6 +27,12 @@ import SwiftUI
 ///   (`BillAmountPad`) in place of the details: Just December (this payment) or Every month (the
 ///   bill from this month on), and Hold to pay the typed amount, dated today.
 /// - Fix28Undo: paying and un-paying (anywhere on the page) show the one Undo bar (`BillPayKit`).
+/// - Fix 16 (Skip a month): "⏸ Skip December" beside Edit bill, on a plain bill's page while that
+///   month is still to pay (`BillSkip`). A skipped payment is neither due, late nor paid: it
+///   leaves Still to pay, the groups and the summary, sits under "⏸ Skipped" at the end of the
+///   list and as a faded coin on the calendar, and comes back next month by itself. Its page says
+///   "Skipped in December" with Undo at the top (the shared Undo bar shows too, after skipping).
+/// - Fix 17: at the foot, this phone's "Bill due" reminder switch (2 days before), then Add a bill.
 /// Open Duo (Fix28Bill): the calendar and the list on the left up to the hinge, the picked
 /// charge on the right (the next one to pay until one is picked; tapping a day picks its first
 /// charge). Folded and upright: one column; a charge opens on its own page (`Route.billItem`,
@@ -63,6 +69,8 @@ struct BillsView: View {
     /// Fix28Real: the charge whose amount is being typed (`BillCharge.id`), the keypad in place
     /// of its details.
     @State private var typing: String?
+    /// Fix 17: this phone's "Bill due" switch, as shown.
+    @State private var remindOn: Bool = LocalReminders.isOn(.billDue)
 
     init(item: String? = nil, embedded: Bool = false) {
         self.item = item
@@ -302,27 +310,33 @@ struct BillsView: View {
         let list: [BillCharge] = M.byDay[iso] ?? []
         let d: Int = Int(iso.suffix(2)) ?? 1
         let mark: String? = (!first && d == 1) ? DateKit.monthName(String(iso.prefix(7)), short: true) : nil
+        // Fix 16: a skipped payment counts for nothing; a day of only skipped ones is faded.
+        let live: [BillCharge] = list.filter { !$0.skipped }
         var paidAmt = 0.0
         var dueAmt = 0.0
-        for c in list {
+        for c in live {
             if c.paid { paidAmt += c.amt } else { dueAmt += c.amt }
         }
-        let late: Bool = list.contains { $0.late }
-        let due: Bool = list.contains { !$0.paid }
+        let late: Bool = live.contains { $0.late }
+        let due: Bool = live.contains { !$0.paid }
         var look: BillCalendar.Look? = nil
-        if !list.isEmpty {
+        if !live.isEmpty {
             if late { look = .late } else if due { look = .due } else { look = .paid }
+        } else if !list.isEmpty {
+            look = .skipped
         }
         let square: Bool = !list.isEmpty && list.allSatisfy { $0.bill.sub }
-        let top: BillCharge? = list.max { $0.amt < $1.amt }
+        let top: BillCharge? = (live.isEmpty ? list : live).max { $0.amt < $1.amt }
         let payday: Bool = BillCalendar.isPayday(iso, L)
         let today: Bool = iso == L.todayIso
         var aria: String = DateKit.monthName(String(iso.prefix(7))) + " \(d)"
         if today { aria += ", today" }
-        if !list.isEmpty {
-            aria += ", " + MSKit.count(list.count, "charge") + ", " + L.money.f(paidAmt + dueAmt)
+        if !live.isEmpty {
+            aria += ", " + MSKit.count(live.count, "charge") + ", " + L.money.f(paidAmt + dueAmt)
             aria += late ? ", late" : (due ? ", due" : ", paid")
         }
+        let skippedNames: [String] = list.filter { $0.skipped }.map { $0.bill.name }
+        if !skippedNames.isEmpty { aria += ", skipped: " + skippedNames.joined(separator: ", ") }
         if payday { aria += ", payday" }
         return BillCalendar.Day(iso: iso, day: d, monthMark: mark, count: list.count, paidAmt: paidAmt, dueAmt: dueAmt,
                                 look: look, square: square, emoji: top?.icon ?? "", today: today,
@@ -382,11 +396,16 @@ struct BillsView: View {
 
     private func stripItem(_ c: BillCharge, on: String?, _ L: Ledger) -> CalendarDayStrip.Item {
         var aria: String = "\(c.bill.name), \(L.money.f(c.amt))"
-        aria += c.late ? ", late" : (c.paid ? ", paid" : ", due")
+        if c.skipped {
+            aria = "\(c.bill.name), skipped this month"
+        } else {
+            aria += c.late ? ", late" : (c.paid ? ", paid" : ", due")
+        }
         if c.bill.sub { aria += ", subscription" }
         let hint: String = wide ? "Shows it on the right" : "Opens its page"
+        let amount: String = c.skipped ? "Skipped" : L.money.num(c.amt)
         return CalendarDayStrip.Item(id: c.id, emoji: c.icon, look: c.look, square: c.bill.sub, name: c.bill.name,
-                                     amount: L.money.num(c.amt), aria: aria, hint: hint, selected: c.id == on)
+                                     amount: amount, aria: aria, hint: hint, selected: c.id == on)
     }
 
     /// The pay landing that day: it reads out, there's no page for it.
@@ -428,10 +447,11 @@ struct BillsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The month's charges grouped; then "+ Add a bill".
+    /// The month's charges grouped; then this phone's "Bill due" switch (fix 17) and "+ Add a bill".
     @ViewBuilder
     private func list(_ L: Ledger, _ M: BillsMonth) -> some View {
         monthList(L, M)
+        reminderCard(L)
         Button { router.form = .bill(nil) } label: { Text("＋ Add a bill") }
             .buttonStyle(GlowStyle(compact: true, full: true, height: 48, fontSize: 15))
             .accessibilityLabel("Add a bill")
@@ -439,7 +459,8 @@ struct BillsView: View {
 
     @ViewBuilder
     private func monthList(_ L: Ledger, _ M: BillsMonth) -> some View {
-        let unpaid: [BillCharge] = M.charges.filter { !$0.paid }
+        let unpaid: [BillCharge] = M.charges.filter { !$0.paid && !$0.skipped }
+        let skipped: [BillCharge] = M.charges.filter { $0.skipped }
         let late: [BillCharge] = unpaid.filter { $0.late }
         let soon: [BillCharge] = unpaid.filter { !$0.late && L.daysUntil($0.iso) <= 7 }
         let later: [BillCharge] = unpaid.filter { !$0.late && L.daysUntil($0.iso) > 7 }
@@ -449,6 +470,8 @@ struct BillsView: View {
         group("⚠️", "Late", late, on, L)
         group("⏳", "Next 7 days", soon, on, L)
         group("🗓️", "Later in \(L.monthName)", later, on, L)
+        // Fix 16: skipped this month (no total: nothing goes out).
+        group("⏸", "Skipped", skipped, on, L, total: false)
         if unpaid.isEmpty && !L.bills.isEmpty {
             softCard(paid.isEmpty ? "Nothing to pay in \(L.monthName)." : "Everything for \(L.monthName) is paid.")
                 .padding(.top, 4)
@@ -464,9 +487,10 @@ struct BillsView: View {
 
     /// ".lay" (11pt medium caps, 16 above, 10 below) and its card of rows.
     @ViewBuilder
-    private func group(_ icon: String, _ title: String, _ rows: [BillCharge], _ on: String?, _ L: Ledger) -> some View {
+    private func group(_ icon: String, _ title: String, _ rows: [BillCharge], _ on: String?, _ L: Ledger,
+                       total: Bool = true) -> some View {
         if !rows.isEmpty {
-            BillsLay(icon: icon, title: title, sum: L.money.f(rows.reduce(0.0) { $0 + $1.amt }))
+            BillsLay(icon: icon, title: title, sum: total ? L.money.f(rows.reduce(0.0) { $0 + $1.amt }) : "")
             rowsCard(rows, on, L)
         }
     }
@@ -476,6 +500,29 @@ struct BillsView: View {
         let d = Int(iso.suffix(2)) ?? 0
         let dim = DateKit.daysIn(String(iso.prefix(7)))
         return L.household.incomes.filter { $0.amt > 0 && min($0.day, dim) == d }
+    }
+
+    /// Fix 17 (Bill8* "🔔 2 days before", Duo5SplitBills "Remind us 2 days before"): this phone's
+    /// Bill due switch, the same one as in Settings › Reminders. Turning it on asks for
+    /// notifications here, in context, the first time.
+    private func reminderCard(_ L: Ledger) -> some View {
+        SwitchRow(title: "🔔 Remind us 2 days before", sub: "Every bill, on this phone",
+                  isOn: Binding<Bool>(get: { remindOn }, set: { (v: Bool) in setRemind(v) }), first: true)
+            .padding(.horizontal, 16).padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { GlassCardBackground() }
+            .padding(.bottom, 12)
+            .onAppear { remindOn = LocalReminders.isOn(.billDue) }
+    }
+
+    private func setRemind(_ on: Bool) {
+        remindOn = on
+        LocalReminders.set(.billDue, on: on)
+        guard on else { return }
+        Task { @MainActor in
+            guard await LocalReminders.requestIfNeeded(), let L = store.ledger() else { return }
+            ReminderSync.scheduleBillDue(L)
+        }
     }
 
     private func softCard(_ text: String) -> some View {
@@ -503,7 +550,9 @@ struct BillsView: View {
     /// 10 apart; then Pay (hold, 44 × 76) or, when paid, the 44pt tick that undoes it.
     private func row(_ c: BillCharge, first: Bool, on: Bool, _ L: Ledger) -> some View {
         let amount: String = L.money.f(c.amt)
+        let skippedText: String = BillSkip.label(ym: String(c.iso.prefix(7)))
         var aria: String = "\(c.bill.name), \(c.weekday) \(c.day), \(amount)"
+        if c.skipped { aria = "\(c.bill.name), \(c.weekday) \(c.day), \(skippedText)" }
         if c.late { aria += ", late" } else if c.paid { aria += ", paid" }
         if c.bill.sub { aria += ", subscription" }
         let hint: String = wide ? "Shows it on the right. Touch and hold for more" : "Opens its page. Touch and hold for more"
@@ -522,7 +571,7 @@ struct BillsView: View {
                     .frame(width: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c.bill.name).font(.geist(15, .medium)).lineLimit(1)
-                        Text(amount).font(.geist(13, .medium)).foregroundStyle(Tok.sub).lineLimit(1)
+                        Text(c.skipped ? skippedText : amount).font(.geist(13, .medium)).foregroundStyle(Tok.sub).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -537,6 +586,9 @@ struct BillsView: View {
             .contextMenu { menu(c, L) }
             if c.paid {
                 undoButton(c, L)
+            } else if c.skipped {
+                // Its page has Undo; the row only opens it.
+                EmptyView()
             } else {
                 HoldButton("Pay", doneTitle: "Paid", done: false, holdingTitle: "Keep holding", compact: true,
                            voiceLabel: "\(c.bill.name), \(amount)", height: 44, fontSize: 14, hPad: 25,
@@ -554,8 +606,19 @@ struct BillsView: View {
     @ViewBuilder
     private func menu(_ c: BillCharge, _ L: Ledger) -> some View {
         Button { edit(c.bill) } label: { Label("Edit", systemImage: "pencil") }
-        Button { pay(c, L) } label: {
-            Label(c.paid ? "Mark unpaid" : "Mark paid", systemImage: c.paid ? "arrow.uturn.backward" : "checkmark")
+        if c.skipped {
+            Button { unskip(c) } label: {
+                Label("Bring back \(DateKit.monthName(String(c.iso.prefix(7))))", systemImage: "arrow.uturn.backward")
+            }
+        } else {
+            Button { pay(c, L) } label: {
+                Label(c.paid ? "Mark unpaid" : "Mark paid", systemImage: c.paid ? "arrow.uturn.backward" : "checkmark")
+            }
+            if canSkip(c, L) {
+                Button { skip(c) } label: {
+                    Label("Skip \(DateKit.monthName(String(c.iso.prefix(7))))", systemImage: "pause")
+                }
+            }
         }
         Button(role: .destructive) { deleting = c.bill } label: { Label("Delete", systemImage: "trash") }
     }
@@ -617,7 +680,7 @@ struct BillsView: View {
 
     @ViewBuilder
     private func details(_ c: BillCharge, _ L: Ledger, _ M: BillsMonth) -> some View {
-        if typing == c.id && !c.paid {
+        if typing == c.id && !c.paid && !c.skipped {
             amountPad(c, L)
         } else {
             chargeDetails(c, L, M)
@@ -644,17 +707,23 @@ struct BillsView: View {
     /// Delete. Paying and un-paying show the one Undo bar (`BillPayKit`).
     @ViewBuilder
     private func chargeDetails(_ c: BillCharge, _ L: Ledger, _ M: BillsMonth) -> some View {
+        if c.skipped {
+            // Fix 16: "Skipped in December" with Undo, over the hero (Fix28Bill's ".und").
+            BillsSkippedLine(text: BillSkip.label(ym: String(c.iso.prefix(7))), name: c.bill.name) { unskip(c) }
+                .padding(.bottom, 12)
+                .transition(.opacity)
+        }
         detailCard(c, L)
             .rise(0)
             .id(c.id)
             .padding(.bottom, 12)
         historyCard(c, L, M)
-        if !c.paid {
+        if !c.paid && !c.skipped {
             payHold(c, L)
                 .padding(.bottom, 10)
                 .transition(.opacity)
         }
-        editRow(c)
+        editRow(c, L)
         lowerDown(c, L)
         Text("Payments already logged stay in Activity.")
             .font(.geist(12)).foregroundStyle(Tok.sub)
@@ -687,7 +756,7 @@ struct BillsView: View {
         .padding(.top, 20).padding(.horizontal, 18).padding(.bottom, 18)
         .background { GlassCardBackground() }
         // Still to pay, the amount is its own button (Fix28Real), so the card isn't one element.
-        .accessibilityElement(children: c.paid ? .combine : .contain)
+        .accessibilityElement(children: (c.paid || c.skipped) ? .combine : .contain)
     }
 
     /// ".amb": the amount 58pt semibold (−0.05em, even digits) without AED. Still to pay
@@ -700,11 +769,11 @@ struct BillsView: View {
             .tracking(em: -0.05, size: 58)
             .lineBox(1, size: 58)
             .lineLimit(1).minimumScaleFactor(0.5)
-        if c.paid {
+        if c.paid || c.skipped {
             figure
-                .foregroundStyle(Tok.text)
+                .foregroundStyle(c.skipped ? Tok.sub : Tok.text)
                 .frame(minHeight: 64)
-                .accessibilityLabel(L.money.f(c.amt))
+                .accessibilityLabel(c.skipped ? "\(L.money.f(c.amt)), skipped" : L.money.f(c.amt))
         } else {
             Button {
                 withAnimation(Motion.pick(reduce, Motion.quick)) { typing = c.id }
@@ -730,6 +799,10 @@ struct BillsView: View {
     /// "Paid Dec 12 · …".
     private func whenLine(_ c: BillCharge, _ L: Ledger) -> String {
         var out: String
+        if c.skipped {
+            // Fix 16: neither due nor late; no account (nothing is paid from it).
+            return "Skipped · was due " + RenewalCheck.dayLabel(c.iso)
+        }
         if c.paid {
             if let t = c.payment {
                 out = t.date == L.todayIso ? "Paid today" : "Paid " + BillCalendar.monthDay(t.date)
@@ -763,11 +836,16 @@ struct BillsView: View {
             let pastTop: Double = past.map(\.amt).max() ?? 0
             let top: Double = max(1, max(now, pastTop))
             let monthShort: String = DateKit.monthName(L.period.key, short: true)
+            let skippedNow: Bool = !mine.isEmpty && mine.allSatisfy { $0.skipped }
             HStack(alignment: .bottom, spacing: 10) {
                 ForEach(past) { h in
                     historyBar(L.money.num(h.amt), h.month, share: h.amt / top, look: h.paid ? .paid : .late)
                 }
-                historyBar(L.money.num(now), monthShort, share: now / top, look: .due)
+                if skippedNow {
+                    historyBar("Skipped", monthShort, share: 0, look: .skipped)
+                } else {
+                    historyBar(L.money.num(now), monthShort, share: now / top, look: .due)
+                }
             }
             .frame(height: 112)
             .padding(.top, 4)
@@ -775,19 +853,19 @@ struct BillsView: View {
             .frame(maxWidth: .infinity)
             .background { GlassCardBackground() }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(historyAria(past, now: now, L))
+            .accessibilityLabel(historyAria(past, now: now, skipped: skippedNow, L))
             .rise(1)
             .padding(.bottom, 12)
         }
     }
 
     /// "The last three months and this one: September, AED 342, paid; …; December, AED 350".
-    private func historyAria(_ past: [BillsPast], now: Double, _ L: Ledger) -> String {
+    private func historyAria(_ past: [BillsPast], now: Double, skipped: Bool, _ L: Ledger) -> String {
         var parts: [String] = []
         for h in past {
             parts.append("\(h.monthLong), \(L.money.f(h.amt)), " + (h.paid ? "paid" : "not paid"))
         }
-        parts.append("\(L.monthName), \(L.money.f(now))")
+        parts.append(skipped ? "\(L.monthName), skipped" : "\(L.monthName), \(L.money.f(now))")
         let head: String = past.count == 3 ? "The last three months and this one: " : "The months before and this one: "
         return head + parts.joined(separator: "; ")
     }
@@ -812,6 +890,9 @@ struct BillsView: View {
                 case .late:
                     shape.fill(Tok.hot.opacity(0.12))
                     shape.strokeBorder(Tok.hot, lineWidth: 1.5)
+                case .skipped:
+                    shape.fill(BillCalendar.track)
+                    shape.strokeBorder(Tok.sub, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
                 default:
                     shape.fill(cyan)
                 }
@@ -838,12 +919,21 @@ struct BillsView: View {
                           onConfirm: { pay(c, L) })
     }
 
-    /// ".fx": Edit bill (".gg" 48pt, 14pt). A month's Skip (fix 16) sits beside it, half each.
-    private func editRow(_ c: BillCharge) -> some View {
-        HStack(spacing: 8) {
+    /// ".fx": Edit bill (".gg" 48pt, 14pt) and, while the month is still to pay on a plain bill,
+    /// "⏸ Skip December" (fix 16) beside it, half each.
+    private func editRow(_ c: BillCharge, _ L: Ledger) -> some View {
+        let month: String = DateKit.monthName(String(c.iso.prefix(7)))
+        return HStack(spacing: 8) {
             Button { edit(c.bill) } label: { Text("✎ Edit bill") }
                 .buttonStyle(GlowStyle(compact: true, full: true, height: 48, fontSize: 14, hPad: 10))
                 .accessibilityLabel("Edit bill")
+            if !c.paid && !c.skipped && canSkip(c, L) {
+                Button { skip(c) } label: { Text("⏸ Skip \(month)").lineLimit(1).minimumScaleFactor(0.8) }
+                    .buttonStyle(GlowStyle(compact: true, full: true, height: 48, fontSize: 14, hPad: 10))
+                    .accessibilityLabel("Skip \(month)")
+                    .accessibilityHint("Leaves \(c.bill.name) out of \(month). It comes back next month")
+                    .transition(.opacity)
+            }
         }
     }
 
@@ -952,7 +1042,7 @@ struct BillsView: View {
     /// the month's first.
     private func current(_ M: BillsMonth) -> BillCharge? {
         if let c = resolve(selected, M) { return c }
-        return M.charges.first { !$0.paid } ?? M.charges.first
+        return M.charges.first { !$0.paid && !$0.skipped } ?? M.charges.first
     }
 
     /// The charge this page was opened on (`Route.billItem`), while its bill has one this month.
@@ -966,7 +1056,7 @@ struct BillsView: View {
         if let c = M.charge(id) { return c }
         let bid: String = id.split(separator: "|").first.map(String.init) ?? id
         let mine: [BillCharge] = M.charges.filter { $0.bill.id == bid }
-        return mine.first { !$0.paid } ?? mine.first
+        return mine.first { !$0.paid && !$0.skipped } ?? mine.first
     }
 
     /// Off this charge's page, once (only when it's the page on top).
@@ -999,6 +1089,40 @@ struct BillsView: View {
 
     private func unpay(_ c: BillCharge, _ L: Ledger) {
         BillPayKit.unpay(c.bill, due: c.iso, weekly: c.weekly, payment: c.payment, L, store, router)
+    }
+
+    /// Fix 16: a plain bill (not a subscription, a loan's installment or your parents' cheque).
+    private func canSkip(_ c: BillCharge, _ L: Ledger) -> Bool {
+        !c.weekly && BillSkip.canSkip(c.bill, parentsBill: L.household.parentsBill)
+    }
+
+    private func skipUndoText(_ c: BillCharge) -> String {
+        "\(c.bill.name) skipped in \(DateKit.monthName(String(c.iso.prefix(7))))"
+    }
+
+    /// Fix 16: leaves this month's payment out ("Phone bills skipped in December · Undo").
+    private func skip(_ c: BillCharge) {
+        let ym: String = String(c.iso.prefix(7))
+        let id: String = c.bill.id
+        let name: String = c.bill.name
+        let month: String = DateKit.monthName(ym)
+        if typing == c.id { typing = nil }
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            store.setBillSkipped(id, ym: ym, true)
+        }
+        router.offerUndo(text: skipUndoText(c), hint: "Brings \(name) back for \(month)") {
+            store.setBillSkipped(id, ym: ym, false)
+        }
+    }
+
+    /// The page's Undo: the month comes back (and the Undo bar for skipping it goes).
+    private func unskip(_ c: BillCharge) {
+        let ym: String = String(c.iso.prefix(7))
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            store.setBillSkipped(c.bill.id, ym: ym, false)
+        }
+        if router.undoOffer?.text == skipUndoText(c) { router.dropUndo() }
+        AccessibilityNotification.Announcement("\(c.bill.name) is back for \(DateKit.monthName(ym))").post()
     }
 
     private func backButton(_ label: String, hint: String, _ run: @escaping () -> Void) -> some View {
@@ -1106,6 +1230,8 @@ fileprivate struct BillCharge: Identifiable {
     let iso: String
     let paid: Bool
     let late: Bool
+    /// Fix 16: this month's payment is skipped (`BillSkip`): neither paid, due nor late.
+    var skipped = false
     /// Paid: what was logged; due: the price (a subscription's next price when it's set).
     let amt: Double
     /// Paid with an entry of its own (weekly subscriptions).
@@ -1115,7 +1241,7 @@ fileprivate struct BillCharge: Identifiable {
 
     var id: String { bill.id + "|" + iso }
     var day: Int { Int(iso.suffix(2)) ?? bill.day }
-    var look: BillCalendar.Look { paid ? .paid : (late ? .late : .due) }
+    var look: BillCalendar.Look { paid ? .paid : (skipped ? .skipped : (late ? .late : .due)) }
 
     var icon: String {
         if let i = bill.icon, !i.trimmingCharacters(in: .whitespaces).isEmpty { return i }
@@ -1197,8 +1323,10 @@ fileprivate struct BillsMonth {
             // bill's amount as it stood that month.
             let price: Double = BillAmount.due(b, ym: ym)
             let amt: Double = paid ? (t?.amt ?? BillAmount.planned(b, ym: ym)) : price
-            out.append(BillCharge(bill: b, iso: iso, paid: paid, late: !paid && iso < L.todayIso,
-                                  amt: amt, weekly: weekly, payment: t))
+            // Fix 16: skipped this month (never a weekly charge; a paid month is paid).
+            let skipped: Bool = !weekly && BillSkip.isSkipped(b, ym: ym)
+            out.append(BillCharge(bill: b, iso: iso, paid: paid, late: !paid && !skipped && iso < L.todayIso,
+                                  skipped: skipped, amt: amt, weekly: weekly, payment: t))
         }
         return out
     }
@@ -1209,7 +1337,7 @@ fileprivate struct BillsMonth {
     }
 
     var paidTotal: Double { charges.filter { $0.paid }.reduce(0.0) { $0 + $1.amt } }
-    var dueTotal: Double { charges.filter { !$0.paid }.reduce(0.0) { $0 + $1.amt } }
+    var dueTotal: Double { charges.filter { !$0.paid && !$0.skipped }.reduce(0.0) { $0 + $1.amt } }
     var lateTotal: Double { charges.filter { $0.late }.reduce(0.0) { $0 + $1.amt } }
     var lateCount: Int { charges.filter { $0.late }.count }
 
@@ -1350,6 +1478,54 @@ private struct BillsChip: View {
             .padding(.vertical, 5).padding(.horizontal, 10)
             .background(Capsule().fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.08)))
             .overlay(Capsule().strokeBorder(BillCalendar.track, lineWidth: 1))
+    }
+}
+
+/// Fix 16: "⏸ Skipped in December" and Undo over a skipped charge's hero (Fix28Bill's ".und": the
+/// Undo bar's dark glass pill, 15pt semibold #F4FFF9, the same in Night and Paper; Undo 44pt on
+/// lime to cyan).
+private struct BillsSkippedLine: View {
+    var text: String
+    var name: String
+    var undo: () -> Void
+
+    private static let ink = Color(hex: 0xF4FFF9)
+    private static let top = Color(red: 70 / 255, green: 88 / 255, blue: 80 / 255).opacity(0.94)
+    private static let bottom = Color(red: 26 / 255, green: 34 / 255, blue: 30 / 255).opacity(0.96)
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("⏸").font(.geist(15, .semibold)).accessibilityHidden(true)
+            Text(text)
+                .font(.geist(15, .semibold))
+                .lineLimit(2).minimumScaleFactor(0.85)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: undo) {
+                Text("Undo")
+                    .font(.geist(15, .semibold))
+                    .foregroundStyle(Color(hex: 0x08110D))
+                    .padding(.horizontal, 20)
+                    .frame(minHeight: 44)
+                    .background {
+                        Capsule().fill(LinearGradient(colors: [Color(hex: 0xD8F59A), Color(hex: 0x8FE3F0)],
+                                                      startPoint: .leading, endPoint: .trailing))
+                    }
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.press)
+            .accessibilityLabel("Undo")
+            .accessibilityHint("Brings \(name) back for this month")
+        }
+        .foregroundStyle(BillsSkippedLine.ink)
+        .padding(.leading, 18).padding(.trailing, 8).padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background {
+            Capsule().fill(LinearGradient(colors: [BillsSkippedLine.top, BillsSkippedLine.bottom],
+                                          startPoint: .top, endPoint: .bottom))
+        }
+        .overlay { Capsule().strokeBorder(Color.white.opacity(0.2), lineWidth: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(text)
     }
 }
 

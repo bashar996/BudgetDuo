@@ -294,14 +294,28 @@ struct Ledger {
     /// one only in the budget month of its charge (`anchor`'s month and day); weekly ones charge
     /// several times a month, so they aren't here (Bills and Subscriptions show each charge, and
     /// they pay from Budget's Subscriptions jar). Paused ones, and charges after `stopAfter`,
-    /// aren't here either.
+    /// aren't here either. Fix 16: nor is a month skipped (`BillSkip`): it's neither due nor paid
+    /// (`skippedRows` has them).
     var billRows: [BillRow] {
         let p = period
         let all: [BillRow] = bills.compactMap { (b: Bill) -> BillRow? in
             guard let due = Ledger.billDue(b, p) else { return nil }
-            return BillRow(bill: b, due: due, isPaid: b.paid[String(due.prefix(7))] ?? false)
+            let key: String = String(due.prefix(7))
+            if BillSkip.isSkipped(b, ym: key) { return nil }
+            return BillRow(bill: b, due: due, isPaid: b.paid[key] ?? false)
         }
         return all.filter { $0.isPaid || !billEnded($0.bill) }
+            .sorted { $0.due == $1.due ? $0.bill.name < $1.bill.name : $0.due < $1.due }
+    }
+
+    /// Fix 16: the bills whose payment this budget month is skipped (never paid ones), by date.
+    var skippedRows: [BillRow] {
+        let p = period
+        let all: [BillRow] = bills.compactMap { (b: Bill) -> BillRow? in
+            guard let due = Ledger.billDue(b, p), BillSkip.isSkipped(b, ym: String(due.prefix(7))) else { return nil }
+            return BillRow(bill: b, due: due, isPaid: false)
+        }
+        return all.filter { !billEnded($0.bill) }
             .sorted { $0.due == $1.due ? $0.bill.name < $1.bill.name : $0.due < $1.due }
     }
     /// A weekly or yearly subscription charges on this day ("yyyy-MM-dd"): every 7 days from its

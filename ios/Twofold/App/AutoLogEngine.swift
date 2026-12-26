@@ -390,6 +390,35 @@ enum AutoLogEngine {
                              date: DateKit.iso(i.at), via: via, ask: place.ask, at: i.at)
     }
 
+    /// Fix 26: an entry made from a notification's button (the evening nudge's usual spend or
+    /// Type It), written straight to Firestore as the actions write theirs: it lands in the local
+    /// cache at once and syncs when there's a connection. False when it couldn't be written.
+    static func writeEntry(_ t: Tx, ctx: Context) async -> Bool {
+        let ref: DocumentReference = ctx.db.collection("households").document(ctx.householdId).collection("tx").document(t.id)
+        let entry: Tx = t
+        var failed = false
+        await settle { done in
+            do {
+                try ref.setData(from: entry) { _ in done() }
+            } catch {
+                failed = true
+                done()
+            }
+        }
+        return !failed
+    }
+
+    /// Fix 26: the household's entries of the last `days` days from Firestore's cache (the app
+    /// keeps them all there), for Log spending's place rules when the app isn't open.
+    static func recentEntries(ctx: Context, days: Int = 400) async -> [Tx] {
+        let today: Date = Date()
+        let from: String = DateKit.iso(DateKit.cal.date(byAdding: .day, value: -days, to: today) ?? today)
+        let q: Query = ctx.db.collection("households").document(ctx.householdId).collection("tx")
+            .whereField("date", isGreaterThanOrEqualTo: from)
+        let snap: QuerySnapshot? = try? await q.getDocuments(source: .cache)
+        return (snap?.documents ?? []).compactMap { try? $0.data(as: Tx.self) }
+    }
+
     /// Waits for a Firestore write to reach the server, for at most 4 seconds: offline, the write
     /// stays in the local cache and is sent later, so there's no point waiting longer (and the
     /// system only gives a background action a short while).

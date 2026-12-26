@@ -6,8 +6,8 @@ import UIKit
 // per phone (UserDefaults, through `LocalReminders`); nothing is shared with the other phone.
 //
 // Open Duo: left, the reminders on by default ("Evening nudge", "Payday", "Still want it?",
-// "Renewal check"), then "Switch on if you like" ("Money date", "Match your bank", "Missing
-// amount"); right, the picked reminder's notification with its buttons, quiet time (a 24-hour
+// "Renewal check", "Bill due" (fix 17)), then "Switch on if you like" ("Money date", "Match
+// your bank", "Missing amount"); right, the picked reminder's notification with its buttons, quiet time (a 24-hour
 // dial, − / + for when it starts and ends, "Waits until 8 AM") and "One a day at most".
 // Folded and upright: the lists, quiet time, one a day, then the notification.
 // Tap a row to see its notification; the switch turns it on or off (turning one on asks for
@@ -84,6 +84,12 @@ private struct RemInfo {
             return RemInfo(emoji: "✂️", title: "Renewal check", sub: "7 days before", tint: Color(hex: 0xF3C86B),
                            noteTitle: "Phone Insurance Renews January 9", noteBody: "Still using it?", noteTime: "10:00 AM",
                            actions: [(icon: "👍", title: "Keep It"), (icon: "🕐", title: "Ask Me Tomorrow")])
+        case .billDue:
+            // Fix 17: two days before, one for all of that day's bills, no amounts and no buttons
+            // (a tap opens Bills).
+            return RemInfo(emoji: "🔔", title: "Bill due", sub: "2 days before", tint: Color(hex: 0xB9C8FF),
+                           noteTitle: "Rent and Internet Due Friday", noteBody: "Not paid yet.",
+                           noteTime: "10:00 AM", actions: [])
         case .moneyDate:
             let day: Int = h.map { MoneyDate.weekday($0) } ?? 7
             let minute: Int = h.map { MoneyDate.minute($0) } ?? 1200
@@ -139,7 +145,7 @@ struct RemindersView: View {
     @State private var denied = false
     @State private var flips = 0
 
-    private static let first: [ReminderKind] = [.nudge, .payday, .stillWant, .renewal]
+    private static let first: [ReminderKind] = [.nudge, .payday, .stillWant, .renewal, .billDue]
     private static let more: [ReminderKind] = [.moneyDate, .matchBank, .missingAmount]
 
     private var wide: Bool { router.isWide && !halfPane }
@@ -215,6 +221,8 @@ struct RemindersView: View {
             }
         case .renewal:
             if let L = store.ledger() { await ReminderSync.scheduleRenewals(L) }
+        case .billDue:
+            if let L = store.ledger() { ReminderSync.scheduleBillDue(L) }
         case .nudge, .payday, .stillWant, .missingAmount:
             // The nudge is kept by `LocalReminders.set`; payday, the wait list and automatic
             // logging schedule theirs when they have something to say (`LocalReminders.switched`).

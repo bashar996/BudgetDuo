@@ -233,7 +233,8 @@ enum MoneyAhead {
                 out += charges(L, b, end)
                 continue
             }
-            for m in ms where !(b.paid[m] ?? false) {
+            // Fix 16: a month skipped isn't coming (the next one is).
+            for m in ms where !(b.paid[m] ?? false) && !BillSkip.isSkipped(b, ym: m) {
                 let due = day(m, b.day)
                 if b.sub, let stop = b.stopAfter, due > stop { continue }
                 let late = due < today

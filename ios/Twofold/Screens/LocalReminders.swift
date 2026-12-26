@@ -7,14 +7,16 @@ import UserNotifications
 /// needs it (never at launch), and each reminder has a stable id so re-scheduling replaces it.
 ///
 /// Used by the money date (Date25), Match your bank (Match25), the renewal check (Renew25),
-/// payday (Pay26), the wait list (Wait26), automatic logging (Auto26) and the evening nudge
-/// (Rem26). A reminder whose switch is off on this phone (`isOn`) is never scheduled.
+/// Bill due (fix 17), payday (Pay26), the wait list (Wait26), automatic logging (Auto26) and the
+/// evening nudge (Rem26). A reminder whose switch is off on this phone (`isOn`) is never scheduled.
 ///
 /// The policy (Rem26, `ReminderPlanner` in Model) applies to every caller without changing its
 /// call: `schedule` doesn't add a notification straight away, it keeps the reminder in this
 /// phone's book (UserDefaults) and plans the next 14 days again: at most one reminder a day
 /// (Missing amount aside), nothing in quiet time (10 PM–8 AM unless changed: a reminder then
 /// waits until it ends; the nudge is dropped), and no 9 PM nudge on a day something is logged.
+/// Fix 26: the nudge's usual spend and Type It save straight away (as automatic logging does)
+/// and confirm with a silent notification ("✓ Coffee 18 · Weekly jar", no balance).
 /// Repeating reminders are expanded into dated ones, so the plan is made again whenever
 /// something is scheduled or cancelled, the household's entries change, the app becomes
 /// active, and the day or time zone changes. A one-off that has come is forgotten; one whose
@@ -101,6 +103,12 @@ enum LocalReminders {
 
     /// Whether this phone's book has the reminder (asked for and not yet come).
     static func has(_ id: String) -> Bool { ReminderBook.load().wants[id] != nil }
+
+    /// The reminders in this phone's book whose id starts with `prefix` (fix 17: a feature tidying
+    /// its own).
+    static func ids(prefix: String) -> [String] {
+        ReminderBook.load().wants.keys.filter { (id: String) -> Bool in id.hasPrefix(prefix) }.sorted()
+    }
 
     /// The same notification again at `at` (one of its buttons: "Tonight", "In an Hour",
     /// "Tomorrow", "Next Weekend"…), with its words, link and info unless given. Coming again the
@@ -451,8 +459,9 @@ enum LocalReminders {
     }
 
     /// Every reminder's buttons (Note26All), set together: the nudge's usual spends ("Coffee 18",
-    /// logged without opening the app), Type It (opens Log spending) and Nothing Today; the place
-    /// question's likely jars and Ask Tomorrow; each other kind's own (`ReminderActions`).
+    /// logged without opening the app), Type It (fix 26: typed on the notification, "18 coffee")
+    /// and Nothing Today; the place question's likely jars and Ask Tomorrow; each other kind's own
+    /// (`ReminderActions`).
     private static func registerCategories() {
         let spends: [UsualSpend] = usualSpends()
         categorySpends = spends
@@ -463,8 +472,9 @@ enum LocalReminders {
             actions.append(UNNotificationAction(identifier: "\(usualAction)\(i)", title: s.label, options: [],
                                                 icon: UNNotificationActionIcon(systemImageName: "plus.circle")))
         }
-        actions.append(UNNotificationAction(identifier: typeAction, title: "Type It", options: [.foreground],
-                                            icon: UNNotificationActionIcon(systemImageName: "keyboard")))
+        actions.append(UNTextInputNotificationAction(identifier: typeAction, title: "Type It", options: [],
+                                                     icon: UNNotificationActionIcon(systemImageName: "keyboard"),
+                                                     textInputButtonTitle: "Log", textInputPlaceholder: "18 coffee"))
         actions.append(UNNotificationAction(identifier: nothingAction, title: "Nothing Today", options: [],
                                             icon: UNNotificationActionIcon(systemImageName: "moon")))
         var all: Set<UNNotificationCategory> = []
@@ -474,29 +484,131 @@ enum LocalReminders {
         UNUserNotificationCenter.current().setNotificationCategories(all)
     }
 
-    /// A button on one of our notifications was tapped (handed over by `NotificationLinks`).
-    /// Type It opens Log spending; Nothing Today just closes it; a usual spend is logged for
-    /// today without opening the app (saved straight away if the household is open in memory,
-    /// else the next time it opens).
-    static func perform(action: String) {
+    /// A button on the nudge was tapped (handed over by `NotificationLinks`, which waits for this
+    /// to finish). Nothing Today just closes it. Fix 26:
+    /// - a usual spend is saved for today straight away, as automatic logging does (straight to
+    ///   Firestore, synced when there's a connection), then a silent "✓ Coffee 18 · Weekly jar";
+    ///   when this launch can't write yet (not signed in after a restart) it's kept on this phone
+    ///   and saved once the household opens, and the notification says so;
+    /// - Type It reads what was typed ("18 coffee", `TypedSpend`) with Log spending's place rules
+    ///   (`PlaceMatch`): a known place brings back its jar, person and account and it's saved the
+    ///   same way. Anything else (nothing to read, a new place that needs its jar, no household
+    ///   yet) goes to Log spending, filled in with what could be read: it opens there, and a
+    ///   notification says why (a tap opens it, as a background button can't open the app).
+    static func perform(action: String, text: String? = nil) async {
         if action == typeAction {
-            if let url = URL(string: logLink) { DeepLinks.shared.receive(url) }
+            await logTyped(text)
             return
         }
         guard action.hasPrefix(usualAction), let i = Int(action.dropFirst(usualAction.count)),
               let set = loadUsual(), i >= 0, i < set.spends.count else { return }
         let now = Date()
+        let spend: UsualSpend = set.spends[i]
         let log = QuickLog(id: "quick-\(UUID().uuidString)", household: set.household, day: DateKit.iso(now), at: now,
-                           spend: set.spends[i])
-        var queue: [QuickLog] = loadQueue()
-        queue.append(log)
-        saveQueue(queue)
-        // Logged today: no more nudges today.
+                           spend: spend)
+        markLogged(now)
+        let ctx: AutoLogEngine.Context? = await AutoLogEngine.context()
+        if let ctx, ctx.householdId == set.household, await AutoLogEngine.writeEntry(entry(log), ctx: ctx) {
+            await confirm(spend.saved(jar: UsualSpend.jarName(spend.cat, ctx.household)))
+        } else {
+            var queue: [QuickLog] = loadQueue()
+            queue.append(log)
+            saveQueue(queue)
+            if let store = live { drainQuickLogs(store) }
+            await confirm("✓ \(spend.label) · Logs when Twofold opens")
+        }
+        await replanNow()
+    }
+
+    /// Logged today: no more nudges today.
+    private static func markLogged(_ now: Date) {
         var book = ReminderBook.load()
         book.loggedDay = DateKit.iso(now)
         book.save()
-        if let store = live { drainQuickLogs(store) }
-        replanSoon()
+    }
+
+    /// The entry a one-tap log makes (its own id, so saving it twice can't log twice).
+    private static func entry(_ q: QuickLog) -> Tx {
+        let s: UsualSpend = q.spend
+        let who: Who = Who(rawValue: s.who) ?? .joint
+        return Tx(id: q.id, date: q.day, name: s.name, cat: s.cat, amt: s.amt, who: who, type: .expense,
+                  note: nil, billId: nil, acct: s.acct, to: nil, pot: nil, potDir: nil, createdAt: q.at)
+    }
+
+    /// Type It: "18 coffee" at a known place is saved; anything else opens Log spending.
+    private static func logTyped(_ text: String?) async {
+        let typed: TypedSpend? = TypedSpend.read(text)
+        guard let typed else {
+            await openLog(nil, why: "Couldn’t read “\(String((text ?? "").prefix(40)))”. Tap to log it.")
+            return
+        }
+        guard let ctx = await AutoLogEngine.context() else {
+            await openLog(typed, why: "Tap to finish logging it in Twofold.")
+            return
+        }
+        let h: Household = ctx.household
+        let txs: [Tx] = await AutoLogEngine.recentEntries(ctx: ctx)
+        let jars: Set<String> = Set(Catalog.effective(h).map(\.id))
+        let accts: Set<String> = Set(ctx.accounts.filter { $0.type != .invest }.map(\.id))
+        guard let hit = PlaceMatch.find(typed.name, in: txs, rules: h.autoCats, jars: jars, accounts: accts) else {
+            // A new place: Log spending asks which jar.
+            await openLog(typed, why: "A new place: tap to pick its jar.")
+            return
+        }
+        let last: String = PlaceMatch.lastAccount(txs, me: ctx.who, allowed: accts) ?? ctx.account
+        let start = PlaceChoice(cat: "", who: ctx.who, acct: last)
+        let pick: PlaceChoice = PlaceMatch.apply(hit, to: start, picks: [], me: ctx.who, lastAcct: last)
+        // The place as its latest spend writes it ("coffee" → "Coffee").
+        let key: String = PlaceMatch.key(typed.name)
+        let same: [Tx] = txs.filter { (o: Tx) -> Bool in o.type == .expense && PlaceMatch.key(o.name) == key }
+        let latest: Tx? = same.max { (a: Tx, b: Tx) -> Bool in PlaceMatch.newer(b, a) }
+        let name: String = latest.map { (o: Tx) -> String in o.name.trimmingCharacters(in: .whitespaces) } ?? typed.name
+        let now = Date()
+        let t = Tx(id: "quick-\(UUID().uuidString)", date: DateKit.iso(now), name: name, cat: pick.cat,
+                   amt: typed.amount, who: pick.who, type: .expense, note: nil, billId: nil, acct: pick.acct, to: nil,
+                   pot: nil, potDir: nil, createdAt: now)
+        guard await AutoLogEngine.writeEntry(t, ctx: ctx) else {
+            await openLog(typed, why: "Tap to finish logging it in Twofold.")
+            return
+        }
+        markLogged(now)
+        let spend = UsualSpend(name: name, cat: pick.cat, amt: typed.amount, acct: pick.acct, who: pick.who.rawValue)
+        await confirm(spend.saved(jar: UsualSpend.jarName(pick.cat, h)))
+        await replanNow()
+    }
+
+    /// Log spending, filled in with what was typed: waiting for the next time the app opens (in
+    /// the next 10 minutes), and a notification that opens it.
+    private static func openLog(_ typed: TypedSpend?, why: String) async {
+        let link: String = typed.map { (t: TypedSpend) -> String in
+            filledLogLink(amount: t.amount, name: t.name)
+        } ?? logLink
+        if let url = URL(string: link) { DeepLinks.shared.receive(url) }
+        let title: String = typed.map { (t: TypedSpend) -> String in "\(t.name) \(fmt(t.amount))" } ?? "Not Logged Yet"
+        await confirm(title, body: why, link: link)
+    }
+
+    /// twofold://log?amount=18&name=coffee: Log spending with the amount and place filled in.
+    static func filledLogLink(amount: Double, name: String) -> String {
+        var c = URLComponents()
+        c.scheme = TwofoldLink.scheme
+        c.host = "log"
+        c.queryItems = [URLQueryItem(name: "amount", value: fmt(amount)), URLQueryItem(name: "name", value: name)]
+        return c.url?.absoluteString ?? logLink
+    }
+
+    /// A silent notification straight away (no sound, passive: it doesn't light the screen),
+    /// outside the one-a-day plan. No balance in it.
+    private static func confirm(_ title: String, body: String = "", link: String? = nil) async {
+        let c = UNMutableNotificationContent()
+        c.title = title
+        c.body = body
+        c.sound = nil
+        c.interruptionLevel = .passive
+        c.threadIdentifier = Kind.nudge.rawValue
+        if let link { c.userInfo = ["link": link] }
+        let request = UNNotificationRequest(identifier: "nudge.saved.\(UUID().uuidString)", content: c, trigger: nil)
+        try? await UNUserNotificationCenter.current().add(request)
     }
 
     private static func loadQueue() -> [QuickLog] {
@@ -521,10 +633,8 @@ enum LocalReminders {
         var keep: [QuickLog] = []
         for q in queue {
             if q.household == store.householdId {
-                let s: UsualSpend = q.spend
-                let who: Who = Who(rawValue: s.who) ?? store.me
-                let t = Tx(id: q.id, date: q.day, name: s.name, cat: s.cat, amt: s.amt, who: who, type: .expense,
-                           note: nil, billId: nil, acct: s.acct, to: nil, pot: nil, potDir: nil, createdAt: q.at)
+                var t: Tx = entry(q)
+                if Who(rawValue: q.spend.who) == nil { t.who = store.me }
                 store.save(t)
             } else if Date().timeIntervalSince(q.at) < 2 * 86_400 {
                 keep.append(q)

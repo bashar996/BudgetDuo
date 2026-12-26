@@ -335,6 +335,11 @@ struct Bill: Codable, Identifiable, Equatable {
     /// "yyyy-MM" → what the bill was before "Every month" changed it from that month on, so the
     /// months before still show what they were.
     var amtBefore: [String: Double]?
+
+    // Fix 16 (Skip a month, `BillSkip`): optional, so older documents still read.
+    /// "yyyy-MM" → that month's payment is skipped: neither due, late nor paid. A month paid
+    /// counts as paid whatever this says.
+    var skip: [String: Bool]?
 }
 
 /// A savings pot (`households/{code}/goals/{id}`). Like accounts, what's saved is

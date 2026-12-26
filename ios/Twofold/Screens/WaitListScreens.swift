@@ -207,13 +207,13 @@ struct WaitStripes: View {
 
 // MARK: Reminders
 
-/// "Still want it?" on each item's day at 9:00, on every phone that allows notifications
+/// "Still want it?" on each item's day at 6 PM (fix 26: as Note26All draws it), on every phone that allows notifications
 /// ("reminder.stillWant.<id>", opening twofold://wait/<id>). Items already asking get none (the
 /// page asks); let-go and bought ones lose theirs.
 @MainActor
 enum WaitReminders {
     static let linkPrefix = "twofold://wait/"
-    static let hour = 9
+    static let hour = 18
 
     static func reminderId(_ itemId: String) -> String { "\(LocalReminders.Kind.stillWant.rawValue).\(itemId)" }
 
@@ -241,7 +241,7 @@ enum WaitReminders {
         }
     }
 
-    /// Its day at 9:00.
+    /// Its day at 6 PM.
     static func components(_ iso: String) -> DateComponents {
         let (y, m) = DateKit.parts(String(iso.prefix(7)))
         var when = DateComponents()

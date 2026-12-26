@@ -28,6 +28,9 @@ enum ReminderKind: String, CaseIterable, Codable {
     case matchBank = "reminder.matchBank"
     /// A subscription renews in 7 days (Renew25). On by default.
     case renewal = "reminder.renewal"
+    /// Fix 17: bills due in 2 days, one notification for all of that day's (`BillDueReminder`).
+    /// On by default.
+    case billDue = "reminder.billDue"
     /// The evening nudge to log today's spending (Rem26), 9 PM, skipped once anything is
     /// logged that day. On by default.
     case nudge = "reminder.nudge"
@@ -42,22 +45,24 @@ enum ReminderKind: String, CaseIterable, Codable {
     /// Rem26: what each switch is until this phone changes it.
     var defaultOn: Bool {
         switch self {
-        case .renewal, .nudge, .payday, .stillWant: return true
+        case .renewal, .billDue, .nudge, .payday, .stillWant: return true
         case .moneyDate, .matchBank, .missingAmount: return false
         }
     }
 
     /// Which reminder comes when two want the same day: the lower first. Money that's due
-    /// beats a habit; the evening nudge gives way to everything.
+    /// beats a habit; the evening nudge gives way to everything. A bill due comes after a
+    /// renewal (fix 17).
     var rank: Int {
         switch self {
         case .payday: return 0
         case .renewal: return 1
-        case .moneyDate: return 2
-        case .matchBank: return 3
-        case .stillWant: return 4
-        case .nudge: return 5
-        case .missingAmount: return 6
+        case .billDue: return 2
+        case .moneyDate: return 3
+        case .matchBank: return 4
+        case .stillWant: return 5
+        case .nudge: return 6
+        case .missingAmount: return 7
         }
     }
 
@@ -300,6 +305,145 @@ struct UsualSpend: Codable, Equatable {
 
     /// "Coffee 18" (no currency, as on Note26).
     var label: String { "\(name) \(fmt(amt))" }
+
+    /// Fix 26 (Note26Lock): the silent notification once it's saved, "✓ Coffee 18 · Weekly jar"
+    /// (no balance).
+    func saved(jar: String) -> String { "✓ \(label) · \(jar)" }
+
+    /// The jar a spend goes in, as Budget names it: "Weekly jar" for the weekly categories, else
+    /// the category's own name.
+    static func jarName(_ cat: String, _ h: Household) -> String {
+        let cats: [Category] = Catalog.effective(h)
+        guard let c = cats.first(where: { $0.id == cat }) else { return "Spending" }
+        if c.group == .personal { return "Pocket money" }
+        if c.id != WeekJar.subsCat
+            && Catalog.jar(c.id, group: c.group, variable: c.variable, h) == "wk" {
+            return "Weekly jar"
+        }
+        return c.name
+    }
+}
+
+/// Fix 17 ("Bill due"): two days before bills are due, one notification for all of that day's
+/// (Duo5SplitBills "Remind us 2 days before · For every bill", Bill8* "🔔 2 days before"). No
+/// amounts, as on every notification. Bills only: subscriptions have their renewal check and pay
+/// from their jar. Nothing for a bill already paid, skipped (`BillSkip`) or a paid-off loan's.
+struct BillDueGroup: Equatable {
+    /// The day they're due ("yyyy-MM-dd").
+    var due: String
+    /// The day the reminder comes: two days before.
+    var day: String
+    /// Their names, in date-then-name order.
+    var names: [String]
+    var billIds: [String]
+}
+
+enum BillDueReminder {
+    static let daysBefore = 2
+
+    /// Every group not due yet (after today), from this budget month and the next, soonest
+    /// first. Its reminder's day may already have gone by: one that lost its day to another
+    /// reminder still comes the next free day (`ReminderPlanner`), so it's kept; the page only
+    /// asks for ones still ahead.
+    static func groups(_ L: Ledger) -> [BillDueGroup] {
+        let today: String = L.todayIso
+        var byDue: [String: [(id: String, name: String)]] = [:]
+        var seen: Set<String> = []
+        for p in [L.period, L.period.shifted(1)] {
+            for b in L.bills where !b.sub && !L.billEnded(b) {
+                guard let due = Ledger.billDue(b, p) else { continue }
+                let ym: String = String(due.prefix(7))
+                if b.paid[ym] ?? false { continue }
+                if BillSkip.isSkipped(b, ym: ym) { continue }
+                let key: String = b.id + "|" + due
+                guard !seen.contains(key) else { continue }
+                seen.insert(key)
+                guard due > today else { continue }
+                byDue[due, default: []].append((id: b.id, name: b.name))
+            }
+        }
+        let dues: [String] = byDue.keys.sorted()
+        return dues.map { (due: String) -> BillDueGroup in
+            let list: [(id: String, name: String)] = (byDue[due] ?? []).sorted { (x: (id: String, name: String), y: (id: String, name: String)) -> Bool in
+                x.name == y.name ? x.id < y.id : x.name < y.name
+            }
+            let names: [String] = list.map { $0.name }
+            let ids: [String] = list.map { $0.id }
+            return BillDueGroup(due: due, day: Period.addDays(due, -daysBefore), names: names, billIds: ids)
+        }
+    }
+
+    private static let weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+    /// "Friday".
+    static func weekday(_ iso: String) -> String {
+        let wd: Int = DateKit.cal.component(.weekday, from: DateKit.date(iso)) - 1
+        return weekdayNames[max(0, min(6, wd))]
+    }
+
+    /// In the notifications' title case: "Phone Bills Due Friday", "Rent and Phone Bills Due
+    /// Friday", "3 Bills Due Friday".
+    static func title(_ g: BillDueGroup) -> String {
+        let day: String = weekday(g.due)
+        switch g.names.count {
+        case 0: return "Bills Due \(day)"
+        case 1: return "\(g.names[0]) Due \(day)"
+        case 2: return "\(g.names[0]) and \(g.names[1]) Due \(day)"
+        default: return "\(g.names.count) Bills Due \(day)"
+        }
+    }
+
+    /// "Not paid yet." (it may come a day late, after another reminder had its day) or, for three
+    /// or more, their names: "Rent, Phone bills and School fees."
+    static func body(_ g: BillDueGroup) -> String {
+        guard g.names.count >= 3 else { return "Not paid yet." }
+        let head: String = g.names.dropLast().joined(separator: ", ")
+        return head + " and " + (g.names.last ?? "") + "."
+    }
+}
+
+/// Fix 26: what's typed on the evening nudge's Type It ("18 coffee", "coffee 18", "12.5 karak
+/// house"): an amount and a place, in either order. Nil when there isn't exactly one usable
+/// amount and a place.
+struct TypedSpend: Equatable {
+    var amount: Double
+    var name: String
+
+    static func read(_ text: String?) -> TypedSpend? {
+        let words: [String] = (text ?? "").split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        var amount: Double?
+        var rest: [String] = []
+        for w in words {
+            if let v = number(w) {
+                guard amount == nil else { return nil }
+                amount = v
+            } else if !isCurrency(w) {
+                rest.append(w)
+            }
+        }
+        let name: String = rest.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let a = amount, a >= 0.005, a < 1_000_000, !name.isEmpty else { return nil }
+        return TypedSpend(amount: (a * 100).rounded() / 100, name: String(name.prefix(48)))
+    }
+
+    /// "18", "18.50", "18,5", "1,250" (a thousands comma when three digits follow it).
+    private static func number(_ w: String) -> Double? {
+        var t: String = w
+        for c in ["AED", "aed", "Aed", "د.إ"] where t.hasPrefix(c) { t = String(t.dropFirst(c.count)) }
+        guard !t.isEmpty, t.allSatisfy({ $0.isNumber || $0 == "." || $0 == "," }),
+              t.contains(where: { $0.isNumber }) else { return nil }
+        let parts: [Substring] = t.split(separator: ",", omittingEmptySubsequences: false)
+        if parts.count == 2, parts[1].count != 3, !t.contains(".") {
+            t = String(parts[0]) + "." + String(parts[1])
+        } else {
+            t = t.replacingOccurrences(of: ",", with: "")
+        }
+        return Double(t)
+    }
+
+    private static func isCurrency(_ w: String) -> Bool {
+        ["aed", "dhs", "dh", "dirham", "dirhams", "د.إ"].contains(w.lowercased())
+    }
 }
 
 enum ReminderPlanner {
