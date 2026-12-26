@@ -246,6 +246,7 @@ struct RouteView: View {
         case .importStatement: ImportPage()
         case .accounts: AccountsView()
         case .reports: ReportsView()
+        case .monthJar(let key): MonthJarView(monthKey: key).id(key)
         case .us: UsTwoView()
         case .settle: SettleView()
         case .settings: SettingsView()

@@ -145,6 +145,10 @@ struct Household: Codable, Equatable {
     /// jar?"): `AutoLog.merchantKey` ("KARAK HOUSE") → category id. Kept household-wide, so a
     /// place either of you filed files itself on both phones next time (missing = none yet).
     var autoCats: [String: String]?
+    // MARK: Month in a jar (Month27)
+    /// "Try it": the jar to use fewer times, under the budget month it's for ("yyyy-MM"), saved
+    /// for both of you. Budget shows it as dots on that jar. Missing = nothing picked.
+    var jarTry: [String: JarTry]?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]

@@ -44,6 +44,7 @@ struct TodayView: View {
             // cards 14 apart.
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
+                    monthJarCard(L)
                     setupCards(L)
                     cards(L, folded: false)
                 }
@@ -78,6 +79,7 @@ struct TodayView: View {
                     TodayCover(L: L, width: w, sx: sx, sy: sy, rail: railShown)
                     VStack(alignment: .leading, spacing: 14) {
                         nextBill(L)
+                        monthJarCard(L)
                         setupCards(L)
                         cards(L, folded: true)
                     }
@@ -129,6 +131,22 @@ struct TodayView: View {
     }
 
     // MARK: Cards
+
+    /// Month in a jar (Month27Today): the first 3 days of a budget month, the month that just
+    /// ended, until its page is opened on this phone (`MonthJarSeen`). No notification.
+    @ViewBuilder private func monthJarCard(_ L: Ledger) -> some View {
+        if L.dayIndex <= 3 {
+            let key: String = MonthJarBuilder.lastFinished(household: L.household, today: L.todayIso)
+            if !MonthJarSeen.isOpened(key),
+               let jar = MonthJarBuilder.build(key: key, household: L.household, tx: L.tx, today: L.todayIso) {
+                TodayMonthJarCard(title: jar.title) {
+                    router.open(.monthJar(key))
+                    MonthJarSeen.mark(key)
+                }
+                .rise(0)
+            }
+        }
+    }
 
     /// Invite (partner not joined) and Start here, at the top until they're done.
     @ViewBuilder private func setupCards(_ L: Ledger) -> some View {
@@ -433,6 +451,100 @@ private enum TodayPastel {
     static func color(_ key: String) -> Color {
         let h = key.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
         return Color(hex: hex[h % hex.count])
+    }
+}
+
+/// Month27Today's card: a small full jar (62 × 78), "December in a jar" (19/600) over "The lid
+/// is on" (14, soft), the chevron; 14 × 18 inside.
+private struct TodayMonthJarCard: View {
+    var title: String
+    var open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 16) {
+                TodayJarIcon()
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.geist(19, .semibold)).tracking(em: -0.015, size: 19)
+                        .foregroundStyle(Tok.text)
+                        .lineLimit(2).minimumScaleFactor(0.8)
+                    Text("The lid is on").font(.geist(14)).foregroundStyle(Tok.text.opacity(0.72))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                LineGlyph(name: "chevron.right", size: 18, weight: 2.2)
+                    .foregroundStyle(Tok.text).opacity(0.7)
+            }
+            .padding(.vertical, 14).padding(.horizontal, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background { GlassCardBackground() }
+            .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title) is ready. The lid is on")
+        .accessibilityHint("Opens the month in a jar")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// The card's jar (the board's 62 × 78 drawing): the lilac lid, the glass, and the sand to the
+/// top: bills at the bottom, then the six tones in wavy bands.
+private struct TodayJarIcon: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let edge: Color = scheme == .light ? Color(hex: 0x6E7C75) : Color(hex: 0xDDE8E3)
+        Canvas { ctx, size in
+            let k: CGFloat = min(size.width / 62, size.height / 78)
+            ctx.scaleBy(x: k, y: k)
+            let glass: Path = TodayJarIcon.glass()
+            var inside = ctx
+            inside.clip(to: glass)
+            inside.fill(Path(CGRect(x: 0, y: 22, width: 62, height: 56)), with: .color(MonthJarInk.sand(5)))
+            // (top of the band, the wave's lift, the tone): the board's five bands over the cream.
+            let bands: [(CGFloat, CGFloat, Int)] = [(27, -4, 4), (32, 4, 3), (37, -4, 2), (42, 4, 1), (47, -4, 0)]
+            for b in bands {
+                inside.fill(TodayJarIcon.band(top: b.0, lift: b.1), with: .color(MonthJarInk.sand(b.2)))
+            }
+            inside.fill(TodayJarIcon.band(top: 58, lift: 3), with: .color(MonthJarInk.bills))
+            ctx.stroke(glass, with: .color(edge), lineWidth: 2)
+            var shine = Path()
+            shine.move(to: CGPoint(x: 10, y: 28))
+            shine.addLine(to: CGPoint(x: 10, y: 58))
+            ctx.stroke(shine, with: .color(Color.white.opacity(0.7)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            let lid = Path(roundedRect: CGRect(x: 9, y: 4, width: 44, height: 13), cornerRadius: 5)
+            ctx.fill(lid, with: .color(Color(hex: 0xC9A8F7)))
+        }
+        .frame(width: 62, height: 78)
+        .accessibilityHidden(true)
+    }
+
+    /// "M14 16H48A10 10 0 0 1 58 26V60A14 14 0 0 1 44 74H18A14 14 0 0 1 4 60V26A10 10 0 0 1 14 16Z"
+    static func glass() -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 14, y: 16))
+        p.addLine(to: CGPoint(x: 48, y: 16))
+        p.addArc(tangent1End: CGPoint(x: 58, y: 16), tangent2End: CGPoint(x: 58, y: 26), radius: 10)
+        p.addLine(to: CGPoint(x: 58, y: 60))
+        p.addArc(tangent1End: CGPoint(x: 58, y: 74), tangent2End: CGPoint(x: 44, y: 74), radius: 14)
+        p.addLine(to: CGPoint(x: 18, y: 74))
+        p.addArc(tangent1End: CGPoint(x: 4, y: 74), tangent2End: CGPoint(x: 4, y: 60), radius: 14)
+        p.addLine(to: CGPoint(x: 4, y: 26))
+        p.addArc(tangent1End: CGPoint(x: 4, y: 16), tangent2End: CGPoint(x: 14, y: 16), radius: 10)
+        p.closeSubpath()
+        return p
+    }
+
+    /// "M0 top q15 lift 31 0 t31 0 V78 H0 Z": a wavy top down to the bottom.
+    static func band(top: CGFloat, lift: CGFloat) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: 0, y: top))
+        p.addQuadCurve(to: CGPoint(x: 31, y: top), control: CGPoint(x: 15, y: top + lift))
+        p.addQuadCurve(to: CGPoint(x: 62, y: top), control: CGPoint(x: 47, y: top - lift))
+        p.addLine(to: CGPoint(x: 62, y: 78))
+        p.addLine(to: CGPoint(x: 0, y: 78))
+        p.closeSubpath()
+        return p
     }
 }
 
