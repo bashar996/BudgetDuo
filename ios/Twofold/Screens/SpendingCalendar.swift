@@ -9,9 +9,10 @@ import SwiftUI
 // tile carries its amount so colour is never the only signal; the average by weekday as seven
 // bars (🔥 on the highest); the Quiet → Heavy key.
 // Beside it (open Duo) or under it (folded, upright): Weekends — the Saturday and Sunday average
-// against the weekday one as two blobs and "2.6×" — and the three hottest days. Tapping a day
-// (on the grid or in Hottest days) shows that day instead: its total as a big tile and its
-// entries (tap one to edit it); ✕ or tapping the day again goes back.
+// against the weekday one as two blobs and "2.6×" — and the three hottest days. Above the grid
+// (Fix28, `CalendarDayStrip`): the tapped day (today until one is tapped; a day in Hottest days
+// too), its entries as buttons, each opening on its own page in Activity
+// (`Route.activityItem`, Back returns here).
 // Open Duo: the calendar pane ends on the hinge, the other pane runs to the rail, each scrolls
 // on its own; folded and upright: one column. Upright shows Back beside the title (open and
 // folded use the rail's). Reduce Motion: no breathing blob, quick fades only.
@@ -225,7 +226,7 @@ struct HeatCell: View {
                 .zIndex(picked ? 3 : (HeatLook.level(amount) == 5 ? 1 : 0))
                 .accessibilityLabel(aria)
                 .accessibilityAddTraits(picked ? .isSelected : [])
-                .accessibilityHint(picked ? "Shows the summary again" : "Shows what was spent that day")
+                .accessibilityHint(picked ? "Shown above the calendar" : "Shows what was spent that day above the calendar")
         }
     }
 
@@ -240,8 +241,8 @@ struct HeatCell: View {
         }
         .overlay(alignment: .top) {
             if let mark {
-                Text(mark).font(HeatLook.fixed(10)).foregroundStyle(Tok.cap)
-                    .offset(y: -6)
+                Text(mark).font(HeatLook.fixed(12)).foregroundStyle(Tok.cap)
+                    .offset(y: -7)
                     .accessibilityHidden(true)
             }
         }
@@ -426,8 +427,10 @@ struct SpendingCalendarView: View {
     @Environment(\.railShown) private var railShown
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var range: HeatRange = .fiveWeeks
-    /// The day picked ("yyyy-MM-dd"): its spending shows in place of the summary.
+    /// The day picked ("yyyy-MM-dd"): shown above the grid (nil: today, or the window's last day).
     @State private var day: String?
+    /// Folded and upright: a day picked in Hottest days (below the grid) scrolls up to it.
+    @State private var jump = 0
 
     private var wide: Bool { router.isWide && !halfPane }
     private var tight: Bool { railShown || halfPane }
@@ -499,7 +502,7 @@ struct SpendingCalendarView: View {
                 .scrollIndicators(.hidden)
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel(day == nil ? "Summary" : "The day")
+                .accessibilityLabel("Summary")
             }
         }
     }
@@ -507,19 +510,30 @@ struct SpendingCalendarView: View {
     /// Heat25Fold (16 left, 8 before the rail) and Heat25Up / ordinary iPhones (18 each side,
     /// the bottom bar under it): one column.
     private func narrowBody(_ L: Ledger, _ w: Window) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                calendarColumn(L, w)
-                details(L, w)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    calendarColumn(L, w)
+                    details(L, w)
+                }
+                .padding(.top, 18)
+                .padding(.leading, tight ? 16 : 18)
+                .padding(.trailing, tight ? 8 : 18)
+                .padding(.bottom, (tight ? 24 : 20) + barInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.top, 18)
-            .padding(.leading, tight ? 16 : 18)
-            .padding(.trailing, tight ? 8 : 18)
-            .padding(.bottom, (tight ? 24 : 20) + barInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .scrollIndicators(.hidden)
+            .onChange(of: jump) { _, _ in
+                if reduce {
+                    proxy.scrollTo(SpendingCalendarView.dayId, anchor: .top)
+                } else {
+                    withAnimation(Motion.spring) { proxy.scrollTo(SpendingCalendarView.dayId, anchor: .top) }
+                }
+            }
         }
-        .scrollIndicators(.hidden)
     }
+
+    private static let dayId = "spend-day"
 
     private func calendarColumn(_ L: Ledger, _ w: Window) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -527,8 +541,47 @@ struct SpendingCalendarView: View {
             SpendSwitch(picked: 1) { i in
                 if i == 0 { toBills() }
             }
+            dayStrip(L, w)
+                .id(SpendingCalendarView.dayId)
             calendarCard(L, w).rise(0)
         }
+    }
+
+    // MARK: The tapped day
+
+    /// The day above the grid: the one picked, else today when it's in the window, else the
+    /// window's last day.
+    private func shownDay(_ L: Ledger, _ w: Window) -> String {
+        if let day { return day }
+        if w.days.contains(L.todayIso) { return L.todayIso }
+        return w.days.last(where: { $0 <= L.todayIso }) ?? L.todayIso
+    }
+
+    /// Fix28 ".dstp": the weekday and date, then that day's entries as buttons, each opening on
+    /// its own page in Activity; "Nothing spent from the jars" when there are none.
+    private func dayStrip(_ L: Ledger, _ w: Window) -> some View {
+        let iso: String = shownDay(L, w)
+        let list: [Tx] = SpendHeat.entries(on: iso, L.tx)
+        let items: [CalendarDayStrip.Item] = list.map { stripItem($0, L) }
+        let d: Int = Int(iso.suffix(2)) ?? 1
+        let total: Double = w.totals[iso] ?? 0
+        var aria: String = "\(HeatLook.weekdayName(iso)), \(HeatLook.longDate(iso))"
+        if iso == L.todayIso { aria += ", today" }
+        aria += total < 0.005 ? ", nothing spent" : ", \(L.money.f(total)) spent"
+        let month: String = Period.key(iso, start: L.cycleStart)
+        return CalendarDayStrip(weekday: DateKit.weekdays[SpendHeat.weekday(iso)], day: d, aria: aria, items: items,
+                                empty: "Nothing spent from the jars") { id in
+            withAnimation(Motion.pick(reduce)) {
+                router.open(.activityItem(account: nil, month: month, tx: id))
+            }
+        }
+    }
+
+    private func stripItem(_ t: Tx, _ L: Ledger) -> CalendarDayStrip.Item {
+        let who: String = L.name(t.who)
+        let aria: String = "\(t.name), \(L.categoryName(t.cat)), \(who), \(L.money.f(t.amt))"
+        return CalendarDayStrip.Item(id: t.id, emoji: Catalog.emoji(t.cat), name: t.name, amount: L.money.num(t.amt),
+                                     aria: aria, hint: "Opens it in Activity")
     }
 
     /// "Bills" (where Back goes) over "Spending calendar"; upright, Back first.
@@ -575,14 +628,13 @@ struct SpendingCalendarView: View {
         }
     }
 
-    private func pick(_ iso: String, _ L: Ledger, _ w: Window) {
-        let closing: Bool = day == iso
-        withAnimation(Motion.pick(reduce, Motion.quick)) { day = closing ? nil : iso }
-        guard !closing else { return }
+    /// A day: shown above the grid. From Hottest days (`jump`), folded and upright scroll up to it.
+    private func pick(_ iso: String, _ L: Ledger, _ w: Window, jump: Bool = false) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) { day = iso }
+        if jump && !wide { self.jump += 1 }
         let amt: Double = w.totals[iso] ?? 0
         let n: Int = SpendHeat.entries(on: iso, L.tx).count
-        let where_: String = wide ? "on the right" : "below"
-        let what: String = n == 0 ? "nothing spent" : "\(L.money.f(amt)), \(n) \(n == 1 ? "entry" : "entries") \(where_)"
+        let what: String = n == 0 ? "nothing spent" : "\(L.money.f(amt)), \(n) \(n == 1 ? "entry" : "entries") above the calendar"
         AccessibilityNotification.Announcement("\(HeatLook.weekdayName(iso)) \(HeatLook.longDate(iso)), \(what)").post()
     }
 
@@ -607,7 +659,7 @@ struct SpendingCalendarView: View {
                 rangeChips(L)
             }
             .padding(.bottom, 9)
-            HeatGrid(days: w.days, totals: w.totals, todayIso: L.todayIso, picked: day, posture: posture,
+            HeatGrid(days: w.days, totals: w.totals, todayIso: L.todayIso, picked: shownDay(L, w), posture: posture,
                      money: L.money) { iso in pick(iso, L, w) }
             HeatWeekBars(byWeekday: w.summary.byWeekday, money: L.money)
             HeatLegend()
@@ -646,10 +698,7 @@ struct SpendingCalendarView: View {
 
     @ViewBuilder
     private func details(_ L: Ledger, _ w: Window) -> some View {
-        if let d = day {
-            dayCard(d, w.totals[d] ?? 0, L).rise(1)
-            entriesCard(d, L).rise(2)
-        } else if w.summary.total < 0.005 {
+        if w.summary.total < 0.005 {
             emptyCard.rise(1)
         } else {
             weekendsCard(w.summary, L).rise(1)
@@ -713,7 +762,7 @@ struct SpendingCalendarView: View {
     private func hotRow(_ d: SpendHeat.Day, _ L: Ledger, _ w: Window) -> some View {
         let l: Int = HeatLook.level(d.amount)
         let icons: String = SpendHeat.entries(on: d.iso, L.tx).prefix(3).map { Catalog.emoji($0.cat) }.joined()
-        return Button { pick(d.iso, L, w) } label: {
+        return Button { pick(d.iso, L, w, jump: true) } label: {
             HStack(spacing: 12) {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(HeatLook.fill(l))
@@ -740,108 +789,7 @@ struct SpendingCalendarView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(HeatLook.weekdayName(d.iso)) \(HeatLook.monthDay(d.iso)), \(L.money.f(d.amount))")
         .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Opens the day")
-    }
-
-    // MARK: The day (Heat25DuoDay)
-
-    /// "Friday" (20pt) over "December 11", ✕ on the right; the day's total as a 132pt tile.
-    private func dayCard(_ iso: String, _ amount: Double, _ L: Ledger) -> some View {
-        let l: Int = HeatLook.level(amount)
-        let none: Bool = amount < 0.005
-        let spoken: String = none ? "Nothing spent from the jars" : "\(L.money.f(amount)) spent, \(SpendHeat.levelName(l))"
-        return VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(HeatLook.weekdayName(iso)).font(.geist(20, .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Text(HeatLook.longDate(iso)).font(.geist(13)).foregroundStyle(Tok.sub)
-                }
-                .accessibilityElement(children: .combine)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                RoundButton(icon: "xmark", label: "Close this day", size: 44) {
-                    withAnimation(Motion.pick(reduce, Motion.quick)) { day = nil }
-                }
-                .accessibilityHint("Shows the weekends and the hottest days again")
-            }
-            .padding(.bottom, 8)
-            dayTile(amount, none: none, L)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spoken)
-        }
-        .glassCard(vertical: 18, horizontal: 16)
-    }
-
-    private func dayTile(_ amount: Double, none: Bool, _ L: Ledger) -> some View {
-        let l: Int = HeatLook.level(amount)
-        let shape = RoundedRectangle(cornerRadius: 36, style: .continuous)
-        return ZStack {
-            if none {
-                shape.fill(HeatLook.cell).overlay(shape.strokeBorder(HeatLook.cellLine, lineWidth: 1))
-                Text("0").font(.geist(36, .semibold)).foregroundStyle(Tok.sub)
-            } else {
-                shape.fill(HeatLook.fill(l))
-                    .overlay(shape.strokeBorder(LinearGradient(colors: [HeatLook.shine, HeatLook.clear],
-                                                               startPoint: .top, endPoint: .center), lineWidth: 1))
-                    .shadow(color: l == 5 ? HeatLook.glow : HeatLook.clear, radius: l == 5 ? 22 : 0)
-                Text(HeatLook.short(amount, L.money)).font(.geist(36, .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(HeatLook.ink(l))
-                    .lineLimit(1).minimumScaleFactor(0.5)
-                    .padding(.horizontal, 10)
-            }
-        }
-        .frame(width: 132, height: 132)
-        .padding(.top, 4)
-        .frame(maxWidth: .infinity)
-    }
-
-    /// The day's entries (".er": 42pt tile, name over who, the amount on the right), each opening
-    /// the entry to edit.
-    private func entriesCard(_ iso: String, _ L: Ledger) -> some View {
-        let list: [Tx] = SpendHeat.entries(on: iso, L.tx)
-        return VStack(alignment: .leading, spacing: 0) {
-            if list.isEmpty {
-                Text("Nothing was spent from the jars this day.")
-                    .font(.geist(14)).foregroundStyle(Tok.sub)
-                    .frame(minHeight: 56, alignment: .leading)
-            } else {
-                ForEach(Array(list.enumerated()), id: \.element.id) { k, t in
-                    if k > 0 {
-                        Rectangle().fill(HeatLook.cellLine).frame(height: 1).accessibilityHidden(true)
-                    }
-                    entryRow(t, L)
-                }
-            }
-        }
-        .glassCard(vertical: 4, horizontal: 16)
-    }
-
-    private func entryRow(_ t: Tx, _ L: Ledger) -> some View {
-        let who: String = L.name(t.who)
-        return Button { router.edit(t) } label: {
-            HStack(spacing: 12) {
-                Text(Catalog.emoji(t.cat)).font(.system(size: 21))
-                    .frame(width: 42, height: 42)
-                    .background {
-                        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(HeatLook.cell)
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(HeatLook.cellLine, lineWidth: 1))
-                    }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(t.name).font(.geist(15, .medium)).lineLimit(1)
-                    Text(who).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Text(L.money.num(t.amt)).font(.geist(17, .semibold)).monospacedDigit()
-            }
-            .frame(minHeight: 56)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.press)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(t.name), \(L.categoryName(t.cat)), \(who), \(L.money.f(t.amt))")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Opens the entry to edit")
+        .accessibilityHint("Shows the day above the calendar")
     }
 }
 

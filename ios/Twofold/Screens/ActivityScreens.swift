@@ -70,7 +70,7 @@ struct ActivityView: View {
             let picked: Tx? = sel.flatMap { id in L.tx.first { $0.id == id } }
             Group {
                 if onItemPage {
-                    ItemPage(cap: "Activity", title: itemTitle(picked), spacing: 12) {
+                    ItemPage(cap: backCap, title: itemTitle(picked), spacing: 12) {
                         if item == nil {
                             overviewDetail(L, p, inMonth)
                         } else if let t = picked {
@@ -97,6 +97,13 @@ struct ActivityView: View {
                 if !exists, let r = itemRoute, router.path.last == r { router.back() }
             }
         }
+    }
+
+    /// The item page's caption: the page Back returns to ("Activity", or "Spending calendar"
+    /// when an entry was opened from the day above that calendar).
+    private var backCap: String {
+        guard let r = itemRoute else { return "Activity" }
+        return router.titleUnder(r, or: "Activity")
     }
 
     /// The item page's title: the entry's name, or "Overview" for the month.
