@@ -372,7 +372,7 @@ struct BillsView: View {
         var aria: String = dayAria(iso, L)
         if !counted.isEmpty { aria += ", " + L.money.f(sum) + " going out" }
         return CalendarDayStrip(weekday: weekday, day: d, aria: aria, items: items,
-                                empty: "Nothing due", note: note, total: total) { id in
+                                empty: "Nothing due", note: note, total: total, iso: iso) { id in
             openCharge(id)
         }
     }
