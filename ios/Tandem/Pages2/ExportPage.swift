@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 // More › Export for planning, on the Mac (the iPhone's ExportScreens, Exp9Duo and Exp9DuoPaper).
 //
 // One Markdown file, `twofold-plan-YYYY-MM-DD.md`, with the parts you pick (Debts, Budget,
-// Bills, Subscriptions, Planned buys), an optional question for Claude at the top and,
+// Bills, Subscriptions, Savings pots, Planned buys), an optional question for Claude at the top and,
 // optionally, the last three months of spending. It leaves the Mac as a real file: through the
 // system Share button (`ShareLink` with a `Transferable` file) or Save… (the standard save panel,
 // ⌘S). File › Export for Planning… (⇧⌘E) opens this page.
@@ -25,8 +25,13 @@ import UniformTypeIdentifiers
 //   with the Subscriptions jar between them; its spending is what has gone this month
 //   (`MacSubPlan.jarMonth`).
 // - Bills: `MacBlend.checklistBills` (no subscriptions, no loan bills) plus the Debt payments
-//   line where its date falls, as Budget's checklist.
+//   line where its date falls, as Budget's checklist. Then each bill category with a limit or
+//   spending and no Bill this month (`ExportLists.billCategories`, shared with the iPhone):
+//   Amount is its limit, or what's been spent when that's more, and Paid says what's been spent.
+//   A category with a Bill is counted once, by its Bill.
 // - Subscriptions: `MacSubPlan.rows` and `MacSubPlan.monthlyTotal`; paused ones in the foot.
+// - Savings pots: `ExportLists.pots` (shared with the iPhone): each pot's saved so far, target,
+//   a month and due date. Their monthly total is the "savings" in the Planned buys foot.
 // - Planned buys: `MacBuys.sorted` and `MacBuys.perMonth` (as Plan ahead).
 // - Last 3 months: the three budget months before this one: what the jars' categories spent,
 //   today's jar limits, and the category that spent most.
@@ -37,9 +42,9 @@ import UniformTypeIdentifiers
 
 // MARK: - Parts
 
-/// The five parts the file can hold, in the file's order.
+/// The six parts the file can hold, in the file's order.
 private enum MacExportPart: String, CaseIterable, Identifiable {
-    case debts, budget, bills, subs, buys
+    case debts, budget, bills, subs, pots, buys
 
     var id: String { rawValue }
 
@@ -49,6 +54,7 @@ private enum MacExportPart: String, CaseIterable, Identifiable {
         case .budget: return "🫙"
         case .bills: return "📅"
         case .subs: return "🔁"
+        case .pots: return "🐷"
         case .buys: return "🛍️"
         }
     }
@@ -59,6 +65,7 @@ private enum MacExportPart: String, CaseIterable, Identifiable {
         case .budget: return "Budget"
         case .bills: return "Bills"
         case .subs: return "Subscriptions"
+        case .pots: return "Savings pots"
         case .buys: return "Planned buys"
         }
     }
@@ -70,6 +77,7 @@ private enum MacExportPart: String, CaseIterable, Identifiable {
         case .budget: return Color(hex: 0xD8F59A)
         case .bills: return Color(hex: 0xCDB0FF)
         case .subs: return Color(hex: 0x8FE3F0)
+        case .pots: return Color.dyn(0xFFC29A, 0xA4501A)
         case .buys: return Color.dyn(0xF3E56B, 0x7A5F00)
         }
     }
@@ -81,6 +89,7 @@ private enum MacExportPart: String, CaseIterable, Identifiable {
         case .budget: return 0.70
         case .bills: return 0.78
         case .subs: return 0.62
+        case .pots: return 0.58
         case .buys: return 0.54
         }
     }
@@ -245,6 +254,8 @@ private struct MacExportBillLine {
     let varies: Bool
     /// The Debt payments line.
     let isDebt: Bool
+    /// A bill category with no Bill (`ExportLists.BillCategory`): what's been spent in it.
+    var catSpent: Double? = nil
 }
 
 private enum MacExportCalc {
@@ -311,8 +322,9 @@ private enum MacExportCalc {
     }
 
     /// Budget's checklist: this budget month's bills (no subscriptions, no loan bills), with the
-    /// Debt payments line where its date falls.
-    static func billLines(_ L: Ledger) -> [MacExportBillLine] {
+    /// Debt payments line where its date falls, then each bill category with a limit or spending
+    /// and no Bill this month (`inJars`: the Budget jars' categories, which are counted there).
+    static func billLines(_ L: Ledger, inJars: Set<String>) -> [MacExportBillLine] {
         let bills: [MacBudBill] = MacBlend.checklistBills(L)
         var lines: [MacExportBillLine] = bills.map { (b: MacBudBill) -> MacExportBillLine in
             MacExportBillLine(name: b.row.bill.name, due: b.row.due, amount: b.amount, paid: b.row.isPaid,
@@ -323,6 +335,11 @@ private enum MacExportCalc {
             if let due = d.due, let i = lines.firstIndex(where: { ($0.due ?? "") > due }) { at = i }
             lines.insert(d, at: at)
         }
+        let debtLine: Bool = lines.contains { $0.isDebt }
+        for c in ExportLists.billCategories(L, inJars: inJars, debtLine: debtLine) {
+            lines.append(MacExportBillLine(name: c.name, due: nil, amount: c.amount, paid: false, varies: false,
+                                           isDebt: false, catSpent: c.spent))
+        }
         return lines
     }
 
@@ -332,15 +349,22 @@ private enum MacExportCalc {
         let rows: [[String]] = lines.map { (b: MacExportBillLine) -> [String] in
             let name: String = b.isDebt ? b.name : s.clean(b.name, or: "Bill")
             let day: String = b.due.map { MacExportText.day($0) } ?? "—"
-            return [name, day, m.num(b.amount), b.paid ? "yes" : "no"]
+            let paid: String = b.catSpent.map { "spent " + m.num($0) } ?? (b.paid ? "yes" : "no")
+            return [name, day, m.num(b.amount), paid]
         }
-        let foot: String
+        var foot: String
         if lines.isEmpty {
             foot = "No bills set up yet."
         } else if lines.contains(where: { $0.varies }) {
             foot = "Bills are separate from the budget and change a little each month."
         } else {
             foot = "Bills are separate from the budget."
+        }
+        let catLines: [MacExportBillLine] = lines.filter { $0.catSpent != nil }
+        let cats: [String] = catLines.map { (b: MacExportBillLine) -> String in s.clean(b.name, or: "A category") }
+        if !cats.isEmpty {
+            let verb: String = cats.count == 1 ? " has" : " have"
+            foot += " " + MacExportText.list(cats) + verb + " no bill set up, so the amount is the budget limit (or what's been spent, if more)."
         }
         let table = MacExportTable(cols: ["Bill", "Day", "Amount", "Paid"], right: [1, 2], rows: rows)
         let summary: String = "\(lines.count) · " + m.f(total)
@@ -429,6 +453,34 @@ private enum MacExportCalc {
         return MacExportSection(part: .subs, summary: summary, table: table, foot: foot)
     }
 
+    // Savings pots
+
+    /// "Mar 2027" for a pot's due date ("yyyy-MM-dd" or "yyyy-MM"), else "—".
+    static func potBy(_ due: String?) -> String {
+        guard let d = due, d.count >= 7 else { return "—" }
+        return DateKit.monthLabel(String(d.prefix(7)), short: true)
+    }
+
+    static func pots(_ L: Ledger, _ s: MacExportScrub) -> MacExportSection {
+        let m = L.money
+        let list: [ExportLists.Pot] = ExportLists.pots(L)
+        let monthly: Double = list.reduce(0) { $0 + $1.monthly }
+        let saved: Double = list.reduce(0) { $0 + $1.saved }
+        let rows: [[String]] = list.map { (p: ExportLists.Pot) -> [String] in
+            let target: String = p.target > 0 ? m.num(p.target) : "—"
+            return [s.clean(p.name, or: "Pot"), m.num(p.saved), target, m.num(p.monthly), potBy(p.due)]
+        }
+        let foot: String
+        if list.isEmpty {
+            foot = "No savings pots yet."
+        } else {
+            foot = m.f(monthly) + " a month goes into savings pots, " + m.f(saved) + " saved so far."
+        }
+        let table = MacExportTable(cols: ["Pot", "Saved", "Target", "A month", "By"], right: [1, 2, 3], rows: rows)
+        let summary: String = "\(list.count) · " + m.f(monthly) + " a month"
+        return MacExportSection(part: .pots, summary: summary, table: table, foot: foot)
+    }
+
     // Planned buys
 
     /// "Jan" within the next 12 months, else "Mar 2028".
@@ -490,7 +542,7 @@ private enum MacExportCalc {
 
 /// Everything the page and the file show, worked out once from the Ledger.
 private struct MacExportData {
-    /// The five parts, in the file's order.
+    /// The six parts, in the file's order.
     let sections: [MacExportSection]
     let history: MacExportTable
     /// What the jars can spend this month together (the ask's "AED 7,000 budget").
@@ -514,15 +566,16 @@ private struct MacExportData {
         let budgetTotal: Double = jarSet.jars.reduce(0) { $0 + $1.avail }
         let limitTotal: Double = jarSet.jars.reduce(0) { $0 + $1.limit }
         let day: String = MacExportText.monthDay(L.todayIso)
-        let lines: [MacExportBillLine] = MacExportCalc.billLines(L)
+        let lines: [MacExportBillLine] = MacExportCalc.billLines(L, inJars: jarSet.cats)
         let billsTotal: Double = lines.reduce(0) { $0 + $1.amount }
         let debtBill: Double? = lines.first(where: { $0.isDebt })?.amount
         let debts = MacExportCalc.debts(L, s, bill: debtBill)
         let budget = MacExportCalc.budget(L, s, jarSet.jars, day: day)
         let bills = MacExportCalc.bills(L, s, lines)
         let subs = MacExportCalc.subs(L, s)
+        let pots = MacExportCalc.pots(L, s)
         let buys = MacExportCalc.buys(L, s, bills: billsTotal, budget: budgetTotal)
-        sections = [debts, budget, bills, subs, buys]
+        sections = [debts, budget, bills, subs, pots, buys]
         history = MacExportCalc.history(L, s, cats: jarSet.cats, limit: limitTotal)
         self.budgetTotal = budgetTotal
         money = L.money
@@ -605,7 +658,7 @@ private struct MacExportBuild {
         return out
     }
 
-    /// "File twofold-plan-2026-12-12.md: Debts, Budget, Bills, Subscriptions and Planned buys. 5 parts · 2.2 KB"
+    /// "File twofold-plan-2026-12-12.md: Debts, Budget, Bills, Subscriptions, Savings pots and Planned buys. 6 parts · 2.6 KB"
     var aria: String {
         if none { return "File " + data.fileName + ", empty. Pick at least one part" }
         var names: [String] = on.map { $0.part.name }
@@ -849,7 +902,7 @@ struct MacExportPage: View {
         .accessibilityHint(hint)
     }
 
-    /// The five parts and the note, in rows of `columns` (10 apart; rows 22 apart, as the
+    /// The six parts and the note, in rows of `columns` (10 apart; rows 22 apart, as the
     /// board's 10pt gap plus each card's 12pt margin), 12 below.
     private func tiles(_ B: MacExportBuild, columns: Int) -> some View {
         let items: [MacExportTileItem] = B.data.sections.map { MacExportTileItem.part($0) } + [MacExportTileItem.never]
@@ -1134,11 +1187,14 @@ private struct MacExportDocGlyph: View {
                                            topTrailingRadius: 16, style: .circular)
         ZStack(alignment: .topLeading) {
             LinearGradient(colors: [MacExportTok.docTop, MacExportTok.docBottom], startPoint: .top, endPoint: .bottom)
-            VStack(alignment: .leading, spacing: 4) {
+            // Up to five stripes 5pt tall, 4 apart; more (six parts and the history) a little
+            // tighter, so all of them fit on the 64pt page.
+            let tight: Bool = stripes.count > 5
+            VStack(alignment: .leading, spacing: tight ? 2.5 : 4) {
                 ForEach(stripes) { s in
                     RoundedRectangle(cornerRadius: 2.5, style: .circular)
                         .fill(s.color)
-                        .frame(width: 36 * s.width, height: 5)
+                        .frame(width: 36 * s.width, height: tight ? 4 : 5)
                 }
             }
             .padding(.top, 16).padding(.leading, 7)
