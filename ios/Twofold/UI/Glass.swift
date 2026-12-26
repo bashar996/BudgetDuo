@@ -1579,7 +1579,36 @@ struct Tag: View {
 struct SearchField: View {
     @Binding var text: String
     var prompt = "Search"
+    /// Fix28Find's search (".sf", Activity): 52pt, a 1.5pt mint edge, the coloured 🔎, 16pt
+    /// medium text and a 44pt ✕. Off: the plain 44pt field the other lists use.
+    var prominent = false
     var body: some View {
+        if prominent { big } else { plain }
+    }
+
+    private var big: some View {
+        HStack(spacing: 8) {
+            Text("🔎").font(.system(size: 16)).accessibilityHidden(true)
+            TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Tok.placeholder))
+                .font(.geist(16, .medium)).foregroundStyle(Tok.text)
+                .autocorrectionDisabled()
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Text("✕").font(.system(size: 17)).foregroundStyle(Tok.sub)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.leading, 16).padding(.trailing, 4)
+        .frame(minHeight: 52)
+        .background(Capsule().fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06))
+            .overlay(Capsule().strokeBorder(Tok.cap, lineWidth: 1.5)))
+        .contentShape(Capsule())
+    }
+
+    private var plain: some View {
         HStack(spacing: 10) {
             LineGlyph(name: "magnifyingglass", size: 16, weight: 2.4).foregroundStyle(Tok.sub)
             TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Tok.placeholder))

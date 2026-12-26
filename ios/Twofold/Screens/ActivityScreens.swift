@@ -9,17 +9,18 @@ import UniformTypeIdentifiers
 /// Up5Split; Fix28Find). The list: Filter at the right of the title; ‹ December › beside the
 /// search (it changes the month); the month bars of one year (swipe sideways for another year;
 /// the shown month lights up, and tapping a bar opens that month); "86 in December" and what
-/// they spent; then a glass card per entry under each day ("Today −AED 371"), and + Add an entry.
+/// they spent; then one glass card per day under its heading ("Today −AED 371"), a 62pt row per
+/// entry with a hairline between, and + Add an entry.
 /// With a search it looks at place, note, jar and amount in every month (`ActivitySearch`): the
 /// month stepper steps aside, the months with a match light up, the line reads "3 found, all
-/// months" with their total, and the matches follow newest first, each with its date. The
-/// details: for the month (Filter opens it), what was spent, who to show (All, each of you,
-/// Joint), the filters (category, account and amount, each a menu on its chip), the biggest
-/// entries, Import a statement and Export CSV; for an entry, what it was, who, the account, the
-/// category, whether it's shared, the same place before, then Edit, Make it Joint ("Paid
-/// together, nothing owed": a Joint entry is left out of settling up) and Delete. An entry card
-/// can also be touched and held for Edit and Delete (with Undo). Opened for one account
-/// (Accounts), it starts filtered to that account. Open Duo: list left, details right (the month
+/// months" with their total, and the matches follow newest first in one card, each with its
+/// date. The details: for the month (Filter opens it), what was spent, who to show (All, each
+/// of you, Joint), the filters (category, account and amount, each a menu on its chip), the
+/// biggest entries, Import a statement and Export CSV; for an entry (Fix28Find), its emoji, the
+/// amount and the date, a card of jar, who and paid from, then Edit and Delete, Make it Joint
+/// ("Paid together, nothing owed": a Joint entry is left out of settling up), its note and the
+/// same place before. An entry row can also be touched and held for Edit and Delete (with
+/// Undo). Opened for one account (Accounts), it starts filtered to that account. Open Duo: list left, details right (the month
 /// until you pick; picking the open entry again goes back to the month). Folded and upright: the
 /// list alone; picking an entry (or Filter) opens its details as their own page
 /// (`Route.activityItem`, `ItemPage`, with the account and month), so there's one Back to the
@@ -168,21 +169,31 @@ struct ActivityView: View {
                     .padding(.bottom, 10).rise(3)
                 }
                 if searching {
-                    // Every month's matches, newest first, each with its date (and its note).
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(list) { t in
-                            let key: String = Period.key(t.date, start: L.cycleStart)
-                            ActEntryCard(tx: t, ledger: L, selected: wide && picked?.id == t.id,
-                                         when: whenLabel(t.date, L)) { pick(t.id, inMonth: key) }
+                    // Every month's matches in one card, newest first, each with its date (and
+                    // its note).
+                    if !list.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(list.enumerated()), id: \.element.id) { k, t in
+                                let key: String = Period.key(t.date, start: L.cycleStart)
+                                ActEntryRow(tx: t, ledger: L, first: k == 0, selected: wide && picked?.id == t.id,
+                                            when: whenLabel(t.date, L)) { pick(t.id, inMonth: key) }
+                            }
                         }
+                        .glassCard(vertical: 4, horizontal: 8)
+                        .padding(.bottom, 10)
                     }
                 } else {
+                    // One glass card per day, under the day's heading and net.
                     LazyVStack(alignment: .leading, spacing: 0) {
                         ForEach(actDays(list)) { d in
                             MpGroupHead(title: dayTitle(d.id, L), sum: daySum(d, L))
-                            ForEach(d.entries) { t in
-                                ActEntryCard(tx: t, ledger: L, selected: wide && picked?.id == t.id) { pick(t.id) }
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(Array(d.entries.enumerated()), id: \.element.id) { k, t in
+                                    ActEntryRow(tx: t, ledger: L, first: k == 0, selected: wide && picked?.id == t.id) { pick(t.id) }
+                                }
                             }
+                            .glassCard(vertical: 4, horizontal: 8)
+                            .padding(.bottom, 10)
                         }
                     }
                 }
@@ -213,13 +224,13 @@ struct ActivityView: View {
             .accessibilityHint("Shows the month, who to show, the filters, Import a statement and Export CSV")
     }
 
-    /// ‹ December › (no search only), then the search.
+    /// ‹ December › (no search only), then the search; both 52pt (Fix28Find's ".mst", ".sf").
     private func searchRow(_ L: Ledger) -> some View {
         HStack(spacing: 8) {
             if !searching {
                 monthStepper(L).transition(.opacity)
             }
-            SearchField(text: $f.query, prompt: "Search every month")
+            SearchField(text: $f.query, prompt: "Search every month", prominent: true)
                 .accessibilityLabel("Search every month")
         }
         .animation(reduce ? nil : Motion.quick, value: searching)
@@ -239,8 +250,8 @@ struct ActivityView: View {
                 .frame(minWidth: 42)
             stepButton("chevron.right", on: canNext) { stepMonth(1, L) }
         }
-        .padding(.horizontal, 2)
-        .frame(height: 44)
+        .padding(.horizontal, 4)
+        .frame(height: 52)
         .background(Capsule().fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06))
             .overlay(Capsule().strokeBorder(Tok.fieldBorder, lineWidth: 1)))
         .accessibilityElement(children: .ignore)
@@ -260,7 +271,7 @@ struct ActivityView: View {
         Button(action: run) {
             LineGlyph(name: glyph, size: 16, weight: 2.4)
                 .foregroundStyle(Tok.text)
-                .frame(width: 40, height: 44)
+                .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle(scale: 0.9))
@@ -402,6 +413,7 @@ struct ActivityView: View {
     private func detailPane(_ L: Ledger, _ p: Period, _ inMonth: [Tx], _ picked: Tx?) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if let t = picked {
+                paneTitle(cap: "Entry", title: t.name)
                 entryDetail(t, L)
             } else {
                 overviewDetail(L, p, inMonth)
@@ -505,32 +517,119 @@ struct ActivityView: View {
         }
     }
 
+    /// Open Duo, over a picked entry: "ENTRY" and its name (Fix28Find's right pane; folded and
+    /// upright, `ItemPage` shows its own caption and title).
+    private func paneTitle(cap: String, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Cap(cap)
+            Text(title).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
+                .foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, 4).padding(.top, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Fix28Find's entry: the emoji, the amount and the date; a card of jar, who and paid from;
+    /// Edit and Delete; then Make it Joint, the note and the same place before.
     @ViewBuilder
     private func entryDetail(_ t: Tx, _ L: Ledger) -> some View {
-        let pending = store.pendingTx.contains(t.id)
-        let kind: String = t.type == .income ? "Income" : t.type == .transfer ? "Transfer" : L.categoryName(t.cat)
-        let sub: String = dayTitle(t.date, L) + " · " + kind + (pending ? " · ☁️ waiting to sync" : "")
-        let account: String = t.type == .transfer ? L.accountName(t.acct) + " → " + L.accountName(t.to) : L.accountName(t.acct)
-        let shared: String = t.who != .joint ? "No" : (t.type == .expense ? "Paid together, nothing owed" : "Yes, Joint")
-        let base: [MpFact] = [MpFact(label: "Who", value: L.name(t.who)), MpFact(label: "Account", value: account),
-                              MpFact(label: "Category", value: kind), MpFact(label: "Shared", value: shared)]
-        let note: String = t.note ?? ""
-        let facts: [MpFact] = note.isEmpty ? base : base + [MpFact(label: "Note", value: note)]
-        MpHeadCard(icon: actIcon(t), title: t.name, sub: sub,
-                   bigCap: t.type == .income ? "Came in" : t.type == .transfer ? "Moved" : "Spent",
-                   big: L.money.f(t.amt), bigColor: t.type == .income ? Tok.cap : Tok.text, facts: facts) {
-            Button("Edit") { router.edit(t) }
-                .buttonStyle(FlowPillStyle(height: 38, fontSize: 13, hPad: 14))
-                .accessibilityLabel("Edit \(t.name)")
+        let note: String = (t.note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        entryHero(t, L).rise(0)
+        entryFacts(t, L).rise(1)
+        entryActions(t).rise(2)
+        if !note.isEmpty { noteCard(note).rise(3) }
+        samePlaceCard(t, L).rise(4)
+    }
+
+    /// The 60pt emoji, the amount 58/600 without AED ("+" when it came in), the date 14pt (and
+    /// "☁️ waiting to sync" until it syncs).
+    private func entryHero(_ t: Tx, _ L: Ledger) -> some View {
+        let pending: Bool = store.pendingTx.contains(t.id)
+        let figure: String = t.type == .income ? "+" + L.money.num(t.amt) : L.money.num(t.amt)
+        let what: String = t.type == .income ? "came in" : t.type == .transfer ? "moved" : "spent"
+        let day: String = shortDay(t.date) + ", " + String(t.date.prefix(4))
+        let line: String = pending ? day + " · ☁️ waiting to sync" : day
+        let spoken: String = L.money.f(t.amt) + " " + what + ", " + line
+        return VStack(spacing: 0) {
+            Text(actIcon(t)).font(.system(size: 60))
+                .padding(.bottom, 12)
+                .accessibilityHidden(true)
+            Text(figure).font(.geist(58, .semibold)).monospacedDigit()
+                .tracking(em: -0.05, size: 58)
+                .foregroundStyle(t.type == .income ? Tok.cap : Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .frame(minHeight: 64)
+                .contentTransition(.numericText())
+            Text(line).font(.geist(14)).foregroundStyle(Tok.sub)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 6)
         }
-        .rise(0)
-        samePlaceCard(t, L).rise(1)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 20).padding(.bottom, 18).padding(.horizontal, 18)
+        .glassCard(padding: 0)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    /// Three 58pt rows on mint tiles: the jar (or Income / Transfer), who, and the account it was
+    /// paid from (paid into, or from → to).
+    private func entryFacts(_ t: Tx, _ L: Ledger) -> some View {
+        let kindIcon: String = t.type == .expense ? "🫙" : actIcon(t)
+        let kind: String = t.type == .income ? "Income" : t.type == .transfer ? "Transfer" : L.categoryName(t.cat)
+        let kindLabel: String = t.type == .expense ? "Jar" : "Kind"
+        let whoLabel: String = t.who == .joint && t.type == .expense ? "Who · paid together, nothing owed" : "Who"
+        let account: String = t.type == .transfer ? L.accountName(t.acct) + " → " + L.accountName(t.to) : L.accountName(t.acct)
+        let accountIcon: String = t.type == .expense ? "💳" : "🏦"
+        let accountLabel: String = t.type == .income ? "Paid into" : t.type == .transfer ? "Moved" : "Paid from"
+        return VStack(alignment: .leading, spacing: 0) {
+            factRow(kindIcon, kind, kindLabel, first: true)
+            factRow("🙂", L.name(t.who), whoLabel, first: false)
+            factRow(accountIcon, account, accountLabel, first: false)
+        }
+        .glassCard(vertical: 4, horizontal: 18)
+    }
+
+    private func factRow(_ icon: String, _ value: String, _ label: String, first: Bool) -> some View {
+        HStack(spacing: 12) {
+            Text(icon).font(.system(size: 19))
+                .frame(width: 38, height: 38)
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(ActLook.mintTile))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(value).font(.geist(15, .medium)).foregroundStyle(Tok.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(label).font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 8)
+        .frame(minHeight: 58)
+        .overlay(alignment: .top) {
+            if !first { Rectangle().fill(ActLook.hair).frame(height: 1) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label + ", " + value)
+    }
+
+    /// Edit and Delete side by side; under them Make it Joint, with what it means beside it.
+    private func entryActions(_ t: Tx) -> some View {
         let canJoint: Bool = t.type == .expense && t.who != .joint
-        VStack(alignment: .leading, spacing: 8) {
-            FlowRow(spacing: 8) {
-                Button("Edit") { router.edit(t) }
-                    .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
-                if canJoint {
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Button("✎ Edit") { router.edit(t) }
+                    .buttonStyle(FlowPillStyle(height: 48, fontSize: 15, hPad: 16, full: true))
+                    .accessibilityLabel("Edit \(t.name)")
+                Button("🗑 Delete") { deleteEntry(t) }
+                    .buttonStyle(FlowPillStyle(height: 48, fontSize: 15, hPad: 16, full: true))
+                    .accessibilityLabel("Delete \(t.name)")
+                    .accessibilityHint("Deletes it, with Undo for a few seconds")
+            }
+            if canJoint {
+                HStack(spacing: 12) {
                     // Joint = paid together: settling up only counts what each of you paid
                     // (`Ledger.settleUp`), so nobody owes anything for it.
                     Button("Make it Joint") {
@@ -540,30 +639,39 @@ struct ActivityView: View {
                     }
                     .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
                     .accessibilityHint("Paid together, nothing owed. Moves it to Joint.")
+                    // Fix28Quick: what Make it Joint means, beside the button (the button's hint
+                    // says it for VoiceOver).
+                    Text("Paid together, nothing owed").font(.geist(14)).foregroundStyle(Tok.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityHidden(true)
                 }
-                Button("Delete") {
-                    if onItemPage {
-                        // Its own page: the entry's gone, so back to where it was opened from (Undo
-                        // shows there).
-                        router.delete(t, store)
-                        if let r = itemRoute, router.path.last == r { withAnimation(Motion.pick(reduce)) { router.back() } }
-                    } else {
-                        withAnimation(Motion.pick(reduce, Motion.quick)) { sel = nil }
-                        router.delete(t, store)
-                    }
-                }
-                .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
-                .accessibilityHint("Deletes it, with Undo for a few seconds")
-            }
-            if canJoint {
-                // Fix28Quick: what Make it Joint means, under the buttons (the button's hint says it
-                // for VoiceOver).
-                Text("Paid together, nothing owed").font(.geist(14)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityHidden(true)
+                .padding(.top, 4)
             }
         }
-        .rise(2)
+    }
+
+    private func deleteEntry(_ t: Tx) {
+        if onItemPage {
+            // Its own page: the entry's gone, so back to where it was opened from (Undo shows
+            // there).
+            router.delete(t, store)
+            if let r = itemRoute, router.path.last == r { withAnimation(Motion.pick(reduce)) { router.back() } }
+        } else {
+            withAnimation(Motion.pick(reduce, Motion.quick)) { sel = nil }
+            router.delete(t, store)
+        }
+    }
+
+    /// The entry's note, under the buttons.
+    private func noteCard(_ note: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Cap("Note")
+            Text(note).font(.geist(15)).foregroundStyle(Tok.text)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(vertical: 14, horizontal: 18)
+        .accessibilityElement(children: .combine)
     }
 
     /// "Same place before": up to three earlier entries with the same name.
@@ -730,15 +838,27 @@ private func actIcon(_ t: Tx) -> String {
 
 // MARK: - Rows
 
-/// One entry as its own glass card (Duo5SplitActivity): the tile, the name, "category · who"
-/// (and "☁️ waiting to sync" until it syncs, Duo5StatesOffline), and a signed figure ("−64",
-/// money in "+18,500" in the caption colour). Tap shows its details; touch and hold for Edit
-/// and Delete. A search's match (`when` set) also names its note ("Ikea · Shelf and lamps") and
-/// starts its line with the date ("Oct 18 · Shopping · Bashar"), as matches come from every month.
+/// Fix28Find's colours: the rows' hairline (`--zl`), the picked row's wash (`--zw`) and the
+/// entry page's mint tiles (#BDEFD9 in both looks).
+private enum ActLook {
+    static let hair = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.13)
+    static let wash = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06)
+    static let mintTile = Color(hex: 0xBDEFD9)
+}
+
+/// One entry as a row of its day's card (Fix28Find ".rs"): 62pt, a hairline above all but the
+/// first, the 40pt soft coloured tile (its category's pastel), the name 16/500, a 13pt line under
+/// it ("Shopping · Bashar"; a search's match: "Oct 18 · Bashar", and its note in the name, "Ikea ·
+/// Shelf and lamps", as matches come from every month), and the amount without a minus (money in
+/// "+18,500" in the caption colour). Picked (open Duo): a soft wash with a 1.5pt mint outline.
+/// "☁️ waiting to sync" until it syncs (Duo5StatesOffline). Tap shows its details; touch and
+/// hold for Edit and Delete.
 @MainActor
-private struct ActEntryCard: View {
+private struct ActEntryRow: View {
     var tx: Tx
     var ledger: Ledger
+    /// The card's first row: no hairline above it.
+    var first: Bool
     var selected: Bool
     /// A search's match: its date ("Oct 18", "Mar 21, 2025").
     var when: String? = nil
@@ -746,23 +866,65 @@ private struct ActEntryCard: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
 
+    private static let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+
     var body: some View {
-        MpItemCard(icon: actIcon(tx), title: title, sub: sub, amount: amount,
-                   amountColor: tx.type == .income ? Tok.cap : Tok.text, selected: selected, action: action)
-            .contextMenu {
-                Button { router.edit(tx) } label: { Label("Edit", systemImage: "pencil") }
-                Button(role: .destructive) { router.delete(tx, store) } label: { Label("Delete", systemImage: "trash") }
+        Button(action: action) {
+            HStack(spacing: 12) {
+                IconTile(icon: actIcon(tx), size: 40, tint: Tok.pastel(tileKey))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.geist(16, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                    Text(sub).font(.geist(13)).foregroundStyle(Tok.sub).lineLimit(2)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(amount).font(.geist(16, .medium))
+                    .foregroundStyle(tx.type == .income ? Tok.cap : Tok.text)
+                    .lineLimit(1).fixedSize()
             }
-            .accessibilityHint("Shows its details. Touch and hold to edit or delete it.")
+            .padding(.vertical, 10).padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+            .background {
+                if selected {
+                    ActEntryRow.shape.fill(ActLook.wash)
+                        .overlay(ActEntryRow.shape.strokeBorder(Tok.cap, lineWidth: 1.5))
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .top) {
+                if !first && !selected {
+                    Rectangle().fill(ActLook.hair).frame(height: 1).padding(.horizontal, 10)
+                }
+            }
+            .contentShape(ActEntryRow.shape)
+        }
+        .buttonStyle(PressStyle(scale: 0.98))
+        .contentShape(.contextMenuPreview, ActEntryRow.shape)
+        .contextMenu {
+            Button { router.edit(tx) } label: { Label("Edit", systemImage: "pencil") }
+            Button(role: .destructive) { router.delete(tx, store) } label: { Label("Delete", systemImage: "trash") }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint("Shows its details. Touch and hold to edit or delete it.")
     }
 
+    /// The tile's pastel: its category's, or income's / transfer's.
+    private var tileKey: String {
+        tx.type == .transfer ? "transfer" : tx.type == .income ? "income" : tx.cat
+    }
+
+    /// No minus: the rows are spending unless they show "+".
     private var amount: String {
         let m = ledger.money
-        switch tx.type {
-        case .income: return "+" + m.num(tx.amt)
-        case .expense: return "−" + m.num(tx.amt)
-        case .transfer: return m.num(tx.amt)
-        }
+        return tx.type == .income ? "+" + m.num(tx.amt) : m.num(tx.amt)
+    }
+
+    /// "Ikea, Shopping · Bashar, AED 749 spent".
+    private var spoken: String {
+        let m = ledger.money
+        let what: String = tx.type == .income ? " came in" : tx.type == .transfer ? " moved" : " spent"
+        return title + ", " + sub + ", " + m.f(tx.amt) + what
     }
 
     private var title: String {
@@ -775,12 +937,15 @@ private struct ActEntryCard: View {
         var base: String
         if tx.type == .transfer {
             base = ledger.accountName(tx.acct) + " → " + ledger.accountName(tx.to)
+        } else if let when {
+            // A match: its date and who (Fix28Find), the name carries the note.
+            base = when + " · " + ledger.name(tx.who)
         } else if tx.type == .income {
             base = "Income · " + ledger.name(tx.who)
         } else {
             base = ledger.categoryName(tx.cat) + " · " + ledger.name(tx.who)
         }
-        if let when { base = when + " · " + base }
+        if tx.type == .transfer, let when { base = when + " · " + base }
         if store.pendingTx.contains(tx.id) { base += " · ☁️ waiting to sync" }
         return base
     }
