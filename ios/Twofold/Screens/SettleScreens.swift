@@ -15,7 +15,7 @@ struct SettleView: View {
     var body: some View {
         if let L = store.ledger() {
             let s = L.settleUp
-            Page(title: "Settle up · \(L.monthName)", route: .settle, focused: true) {
+            Page(title: "Settle up · \(L.monthName)", cap: router.titleUnder(.settle, or: "Us two"), route: .settle, focused: true) {
                 if store.offline {
                     ReportsStateCard(title: "Settle up waits for a connection",
                                      text: "So you both see the same total before any money moves.", titleSize: 16)

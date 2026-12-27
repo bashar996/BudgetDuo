@@ -44,8 +44,10 @@ import UniformTypeIdentifiers
 //
 // Open Duo: the list ends on the hinge and the preview ("What Claude gets") fills the right,
 // each scrolling on its own; Back is on the rail. Folded (rail on the right) and upright /
-// ordinary iPhones (bottom bar): one column; Preview opens the preview in place of the list,
-// with its own Back to Export.
+// ordinary iPhones (bottom bar): one column; Preview opens the preview as its own page
+// (`Route.exportPreview`, fix 24) under the caption "Export for planning", with one Back (the
+// rail's folded, beside the title upright; the edge swipe too) that returns to the list. The
+// two share the picks (`ExportChoices`).
 
 // MARK: - Parts
 
@@ -780,6 +782,35 @@ private struct ExportFile: Transferable {
 
 // MARK: - The page
 
+/// What's picked on Export: the parts left out, the ask, the history and the preview's look.
+/// One for the session (`ExportHandoff`), shared by the list and the preview page, so both show the same file.
+@MainActor
+@Observable
+private final class ExportChoices {
+    /// The parts left out (all are in by default).
+    var off: Set<ExportPart> = []
+    var ask: ExportAsk? = .debt
+    /// "+ Last 3 months".
+    var history = false
+    /// "# As the file" instead of "👀 Easy to read".
+    var raw = false
+}
+
+/// The session's picks: made by the first Export page and reused by every Export page after it
+/// (the preview, and the list again after the shell is rebuilt on folding or unfolding), so the
+/// picks survive both. They last until the app quits, as a setting would.
+@MainActor
+private enum ExportHandoff {
+    static var choices: ExportChoices?
+
+    static func current() -> ExportChoices {
+        if let c = choices { return c }
+        let c = ExportChoices()
+        choices = c
+        return c
+    }
+}
+
 @MainActor
 struct ExportView: View {
     @Environment(HouseholdStore.self) private var store
@@ -789,17 +820,20 @@ struct ExportView: View {
     @Environment(\.railShown) private var railShown
     @Environment(\.barInset) private var barInset
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// The parts left out (all are in by default).
-    @State private var off: Set<ExportPart> = []
-    @State private var ask: ExportAsk? = .debt
-    /// "+ Last 3 months".
-    @State private var history = false
-    /// "# As the file" instead of "👀 Easy to read".
-    @State private var raw = false
-    /// Folded and upright: the preview is open in place of the list.
-    @State private var previewOpen = false
+    /// `Route.exportPreview`: the preview on its own page (folded and upright).
+    let preview: Bool
+    /// The picks, the session's (`ExportHandoff`): the list and its preview page share them.
+    @State private var c: ExportChoices
 
-    init() {}
+    init(preview: Bool = false) {
+        self.preview = preview
+        _c = State(initialValue: ExportHandoff.current())
+    }
+
+    private var off: Set<ExportPart> { get { c.off } nonmutating set { c.off = newValue } }
+    private var ask: ExportAsk? { get { c.ask } nonmutating set { c.ask = newValue } }
+    private var history: Bool { get { c.history } nonmutating set { c.history = newValue } }
+    private var raw: Bool { get { c.raw } nonmutating set { c.raw = newValue } }
 
     /// Open Duo (and iPad): the list and the preview side by side.
     private var wide: Bool { router.isWide && !halfPane }
@@ -821,16 +855,22 @@ struct ExportView: View {
         .sensoryFeedback(.selection, trigger: ask)
         .sensoryFeedback(.selection, trigger: history)
         .sensoryFeedback(.selection, trigger: raw)
+        .onChange(of: wide, initial: true) { _, isWide in
+            // The preview's page on the open Duo (unfolded on it, or rebuilt there by the shell):
+            // the open Duo shows the preview beside the list, so the page goes and Back returns
+            // to where Export was opened from.
+            if isWide && preview && router.path.last == Route.exportPreview { router.back() }
+        }
     }
 
     @ViewBuilder
     private func screen(_ B: ExportBuild) -> some View {
         if wide {
             wideBody(B)
-        } else if previewOpen {
-            narrowPreview(B).transition(.opacity)
+        } else if preview {
+            narrowPreview(B)
         } else {
-            narrowList(B).transition(.opacity)
+            narrowList(B)
         }
     }
 
@@ -876,14 +916,20 @@ struct ExportView: View {
         }
     }
 
-    /// Folded and upright: the preview in place of the list, with its own Back to Export.
+    /// Folded and upright: the preview's own page (`Route.exportPreview`). "Export for planning"
+    /// (where Back returns) over "What Claude gets"; Back beside it upright only (folded, the
+    /// rail's Back).
     private func narrowPreview(_ B: ExportBuild) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .center, spacing: 12) {
-                    ExportBackButton(label: "Back to Export", hint: nil) { closePreview() }
+                    if showsBack {
+                        ExportBackButton(label: "Back", hint: "Back to Export for planning") {
+                            withAnimation(Motion.pick(reduce)) { router.back() }
+                        }
+                    }
                     VStack(alignment: .leading, spacing: 2) {
-                        Cap("Preview")
+                        Cap("Export for planning")
                         Text("What Claude gets").font(.geist(24, .semibold)).tracking(em: -0.02, size: 24)
                             .foregroundStyle(Tok.text)
                             .lineLimit(1).minimumScaleFactor(0.7)
@@ -919,7 +965,8 @@ struct ExportView: View {
         }
     }
 
-    /// "More" over "Export for planning" (26pt), 4 in and 12 below; Back beside it upright.
+    /// The page Back returns to ("More") over "Export for planning" (26pt), 4 in and 12 below;
+    /// Back beside it upright.
     private var listHeader: some View {
         HStack(alignment: .center, spacing: 12) {
             if showsBack {
@@ -929,7 +976,7 @@ struct ExportView: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Cap("More")
+                    Cap(router.titleUnder(.export, or: "More"))
                     Text("Export for planning").font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
                         .foregroundStyle(Tok.text)
                         .lineLimit(1).minimumScaleFactor(0.7)
@@ -1093,12 +1140,9 @@ struct ExportView: View {
         withAnimation(Motion.pick(reduce, Motion.quick)) { ask = ask == a ? nil : a }
     }
 
+    /// Folded and upright: the preview's own page, with these picks.
     private func openPreview() {
-        withAnimation(Motion.pick(reduce)) { previewOpen = true }
-    }
-
-    private func closePreview() {
-        withAnimation(Motion.pick(reduce)) { previewOpen = false }
+        withAnimation(Motion.pick(reduce)) { router.open(.exportPreview) }
     }
 }
 

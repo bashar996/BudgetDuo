@@ -7,25 +7,42 @@ import UniformTypeIdentifiers
 /// Last 7 days, who spent, where it went, top places and the six-month trend, with the
 /// report download and the month's entries as CSV.
 ///
-/// Open Duo (a page, full width): Full view is Duo5WideReports — the week and who spent side
-/// by side (1.55 : 1), where it went across the width in two columns, Download report and CSV
-/// in the header. Half view lays the cards out as the right half of Duo5HomeReports, in the
-/// two halves. Folded: Duo5HomeReports' column (the downloads at the foot of Where it went).
-/// Top places and the six-month trend are summed up under Where it went as on the boards;
-/// their own cards follow below.
+/// Open Duo (a page, full width): it opens half and half (Month27RepDuo): on the left the
+/// title with Full view, the month's jar card and the shelf of five; on the right, level with
+/// the title, Last 7 days and Who spent. Full view is Duo5WideReports with the jar on top —
+/// the week and who spent side by side (1.55 : 1), where it went across the width in two
+/// columns, top places and the trend, Download report and CSV in the header. Folded and
+/// upright (Month27RepFold / RepUp): the jar card and shelf, the biggest categories with their
+/// emoji, and the line that opens the rest. The lilac page light in every posture.
 @MainActor
 struct ReportsView: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var full = true
+    @Environment(\.halfPane) private var halfPane
+    @Environment(\.railShown) private var railShown
+    @Environment(\.barInset) private var barInset
+    /// Open Duo: Full view (Duo5WideReports) instead of the two halves it opens with.
+    @State private var full = false
     /// Folded and upright: the weeks, months and who spent what, opened from the footnote.
     @State private var more = false
 
     var body: some View {
+        Group {
+            if router.isWide && !halfPane && !full, let L = store.ledger() {
+                halfPage(L)
+            } else {
+                pageBody
+            }
+        }
+        // Month27RepDuo's ".zapp": radial-gradient(90% 55% at 38% 0%, lilac, transparent 72%).
+        .environment(\.pageGlow, PageGlow(color: MonthJarInk.pageGlow, fade: 0.72, height: 1.1, x: 0.38))
+    }
+
+    @ViewBuilder private var pageBody: some View {
         if let L = store.ledger() {
             if router.isWide {
-                Page(title: "Reports · \(L.monthName)", cap: "More", route: .reports, focused: true) {
+                Page(title: "Reports · \(L.monthName)", cap: router.titleUnder(.reports, or: "More"), route: .reports, focused: true) {
                     headerButtons(L)
                 } content: {
                     // Month in a jar (Month27RepDuo): first, the shelf beside the card.
@@ -48,7 +65,7 @@ struct ReportsView: View {
             } else {
                 // Fold5MoreReports / Up5MoreReports: the month's total, where it went, and the
                 // footnote that opens the rest.
-                Page(title: "Reports", cap: "More", route: .reports, spacing: 0) {
+                Page(title: "Reports", cap: router.titleUnder(.reports, or: "More"), route: .reports, spacing: 0) {
                     // Month in a jar (Month27RepUp / RepFold): first, the shelf under the card.
                     ReportsJarBlock(L: L, bottom: 12).rise(0)
                     if L.tx.isEmpty {
@@ -63,12 +80,13 @@ struct ReportsView: View {
 
     // MARK: Folded and upright
 
+    /// The jar card above already says what's gone in, so no second total: the biggest
+    /// categories, then the line that opens the rest (how this month compares with the last
+    /// one opens with it).
     private func foldedLayout(_ L: Ledger) -> some View {
         let spent: Double = L.monthExpenses.reduce(0) { $0 + $1.amt }
         return VStack(alignment: .leading, spacing: 0) {
-            foldTopCard(L, spent: spent).rise(0)
             foldListCard(L, spent: spent)
-                .padding(.top, 12)
                 .rise(1)
             Button {
                 withAnimation(Motion.pick(reduce)) { more.toggle() }
@@ -85,6 +103,11 @@ struct ReportsView: View {
             .accessibilityHint(more ? "Hides the other report cards" : "Shows the last 7 days, who spent, top places, the six-month trend and the downloads")
             if more {
                 VStack(alignment: .leading, spacing: 12) {
+                    if let note = repCompare(L, spent: spent) {
+                        Text(note).font(.geist(14)).foregroundStyle(Tok.sub2).lineSpacing(3.5)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 6)
+                    }
                     weekCard(L, wide: false)
                     whoCard(L)
                     placesCard(L)
@@ -100,41 +123,115 @@ struct ReportsView: View {
         }
     }
 
-    /// "Spent in December" (caption), the total (22pt 600, 6 below) and how it compares
-    /// (14pt soft, line height 1.45, 4 below); 18pt padding.
-    private func foldTopCard(_ L: Ledger, spent: Double) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Cap("Spent in \(L.monthName)")
-            Text(L.money.f(spent)).font(.geist(22, .semibold)).foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .padding(.top, 6)
-            if let note = repCompare(L, spent: spent) {
-                Text(note).font(.geist(14)).foregroundStyle(Tok.sub2).lineSpacing(3.5)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-            }
-        }
-        .glassCard(padding: 18)
-    }
-
-    /// The four biggest categories (".card" 6 × 18 of ".lrow"s, each with a hairline above):
-    /// name, share of spending, amount.
+    /// The biggest categories (".card" 4 × 18 of ".wl"s: 46pt rows with a hairline between):
+    /// the emoji (20pt), the name (15/500), the amount (15/600) at the right. Three folded,
+    /// four upright, as on the boards; the share of spending is in the VoiceOver label.
     private func foldListCard(_ L: Ledger, spent: Double) -> some View {
-        let top: [BudgetRow] = Array(L.rows.filter { $0.spent > 0 }.sorted { $0.spent > $1.spent }.prefix(4))
+        let count: Int = railShown ? 3 : 4
+        let top: [BudgetRow] = Array(L.rows.filter { $0.spent > 0 }.sorted { $0.spent > $1.spent }.prefix(count))
         let total: Double = max(spent, L.totalSpent, 1)
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(top) { r in
-                ListRow(title: r.name, sub: "\(Int((r.spent / total * 100).rounded()))%", first: false, trailing: {
-                    AmountText(text: L.money.f(r.spent))
-                })
-                .accessibilityLabel("\(r.name): \(L.money.f(r.spent)), \(Int((r.spent / total * 100).rounded()))% of spending")
+            ForEach(Array(top.enumerated()), id: \.element.id) { k, r in
+                let pct: Int = Int((r.spent / total * 100).rounded())
+                HStack(spacing: 12) {
+                    Text(Catalog.emoji(r.id)).font(.system(size: 20))
+                        .accessibilityHidden(true)
+                    Text(r.name).font(.geist(15, .medium)).foregroundStyle(Tok.text)
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(L.money.num(r.spent)).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                        .lineLimit(1).fixedSize()
+                }
+                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .overlay(alignment: .top) {
+                    if k > 0 { Rectangle().fill(RepTok.line).frame(height: 1) }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(r.name): \(L.money.f(r.spent)), \(pct)% of spending")
             }
             if top.isEmpty {
                 Text("No spending recorded this month yet.").font(.geist(13)).foregroundStyle(Tok.sub)
                     .padding(.vertical, 12)
             }
         }
-        .glassCard(vertical: 6, horizontal: 18)
+        .glassCard(vertical: 4, horizontal: 18)
+    }
+
+    // MARK: Open Duo, half and half
+
+    /// Month27RepDuo: two panes split on the hinge, each scrolling on its own. Left (14 top,
+    /// 20 left, 14 before the hinge): the title with Full view, the jar card (the jar 158 × 232)
+    /// and the shelf of five. Right (18 top, so its first card is level with the title; 14 after
+    /// the hinge, 12 before the rail): Last 7 days and Who spent, 12 apart. Everything else
+    /// (where it went, top places, the trend, the downloads) is in Full view.
+    private func halfPage(_ L: Ledger) -> some View {
+        GeometryReader { g in
+            // The left pane ends on the hinge: half the whole screen, minus the leading inset.
+            let total: CGFloat = g.size.width + router.railReserve + g.safeAreaInsets.leading
+            let left: CGFloat = max(280, min(g.size.width - 280, total / 2 - g.safeAreaInsets.leading))
+            HStack(alignment: .top, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        halfHeader(L)
+                            .padding(.horizontal, 4)
+                            .padding(.bottom, 12)
+                        ReportsJarBlock(L: L).rise(0)
+                    }
+                    .padding(.top, 14).padding(.leading, 20).padding(.trailing, 14)
+                    .padding(.bottom, 20 + barInset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.hidden)
+                .frame(width: left)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if L.tx.isEmpty {
+                            emptyCard(L).rise(1)
+                        } else {
+                            weekCard(L, wide: false).rise(1)
+                            whoCard(L).rise(2)
+                        }
+                    }
+                    .padding(.top, 18).padding(.leading, 14).padding(.trailing, 12)
+                    .padding(.bottom, 20 + barInset)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .pageBackground()
+        .foregroundStyle(Tok.text)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// ".zhd" (50 high): the caption (where Back goes) over "Reports" (26/600), and Full view
+    /// (the 44pt glass pill, 14/600) at the right once there's something to show. Back is the
+    /// rail's.
+    private func halfHeader(_ L: Ledger) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Cap(router.backTitle)
+                    Text("Reports").font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
+                        .foregroundStyle(Tok.text)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                SyncIssueLine()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !L.tx.isEmpty {
+                Button {
+                    withAnimation(Motion.pick(reduce)) { full = true }
+                } label: {
+                    Text("Full view")
+                }
+                .buttonStyle(ReportsPillStyle())
+                .accessibilityHint("Spreads the report across the whole screen, with where it went, top places, the six-month trend and the downloads")
+            }
+        }
+        .frame(minHeight: 50)
     }
 
     // MARK: Header
@@ -219,9 +316,50 @@ struct ReportsView: View {
 
     // MARK: Cards
 
-    /// "Last 7 days", the total (34pt 600) and a bar a day; the biggest day is lit.
-    /// Full view: bars 150pt tall, 12 apart; half and folded: 110pt, 8 apart.
-    private func weekCard(_ L: Ledger, wide: Bool) -> some View {
+    /// Full view: Duo5WideReports' week. Otherwise (the open Duo's right half, folded and
+    /// upright): Month27RepDuo's.
+    @ViewBuilder private func weekCard(_ L: Ledger, wide: Bool) -> some View {
+        if wide {
+            wideWeekCard(L)
+        } else {
+            smallWeekCard(L)
+        }
+    }
+
+    /// Month27RepDuo: "LAST 7 DAYS" (caption), the total (40/600, no AED) 10 under it, and a
+    /// bar a day 14 under that (5 apart, up to 92pt, the biggest day lit) over its first letter
+    /// (12/500, 7 under the bar); 18 inside.
+    private func smallWeekCard(_ L: Ledger) -> some View {
+        let wk = L.lastSevenDays
+        let total: Double = wk.reduce(0) { $0 + $1.value }
+        let top: Double = wk.map(\.value).max() ?? 0
+        let maxV: Double = max(1, top)
+        let hi: Int? = top > 0 ? wk.first(where: { $0.value == top })?.id : nil
+        return VStack(alignment: .leading, spacing: 0) {
+            Cap("Last 7 days")
+            Text(L.money.num(total))
+                .font(.geist(40, .semibold)).tracking(em: -0.03, size: 40)
+                .foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .padding(.top, 10)
+                .accessibilityLabel("\(L.money.f(total)) of everyday spending in the last 7 days; bills and loan payments left out")
+            HStack(alignment: .bottom, spacing: 5) {
+                ForEach(wk) { b in
+                    RepDayBar(label: b.label, value: b.value, ratio: b.value / maxV, hi: b.id == hi, money: L.money)
+                }
+            }
+            .frame(height: 130, alignment: .bottom)
+            .padding(.top, 14)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Spending on each of the last 7 days")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glassCard(padding: 18)
+    }
+
+    /// "Last 7 days", the total (34pt 600) and a bar a day; the biggest day is lit; bars 150pt
+    /// tall, 12 apart.
+    private func wideWeekCard(_ L: Ledger) -> some View {
         let wk = L.lastSevenDays
         let total: Double = wk.reduce(0) { $0 + $1.value }
         let top: Double = wk.map(\.value).max() ?? 0
@@ -234,43 +372,47 @@ struct ReportsView: View {
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .padding(.top, 2)
                 .accessibilityLabel("\(L.money.f(total)) of everyday spending; bills and loan payments left out")
-            HStack(alignment: .bottom, spacing: wide ? 12 : 8) {
+            HStack(alignment: .bottom, spacing: 12) {
                 ForEach(wk) { b in
                     RepBar(label: b.label, value: b.value, ratio: b.value / maxV, hi: b.id == hi, money: L.money)
                 }
             }
-            .frame(height: wide ? 150 : 110)
+            .frame(height: 150)
             .padding(.top, 14)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .glassCard()
     }
 
-    /// "Who spent": each of you and Joint, most first, a bar (the most is 72% of the row)
-    /// and the amount after it.
+    /// Month27RepDuo's "Who spent": each of you and Joint, most first, 12 apart: a 26pt bar in
+    /// that person's own colour (Joint half and half), the name (15) and the amount (15/600)
+    /// on the same line after it. The most is about 60% of the row, shorter if the words
+    /// wouldn't fit; the others to the same scale. 18 inside.
     private func whoCard(_ L: Ledger) -> some View {
         let rows: [RepWho] = [Who.a, Who.b, Who.joint]
             .map { RepWho(who: $0, value: L.spent(by: $0)) }
             .sorted { $0.value > $1.value }
         let top: Double = max(1, rows.first?.value ?? 1)
+        let ratios: [Double] = rows.map { $0.value / top }
         return VStack(alignment: .leading, spacing: 0) {
-            Text("Who spent").font(.geist(16)).foregroundStyle(Tok.sub2)
-            ForEach(rows) { r in
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(L.name(r.who)).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(1)
-                    RepBarRow(ratio: r.value / top) {
-                        GlowBar(ratio: 1)
-                        Text(L.money.f(r.value)).font(.geist(14)).foregroundStyle(RepTok.amount)
-                            .lineLimit(1).fixedSize()
+            Cap("Who spent")
+            RepWhoBars(ratios: ratios) {
+                ForEach(rows) { r in
+                    RepWhoBar(who: r.who)
+                    HStack(spacing: 10) {
+                        Text(L.name(r.who)).font(.geist(15)).foregroundStyle(Tok.text)
+                        Text(L.money.num(r.value)).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
                     }
+                    .lineLimit(1)
+                    .fixedSize()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(L.name(r.who)): \(L.money.f(r.value))")
                 }
-                .padding(.vertical, 8)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(L.name(r.who)): \(L.money.f(r.value))")
             }
+            .padding(.top, 14)
         }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .glassCard()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glassCard(padding: 18)
     }
 
     /// "Where it went": the biggest categories (two columns 28 apart in Full view), the top
@@ -654,6 +796,18 @@ private enum RepTok {
     static let litTop = Color.dyn(0xF6FFFA, 0x1F7A5C)
     static let litBottom = Color.dyn(0xC8F3E1, 0x16201B)
 
+    // Month27RepDuo's day bars: rgba(143,227,240,.85) → rgba(216,245,154,.5), the biggest day
+    // #F6FFFA → #9FE8CF. Paper keeps the wide board's deeper bars so they show on cream.
+    static let dayTop = Color.dyn(0x8FE3F0, 0x5FB9C8, night: 0.85, paper: 1)
+    static let dayBottom = Color.dyn(0xD8F59A, 0xA9D86A, night: 0.5, paper: 1)
+    static let dayLitTop = Color.dyn(0xF6FFFA, 0x1F7A5C)
+    static let dayLitBottom = Color.dyn(0x9FE8CF, 0x16201B)
+    /// Who spent: the two of you, in the coin faces' colours (both looks, as on the boards).
+    static let personA = Color(hex: 0x9FE8CF)
+    static let personB = Color(hex: 0xDDB0F5)
+
+    static var day: LinearGradient { LinearGradient(colors: [dayTop, dayBottom], startPoint: .top, endPoint: .bottom) }
+    static var dayLit: LinearGradient { LinearGradient(colors: [dayLitTop, dayLitBottom], startPoint: .top, endPoint: .bottom) }
     static var bar: LinearGradient { LinearGradient(colors: [barTop, barBottom], startPoint: .top, endPoint: .bottom) }
     static var lit: LinearGradient { LinearGradient(colors: [litTop, litBottom], startPoint: .top, endPoint: .bottom) }
 }
@@ -684,27 +838,102 @@ private struct RepBar: View {
     }
 }
 
-/// The 6pt bar and its amount: the bar is `ratio` × 72% of the row, shortened if the amount
-/// wouldn't fit after it; the amount follows 10pt on.
-private struct RepBarRow: Layout {
+/// Month27RepDuo's day bar (".wkb"): from the bottom, up to 92pt (`ratio` of it), 9pt corners;
+/// the biggest day lit (#F6FFFA → #9FE8CF), the others cyan to lime; the day's first letter
+/// (12/500) 7 under it. VoiceOver reads the whole day and its amount.
+private struct RepDayBar: View {
+    var label: String
+    var value: Double
     var ratio: Double
+    var hi: Bool
+    var money: Money
+
+    private static let full: [String: String] = [
+        "Sun": "Sunday", "Mon": "Monday", "Tue": "Tuesday", "Wed": "Wednesday",
+        "Thu": "Thursday", "Fri": "Friday", "Sat": "Saturday",
+    ]
+
+    var body: some View {
+        let h: CGFloat = 92 * CGFloat(min(1, max(0, ratio)))
+        let day: String = RepDayBar.full[label] ?? label
+        VStack(spacing: 7) {
+            RoundedRectangle(cornerRadius: 9, style: .circular)
+                .fill(hi ? RepTok.dayLit : RepTok.day)
+                .frame(height: h)
+            Text(String(label.prefix(1))).font(.geist(12, .medium)).foregroundStyle(Tok.sub)
+                .lineLimit(1).fixedSize()
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(day): \(money.f(value))" + (hi ? ", the most" : ""))
+    }
+}
+
+/// A person's bar in Who spent: 26pt, round ends, in their own colour (the first of you mint
+/// #9FE8CF, the second lilac #DDB0F5, as on the coin faces); Joint half and half.
+private struct RepWhoBar: View {
+    var who: Who
+
+    var body: some View {
+        let a: Color = RepTok.personA
+        let b: Color = RepTok.personB
+        let stops: [Gradient.Stop]
+        switch who {
+        case .a: stops = [.init(color: a, location: 0), .init(color: a, location: 1)]
+        case .b: stops = [.init(color: b, location: 0), .init(color: b, location: 1)]
+        case .joint: stops = [.init(color: a, location: 0), .init(color: a, location: 0.5),
+                              .init(color: b, location: 0.5), .init(color: b, location: 1)]
+        }
+        return RoundedRectangle(cornerRadius: 13, style: .continuous)
+            .fill(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
+            .accessibilityHidden(true)
+    }
+}
+
+/// Who spent's rows: the subviews come in pairs (a bar, then its words). Rows are `barHeight`
+/// tall (or the words' height if more), `rowGap` apart. One scale for every bar: the biggest
+/// is `share` of the width, or less so the widest words still fit `gap` after it.
+private struct RepWhoBars: Layout {
+    var ratios: [Double]
+    var share: CGFloat = 0.6
     var gap: CGFloat = 10
+    var rowGap: CGFloat = 12
+    var barHeight: CGFloat = 26
+
+    private func rowHeights(_ subviews: Subviews) -> [CGFloat] {
+        stride(from: 0, to: subviews.count - 1, by: 2).map { (i: Int) -> CGFloat in
+            max(barHeight, subviews[i + 1].sizeThatFits(.unspecified).height)
+        }
+    }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let w: CGFloat = proposal.width ?? 300
-        let t: CGSize = subviews.count > 1 ? subviews[1].sizeThatFits(.unspecified) : .zero
-        return CGSize(width: w, height: max(t.height, 6))
+        let hs: [CGFloat] = rowHeights(subviews)
+        let gaps: CGFloat = rowGap * CGFloat(max(0, hs.count - 1))
+        return CGSize(width: w, height: hs.reduce(0, +) + gaps)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard subviews.count >= 2 else { return }
-        let t: CGSize = subviews[1].sizeThatFits(.unspecified)
-        let want: CGFloat = bounds.width * 0.72 * CGFloat(min(1, max(0, ratio)))
-        let barW: CGFloat = max(0, min(want, bounds.width - t.width - gap))
-        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
-                          proposal: ProposedViewSize(width: barW, height: 6))
-        subviews[1].place(at: CGPoint(x: bounds.minX + barW + gap, y: bounds.midY), anchor: .leading,
-                          proposal: ProposedViewSize(t))
+        let hs: [CGFloat] = rowHeights(subviews)
+        var widest: CGFloat = 0
+        for i in stride(from: 1, to: subviews.count, by: 2) {
+            widest = max(widest, subviews[i].sizeThatFits(.unspecified).width)
+        }
+        let room: CGFloat = max(0, bounds.width - widest - gap)
+        let most: CGFloat = min(bounds.width * share, room)
+        var y: CGFloat = bounds.minY
+        for (row, h) in hs.enumerated() {
+            let r: Double = row < ratios.count ? ratios[row] : 0
+            let barW: CGFloat = most * CGFloat(min(1, max(0, r)))
+            let mid: CGFloat = y + h / 2
+            let words: CGSize = subviews[row * 2 + 1].sizeThatFits(.unspecified)
+            subviews[row * 2].place(at: CGPoint(x: bounds.minX, y: mid), anchor: .leading,
+                                    proposal: ProposedViewSize(width: barW, height: barHeight))
+            let x: CGFloat = bounds.minX + barW + (barW > 0 ? gap : 0)
+            subviews[row * 2 + 1].place(at: CGPoint(x: x, y: mid), anchor: .leading,
+                                        proposal: ProposedViewSize(words))
+            y += h + rowGap
+        }
     }
 }
 

@@ -8,8 +8,9 @@ import SwiftUI
 ///   colour, days gone by grey at 4.5:1 or better in Night and Paper) shows one coin in the
 ///   bottom right, 17 to 25pt (28 upright), bigger when more goes out that day (√ of the day's
 ///   total against the heaviest day), always with the biggest charge's emoji. Lavender glow:
-///   still due; red with a slow pulse: late; faded with a small tick: all paid; a rounded
-///   square: only subscriptions. A count badge (".cx": 16pt, 11pt figure, 4pt in from the
+///   still due; red with a slow pulse: late; faded with a small tick: all paid; grey and faint:
+///   skipped this month (fix 16: every charge that day skipped); a rounded square: only
+///   subscriptions. A count badge (".cx": 16pt, 11pt figure, 4pt in from the
 ///   tile's top right) when a day has more than one charge.
 /// - Today has a 2pt ring, days gone by have a fainter box, a payday is dashed mint with a "+" (and a
 ///   mint 💰 coin when nothing goes out that day). The picked day has a 2pt lime ring outside a
@@ -25,7 +26,7 @@ import SwiftUI
 @MainActor
 struct BillCalendar: View {
     /// How a coin looks.
-    enum Look { case due, paid, late, payday }
+    enum Look { case due, paid, late, payday, skipped }
 
     /// One day of the budget month, as the page worked it out.
     struct Day: Identifiable {
@@ -280,6 +281,9 @@ struct BillCalendar: View {
             legendItem(Coin(look: .late, size: 14, still: true), "Late")
             legendItem(Coin(look: .due, square: true, size: 14), "Subscription")
             legendItem(Coin(look: .payday, size: 14), "Payday")
+            if days.contains(where: { $0.look == .skipped }) {
+                legendItem(Coin(look: .skipped, size: 14), "Skipped")
+            }
         }
         .padding(.top, 10)
         .padding(.horizontal, 4)
@@ -435,6 +439,7 @@ extension BillCalendar {
     /// - paid: #F1FFD6 → #D8F59A → #8FE3F0 at 55% (Paper 70%), less saturated, with a tick.
     /// - late: #FFE4E5 → #F5A0A4 → #D35E67, glow 14pt that swells to 22pt every 2.4s.
     /// - payday: #E9FFF6 → #9FE8CF → #3FA889, mint glow.
+    /// - skipped (fix 16): the due colours without their colour or glow, faint (40%, Paper 50%).
     /// A subscription is a rounded square (30% corners). Badge: 15pt, 9pt figure, 6pt out of
     /// the top right; tick: 14pt dark disc with a lime check, 5pt out of the bottom right.
     struct Coin: View {
@@ -483,8 +488,8 @@ extension BillCalendar {
             .overlay(alignment: .bottomTrailing) {
                 if tick { tickMark.offset(x: 5, y: 5) }
             }
-            .saturation(look == .paid ? 0.7 : 1)
-            .opacity(look == .paid ? (paper ? 0.7 : 0.55) : 1)
+            .saturation(look == .paid ? 0.7 : (look == .skipped ? 0 : 1))
+            .opacity(look == .paid ? (paper ? 0.7 : 0.55) : (look == .skipped ? (paper ? 0.5 : 0.4) : 1))
             .onAppear {
                 guard pulses else { return }
                 withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { lit = true }
@@ -516,7 +521,7 @@ extension BillCalendar {
         static func gradient(_ look: Look, _ size: CGFloat) -> RadialGradient {
             let c: (UInt32, UInt32, UInt32, CGFloat)
             switch look {
-            case .due: c = (0xF6EEFF, 0xCDB0FF, 0x8C6BD8, 0.48)
+            case .due, .skipped: c = (0xF6EEFF, 0xCDB0FF, 0x8C6BD8, 0.48)
             case .paid: c = (0xF1FFD6, 0xD8F59A, 0x8FE3F0, 0.5)
             case .late: c = (0xFFE4E5, 0xF5A0A4, 0xD35E67, 0.5)
             case .payday: c = (0xE9FFF6, 0x9FE8CF, 0x3FA889, 0.5)
@@ -542,7 +547,7 @@ extension BillCalendar {
                 return [BoxShadow(Color(hex: 0xCDB0FF, opacity: 0.55), blur: 12),
                         .inner(Color.black.opacity(0.18), y: -2),
                         .inner(Color.white.opacity(0.35), spread: 2)]
-            case .paid:
+            case .paid, .skipped:
                 return []
             case .late:
                 return [BoxShadow(Color(hex: 0xF5A0A4, opacity: 0.65), blur: 14)]

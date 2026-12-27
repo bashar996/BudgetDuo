@@ -473,14 +473,16 @@ struct WantListView: View {
         if editing == x.id {
             editCard(L, x)
             editButtons(L, x)
+        } else if x.state == .waiting, asking == x.id, let w = x.wait {
+            // Fix 21 (Wait26DuoYes, Wait26DuoShort): while it asks, the stage and the picture give
+            // way to the jar card at the top, Hold when it's bought right under it.
+            askPart(L, w)
         } else {
             WantStage(state: x.state)
             hero(L, x)
             switch x.state {
             case .waiting:
-                if let w = x.wait {
-                    if asking == x.id { askPart(L, w) } else { waitingPart(L, w) }
-                }
+                if let w = x.wait { waitingPart(L, w) }
             case .saving:
                 if let p = x.plan { savingPart(L, p, x) }
             case .bought:
@@ -612,20 +614,18 @@ struct WantListView: View {
         .accessibilityHint("Asks about \(w.name) again in 2 days")
     }
 
-    /// After Still want it: buy now (the jar it comes from, what's left now and after; Hold when
-    /// it's bought) or save up (how many months; Start saving). Too big for what's left: saving
-    /// up comes first, ready next month to start with.
+    /// After Still want it: the jar card first (the jar it comes from, what's left now and after),
+    /// Hold when it's bought right under it, then save up (how many months; Start saving) and Not
+    /// now. Too big for what's left: saving up comes first, ready next month to start with.
     @ViewBuilder
     private func askPart(_ L: Ledger, _ w: WaitItem) -> some View {
         let fit = WaitList.fit(amount: w.amt, cat: w.cat, rows: L.jarRows, household: L.household, billCat: L.parentsBillCat)
         let m = L.money
-        Text("Buy it now, or save up?").font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
-            .foregroundStyle(Tok.text)
-            .padding(.horizontal, 4).padding(.top, 4)
-            .accessibilityAddTraits(.isHeader)
         WantJarCard(L: L, item: w, fit: fit, tall: size == .duo, still: reduce) { cat in
             store.updateHousehold(["waitList.\(w.id).cat": cat])
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Buy \(w.name) now for \(m.f(w.amt)), or save up?")
         if fit.fits {
             HoldButton("Hold when it’s bought", doneTitle: "Hold when it’s bought", done: false, kind: .primary,
                        full: true, voiceLabel: "Log \(w.name), \(m.f(w.amt)), in \(fit.jar)", height: 56) {

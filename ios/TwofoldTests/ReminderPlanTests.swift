@@ -141,7 +141,8 @@ final class ReminderPlanTests: XCTestCase {
         XCTAssertNil(ReminderKind.of(id: "other.thing"))
         XCTAssertFalse(ReminderKind.missingAmount.limited)
         XCTAssertFalse(ReminderKind.nudge.carries)
-        XCTAssertEqual(ReminderKind.allCases.filter(\.defaultOn), [.renewal, .nudge, .payday, .stillWant])
+        XCTAssertEqual(ReminderKind.allCases.filter(\.defaultOn), [.renewal, .billDue, .nudge, .payday, .stillWant])
+        XCTAssertEqual(ReminderKind.of(id: "reminder.billDue.2026-12-18"), .billDue)
     }
 
     private func tx(_ id: String, _ date: String, _ name: String, _ amt: Double, who: Who = .a, billId: String? = nil) -> Tx {
@@ -228,5 +229,88 @@ final class ReminderPlanTests: XCTestCase {
         XCTAssertEqual(ReminderSnooze.waitMore(due: "2026-12-12", today: "2026-12-12"), "2026-12-14")
         XCTAssertEqual(ReminderSnooze.waitMore(due: "2026-12-10", today: "2026-12-12"), "2026-12-14")
         XCTAssertEqual(ReminderSnooze.waitMore(due: "2026-12-20", today: "2026-12-12"), "2026-12-22")
+    }
+
+    // MARK: Fix 17: Bill due
+
+    func testABillDueComesAfterARenewalOnTheSameDay() {
+        XCTAssertLessThan(ReminderKind.renewal.rank, ReminderKind.billDue.rank)
+        XCTAssertLessThan(ReminderKind.billDue.rank, ReminderKind.moneyDate.rank)
+        let renewal = oneOff(.renewal, "cloud", day: 13, hour: 10)
+        let bills = oneOff(.billDue, "2026-12-15", day: 13, hour: 10)
+        let fires = plan([bills, renewal])
+        XCTAssertEqual(fires.map(\.want), ["reminder.renewal.cloud", "reminder.billDue.2026-12-15"])
+        // The bill reminder carries to the next free day.
+        XCTAssertEqual(fires.last?.at, at(14, 10))
+    }
+
+    private func ledger(_ bills: [Bill], today: String = "2026-12-12") -> Ledger {
+        let h = Household.new(uid: "u", nameA: "Bashar", nameB: "Eman", currency: "AED")
+        return Ledger(household: h, tx: [], accounts: [], bills: bills, goals: [], today: DateKit.date(today))
+    }
+
+    private func bill(_ id: String, _ name: String, day: Int, sub: Bool = false, paid: [String: Bool] = [:],
+                      skip: [String: Bool]? = nil) -> Bill {
+        var b = Bill(id: id, day: day, name: name, amt: 100, cat: "utilities", sub: sub, paid: paid)
+        b.skip = skip
+        return b
+    }
+
+    func testOneBillDueReminderForEachDayTwoDaysBefore() {
+        let bills = [bill("ph", "Phone bills", day: 18), bill("rent", "Rent", day: 18), bill("dewa", "DEWA", day: 25),
+                     bill("gym", "Gym", day: 20, sub: true), bill("net", "Internet", day: 13),
+                     bill("water", "Water", day: 22, paid: ["2026-12": true]),
+                     bill("school", "School", day: 28, skip: ["2026-12": true]), bill("gas", "Gas", day: 12)]
+        let groups = BillDueReminder.groups(ledger(bills))
+        let dec: [BillDueGroup] = groups.filter { $0.due.hasPrefix("2026-12") }
+        // Gas is due today; Gym is a subscription; Water is paid; School is skipped this month.
+        // Internet's day (yesterday) has gone by, but it's kept: a reminder that lost its day
+        // still comes on the next free one.
+        XCTAssertEqual(dec.map(\.due), ["2026-12-13", "2026-12-18", "2026-12-25"])
+        XCTAssertEqual(dec.first?.day, "2026-12-11")
+        XCTAssertEqual(dec.dropFirst().first?.day, "2026-12-16")
+        XCTAssertEqual(dec.dropFirst().first?.names, ["Phone bills", "Rent"])
+        // January's come too, School and Water among them.
+        let jan: [String] = groups.filter { $0.due.hasPrefix("2027-01") }.flatMap(\.names)
+        XCTAssertTrue(jan.contains("School"))
+        XCTAssertTrue(jan.contains("Water"))
+        XCTAssertFalse(jan.contains("Gym"))
+    }
+
+    func testBillDueWordsHaveNoAmounts() {
+        let one = BillDueGroup(due: "2026-12-18", day: "2026-12-16", names: ["Phone bills"], billIds: ["ph"])
+        XCTAssertEqual(BillDueReminder.title(one), "Phone bills Due Friday")
+        XCTAssertEqual(BillDueReminder.body(one), "Not paid yet.")
+        let two = BillDueGroup(due: "2026-12-18", day: "2026-12-16", names: ["Phone bills", "Rent"], billIds: ["ph", "rent"])
+        XCTAssertEqual(BillDueReminder.title(two), "Phone bills and Rent Due Friday")
+        let three = BillDueGroup(due: "2026-12-18", day: "2026-12-16", names: ["DEWA", "Phone bills", "Rent"],
+                                 billIds: ["d", "ph", "rent"])
+        XCTAssertEqual(BillDueReminder.title(three), "3 Bills Due Friday")
+        XCTAssertEqual(BillDueReminder.body(three), "DEWA, Phone bills and Rent.")
+    }
+
+    // MARK: Fix 26: the evening nudge
+
+    func testTypedSpendReadsAnAmountAndAPlace() {
+        XCTAssertEqual(TypedSpend.read("18 coffee"), TypedSpend(amount: 18, name: "coffee"))
+        XCTAssertEqual(TypedSpend.read("Karak House 12.5"), TypedSpend(amount: 12.5, name: "Karak House"))
+        XCTAssertEqual(TypedSpend.read("AED 18,50 lulu"), TypedSpend(amount: 18.5, name: "lulu"))
+        XCTAssertEqual(TypedSpend.read("1,250 ikea"), TypedSpend(amount: 1250, name: "ikea"))
+        XCTAssertNil(TypedSpend.read("coffee"))
+        XCTAssertNil(TypedSpend.read("18"))
+        XCTAssertNil(TypedSpend.read("18 coffee 20"))
+        XCTAssertNil(TypedSpend.read("0 coffee"))
+        XCTAssertNil(TypedSpend.read(nil))
+    }
+
+    func testTheSavedNotificationNamesTheJarNotABalance() {
+        let h = Household.new(uid: "u", nameA: "Bashar", nameB: "Eman", currency: "AED")
+        let coffee = UsualSpend(name: "Coffee", cat: "dining", amt: 18, acct: "cur", who: "A")
+        let jar: String = UsualSpend.jarName("dining", h)
+        XCTAssertEqual(jar, "Weekly jar")
+        XCTAssertEqual(coffee.saved(jar: jar), "✓ Coffee 18 · Weekly jar")
+        XCTAssertEqual(UsualSpend.jarName("fun", h), "Entertainment")
+        XCTAssertEqual(UsualSpend.jarName("allowA", h), "Pocket money")
+        XCTAssertEqual(UsualSpend.jarName("nothing-like-this", h), "Spending")
     }
 }

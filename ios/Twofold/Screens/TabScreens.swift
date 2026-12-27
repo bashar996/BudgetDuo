@@ -35,14 +35,17 @@ private struct TabPane<Content: View>: View {
     }
 }
 
-/// A folded page's big title (28pt, as the folded boards' tab titles).
+/// A folded page's big title (28pt, as the folded boards' tab titles). On the open Duo's right
+/// half it's 26pt (as Budget's) and leaves the sync line to the still scene beside it.
 private struct TabBigTitle: View {
     var text: String
+    @Environment(\.halfPane) private var halfPane
     var body: some View {
+        let size: CGFloat = halfPane ? 26 : 28
         VStack(alignment: .leading, spacing: 4) {
-            Text(text).font(.geist(28, .semibold)).tracking(em: -0.02, size: 28).foregroundStyle(Tok.text)
+            Text(text).font(.geist(size, .semibold)).tracking(em: -0.02, size: size).foregroundStyle(Tok.text)
                 .accessibilityAddTraits(.isHeader)
-            SyncIssueLine()
+            if !halfPane { SyncIssueLine() }
         }
         .padding(.horizontal, 4).padding(.top, 4)
     }
@@ -152,7 +155,8 @@ struct SavingsView: View {
     var body: some View {
         if let L = store.ledger() {
             TabPane {
-                if !halfPane { TabBigTitle(text: "Savings") }
+                // Every posture has the title (fix 24: the open Duo had none).
+                TabBigTitle(text: "Savings")
                 summary(L).rise(0)
                 PotsRoundUpCard(L: L)
                 if L.goals.isEmpty {

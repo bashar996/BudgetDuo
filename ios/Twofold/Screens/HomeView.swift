@@ -1015,7 +1015,7 @@ struct OverviewScene: View {
                 TwofoldMark()
                 // "Today" 24/600 on a 24pt line, the note 4pt under it.
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Today").font(.geist(24, .semibold)).tracking(em: -0.02, size: 24).foregroundStyle(Tok.text)
+                    Text(sceneTitle).font(.geist(24, .semibold)).tracking(em: -0.02, size: 24).foregroundStyle(Tok.text)
                         .lineBox(1, size: 24)
                         .accessibilityAddTraits(.isHeader)
                     Text(cap).font(.geist(12)).foregroundStyle(Tok.sub)
@@ -1026,6 +1026,12 @@ struct OverviewScene: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             biggest(L)
         }
+    }
+
+    /// Fix 24: beside Savings and More the scene is the app's ("Twofold"); beside Today, Budget and
+    /// Plan ahead it says "Today".
+    private var sceneTitle: String {
+        router.tab == .savings || router.tab == .more ? "Twofold" : "Today"
     }
 
     /// The three categories with the most spending this month: 34pt tiles (11 corner), each

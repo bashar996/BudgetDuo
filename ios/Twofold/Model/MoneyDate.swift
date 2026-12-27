@@ -122,6 +122,8 @@ enum MoneyDate {
                 if L.billEnded(b) { continue }
                 guard let due = Ledger.billDue(b, p), due >= today, due <= end else { continue }
                 if b.paid[String(due.prefix(7))] ?? false { continue }
+                // Fix 16: skipped this month.
+                if BillSkip.isSkipped(b, ym: String(due.prefix(7))) { continue }
                 let id: String = "\(b.id)-\(due)"
                 if seen.contains(id) { continue }
                 seen.insert(id)

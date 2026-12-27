@@ -8,11 +8,11 @@ import SwiftUI
 // "App says 8,650". Under them the gap as a warm ball, sized by how far off the app is
 // ("640 missing" / "extra"), over a dashed ghost ring; once every account matches, the two
 // coins with confetti. Right (or below): "What’s missing?" ("What came in?" when the banks have
-// more, "It matches" when done), up to three suggestions as tiles (hold to log one, as paying
-// always is; tap a logged one to undo it), "Something else" (Add entry), "Last months" (the
+// more, "It matches" when done), up to three suggestions as tiles (a tap logs one and the ball
+// shrinks by it; a second tap takes it back), "Something else" (Add entry), "Last months" (the
 // last six checks, a ✓ when matched) and "Look again later" / "Done until Jan 1", which saves
 // the month in `Household.matchLog` and goes back. Under it, this phone's reminder on the 1st.
-// Reduce Motion: the ball doesn't bob or grow, the coins don't sway, the hold doesn't sweep.
+// Reduce Motion: the ball doesn't bob or grow, the coins don't sway.
 
 /// Match25's colours (Night, Paper): `--zl`, `--zw`, `--zg`, `--zm` and the warm ball.
 enum MatchLook {
@@ -238,16 +238,17 @@ struct MatchBankView: View {
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], alignment: .leading, spacing: 10) {
             ForEach(kept) { x in
                 MatchTile(emoji: emoji(x.s, L), amount: L.money.num(x.s.amount), name: x.s.name, note: "Logged", logged: true,
-                          holdToLog: false, voice: "\(x.s.name), \(L.money.f(x.s.amount)). Logged",
+                          hint: "Takes it back out, with Undo", voice: "\(x.s.name), \(L.money.f(x.s.amount)). Logged",
                           onLog: {}, onUndo: { undo(x) })
             }
             ForEach(shown) { s in
                 MatchTile(emoji: emoji(s, L), amount: L.money.num(s.amount), name: s.name, note: MatchBank.note(s), logged: false,
-                          holdToLog: true, voice: "\(s.name), \(L.money.f(s.amount)). \(MatchBank.spokenNote(s))",
+                          hint: "Logs it. Tap it again to take it back",
+                          voice: "\(s.name), \(L.money.f(s.amount)). \(MatchBank.spokenNote(s))",
                           onLog: { logSuggestion(s) }, onUndo: {})
             }
             MatchTile(emoji: "➕", amount: "", name: "Something else", note: missing ? "Log it now" : "Log what came in",
-                      logged: false, holdToLog: false, voice: missing ? "Log something else" : "Log money that came in",
+                      logged: false, hint: "Opens Add entry", voice: missing ? "Log something else" : "Log money that came in",
                       onLog: { somethingElse(L, lines) }, onUndo: {})
         }
     }
@@ -664,51 +665,33 @@ private struct MatchFace: View {
 }
 
 /// A suggestion (".su", 26pt corners, at least 118 tall): the emoji (30pt) and the amount (22pt)
-/// on top, the name (15pt) and why (12pt) below. Hold for a second to log it (the light sweeps
-/// in from the left; "Keep holding…"); logged, it turns lime with a tick, and a tap undoes it.
-/// "Something else" (and a logged tile) is a plain tap.
+/// on top, the name (15pt) and why (12pt) below. A tap logs it (Match25: no hold); logged, it
+/// turns lime with a tick, and a second tap takes it back. "Something else" opens Add entry.
 private struct MatchTile: View {
     let emoji: String
     let amount: String
     let name: String
     let note: String
     let logged: Bool
-    let holdToLog: Bool
+    /// What a tap does, for VoiceOver.
+    let hint: String
     let voice: String
     let onLog: () -> Void
     let onUndo: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var holding = false
-    @State private var progress: CGFloat = 0
 
-    init(emoji: String, amount: String, name: String, note: String, logged: Bool, holdToLog: Bool, voice: String,
+    init(emoji: String, amount: String, name: String, note: String, logged: Bool, hint: String, voice: String,
          onLog: @escaping () -> Void, onUndo: @escaping () -> Void) {
         self.emoji = emoji; self.amount = amount; self.name = name; self.note = note; self.logged = logged
-        self.holdToLog = holdToLog; self.voice = voice; self.onLog = onLog; self.onUndo = onUndo
+        self.hint = hint; self.voice = voice; self.onLog = onLog; self.onUndo = onUndo
     }
 
     var body: some View {
-        if logged || !holdToLog {
-            Button(action: logged ? onUndo : onLog) { face }
-                .buttonStyle(PressStyle(scale: 0.97))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(voice)
-                .accessibilityAddTraits(logged ? [.isButton, .isSelected] : .isButton)
-                .accessibilityHint(logged ? "Deletes it again, with Undo" : "Opens Add entry")
-        } else {
-            face
-                .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .onLongPressGesture(minimumDuration: 1.0, maximumDistance: 40) {
-                    confirm()
-                } onPressingChanged: { (pressing: Bool) in
-                    if pressing { start() } else if holding { cancel() }
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(voice)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Logs it. Double-tap, or touch and hold")
-                .accessibilityAction { onLog() }
-        }
+        Button(action: logged ? onUndo : onLog) { face }
+            .buttonStyle(PressStyle(scale: 0.97))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(voice)
+            .accessibilityAddTraits(logged ? [.isButton, .isSelected] : .isButton)
+            .accessibilityHint(hint)
     }
 
     private var face: some View {
@@ -724,7 +707,7 @@ private struct MatchTile: View {
             Spacer(minLength: 10)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.geist(15, .semibold)).lineLimit(2)
-                Text(holding ? "Keep holding…" : note).font(.geist(12))
+                Text(note).font(.geist(12))
                     .foregroundStyle(logged ? MatchLook.loggedSub : MatchLook.mute)
                     .lineLimit(2)
             }
@@ -744,6 +727,7 @@ private struct MatchTile: View {
                     .accessibilityHidden(true)
             }
         }
+        .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     }
 
     @ViewBuilder
@@ -752,34 +736,9 @@ private struct MatchTile: View {
         if logged {
             shape.fill(MatchLook.loggedFill)
         } else {
-            ZStack(alignment: .leading) {
-                shape.fill(MatchLook.wash)
-                GeometryReader { g in
-                    Rectangle().fill(MatchLook.loggedFill)
-                        .frame(width: g.size.width * progress)
-                }
-                .clipShape(shape)
-                .opacity(0.55)
-                shape.strokeBorder(holding ? MatchLook.focus : MatchLook.line, lineWidth: 1.5)
-            }
+            shape.fill(MatchLook.wash)
+                .overlay(shape.strokeBorder(MatchLook.line, lineWidth: 1.5))
         }
-    }
-
-    private func start() {
-        holding = true
-        if reduce { return }
-        withAnimation(.timingCurve(0.45, 0, 0.6, 1, duration: 1.0)) { progress = 1 }
-    }
-
-    private func cancel() {
-        holding = false
-        withAnimation(Motion.pick(reduce, .easeOut(duration: 0.3))) { progress = 0 }
-    }
-
-    private func confirm() {
-        holding = false
-        progress = 0
-        onLog()
     }
 }
 

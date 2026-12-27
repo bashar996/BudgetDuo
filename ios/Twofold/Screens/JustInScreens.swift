@@ -39,6 +39,9 @@ enum AutoLook {
     static let lime = Color(hex: 0xD8F59A)
     static let sky = Color(hex: 0x8FE3F0)
     static let placeMark = Color(hex: 0x9FDDF2)
+    /// `--zy`: the dashed edge of "Which card is this?" and of its digits in the text (yellow;
+    /// dark amber in Paper).
+    static let ask = Color.dyn(0xF3D98B, 0x7A5200)
 
     static var okPill: LinearGradient {
         LinearGradient(colors: [Color(hex: 0xD8F59A), Color(hex: 0x8FE3F0)], startPoint: .leading, endPoint: .trailing)
@@ -419,8 +422,8 @@ struct JustInView: View {
         return VStack(spacing: 0) {
             AutoReadStrip(parts: parts)
             JustInCardLink()
-            PayCardFace(name: name, tagLabel: "", tagValue: added, last4: digits, foot: foot, used: nil,
-                        palette: a.map { JustIn.palette($0, L) } ?? 0, height: 152)
+            JustInCardFace(name: name, amount: added, digits: digits, foot: foot,
+                           palette: a.map { JustIn.palette($0, L) } ?? 0)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(spoken)
             Button { router.openAutoLog() } label: {
@@ -440,21 +443,22 @@ struct JustInView: View {
         let parts: [AutoReadPart] = JustIn.readParts(t, L, item: inbox.item(forTx: t.id), card: digits)
         let choices: [Account] = AutoLog.cardChoices(accounts: L.accounts)
         return VStack(spacing: 0) {
-            AutoReadStrip(parts: parts)
+            AutoReadStrip(parts: parts, askingCard: true)
             JustInCardLink()
             JustInCardAsk(amount: fmt(t.amt), digits: digits)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("Which card is this? \(t.name), \(L.money.f(t.amt)), on a card ending \(digits). Asked once.")
                 .accessibilityAddTraits(.isHeader)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 8)], spacing: 8) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 10)], spacing: 10) {
                 ForEach(choices) { (a: Account) in
-                    JustInCardChoice(name: a.name, sub: JustIn.digits(a, L).map { "··" + $0 } ?? a.type.label) {
+                    JustInCardChoice(name: a.name, sub: JustIn.digits(a, L).map { "··" + $0 } ?? a.type.label,
+                                     palette: JustIn.palette(a, L)) {
                         pickCard(L, t, digits, a)
                     }
                     .accessibilityLabel(JustIn.digits(a, L).map { "\(a.name), ending \($0)" } ?? a.name)
                     .accessibilityHint("Files every payment on the card ending \(digits) here, on both phones")
                 }
-                JustInCardChoice(name: "New card", sub: "+") {
+                JustInCardChoice(name: "New card", sub: "+", palette: nil) {
                     router.form = .newCardEnding(digits)
                 }
                 .accessibilityLabel("New card")
@@ -576,8 +580,18 @@ struct JustInView: View {
         let rows: [Tx] = L.tx.filter { $0.date == L.todayIso && $0.id != skip && ($0.type == .expense || $0.via != nil) }
             .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
         let shown: [Tx] = Array(rows.prefix(6))
+        // Fix28Card: on the open Duo the right half starts with its heading. The list also keeps
+        // spends typed by hand, so the heading only says "themselves" when every row did.
+        let allAuto: Bool = shown.allSatisfy { $0.via != nil }
+        let heading: String = allAuto ? "Logged themselves today" : "Logged today"
         return Group {
             if !shown.isEmpty {
+                if posture == .wide {
+                    Text(heading).font(.geist(14)).foregroundStyle(AutoLook.mute)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 4).padding(.bottom, -4)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 VStack(spacing: 0) {
                     ForEach(Array(shown.enumerated()), id: \.element.id) { k, t in
                         let unsure: Bool = AutoLog.askedCard(t.ask) != nil
@@ -599,7 +613,7 @@ struct JustInView: View {
                 .padding(.vertical, 8).padding(.horizontal, 16)
                 .glassCard(padding: 0, radius: 30)
                 .accessibilityElement(children: .contain)
-                .accessibilityLabel("Today")
+                .accessibilityLabel(posture == .wide ? heading : "Today")
             }
         }
     }
@@ -1065,6 +1079,9 @@ struct JustInReadCard: View {
 /// was never kept. VoiceOver reads it as one line.
 struct AutoReadStrip: View {
     var parts: [AutoReadPart]
+    /// Fix28Card: while Just in asks which card it was, the digits wear the question's yellow
+    /// dashed edge (".msg .q") instead of the lavender fill.
+    var askingCard = false
 
     static let cardMark = Color(hex: 0xD9C8FF)
     static let missingMark = Color(hex: 0xFFE2A6)
@@ -1072,7 +1089,12 @@ struct AutoReadStrip: View {
     var body: some View {
         FlowRow(spacing: 5) {
             ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
-                if let m = mark(p.mark) {
+                if askingCard && p.mark == .card {
+                    Text(p.text).font(.geist(15, .semibold)).foregroundStyle(AutoLook.ask)
+                        .padding(.horizontal, 9).padding(.vertical, 3)
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(AutoLook.ask, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+                } else if let m = mark(p.mark) {
                     Text(p.text).font(.geist(15, .semibold)).foregroundStyle(AutoLook.ink)
                         .padding(.horizontal, 9).padding(.vertical, 3)
                         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(m))
@@ -1109,54 +1131,122 @@ struct JustInCardLink: View {
     }
 }
 
-/// "Which card is this?" (".pcard.ask"): a dashed card with the amount, its digits and
-/// "Asked once".
+/// "Which card is this?" (".pc.ask"): a card 150 high with a yellow dashed edge, the question
+/// and the amount (30pt), its digits and "Asked once".
 struct JustInCardAsk: View {
     var amount: String
     var digits: String
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("Which card is this?").font(.geist(16, .semibold)).foregroundStyle(Tok.text)
                     .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                Text(amount).font(.geist(26, .semibold)).foregroundStyle(Tok.text).lineLimit(1).fixedSize()
+                Text(amount).font(.geist(30, .semibold)).tracking(em: -0.03, size: 30)
+                    .foregroundStyle(Tok.text).lineLimit(1).fixedSize()
             }
             Spacer(minLength: 12)
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("•••• " + digits)
-                    .font(.system(size: 15, weight: .medium, design: .monospaced))
-                    .tracking(em: 0.12, size: 15)
+                    .font(.system(size: 17, weight: .medium, design: .monospaced))
+                    .tracking(em: 0.1, size: 17)
                     .foregroundStyle(Tok.text).lineLimit(1).fixedSize()
                 Spacer(minLength: 0)
-                Text("Asked once").font(.geist(12)).foregroundStyle(AutoLook.mute).lineLimit(1)
+                Text("Asked once").font(.geist(14, .medium)).foregroundStyle(AutoLook.mute).lineLimit(1)
             }
         }
-        .padding(.vertical, 16).padding(.horizontal, 18)
-        .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
+        .padding(.vertical, 18).padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, minHeight: 150, alignment: .topLeading)
         .background(shape.fill(AutoLook.wash))
-        .overlay(shape.strokeBorder(AutoLook.ghost, style: StrokeStyle(lineWidth: 1.5, dash: [7, 6])))
+        .overlay(shape.strokeBorder(AutoLook.ask, style: StrokeStyle(lineWidth: 2, dash: [8, 6])))
     }
 }
 
-/// One card to pick (".pk button"): its name over its digits, or "New card" over "+".
+/// Known card (".pc"): the card it went on, in its own colours, 150 high with 24 corners: the
+/// name (16pt) and the amount added (30pt), then its digits (monospaced 17pt) and what it owes.
+struct JustInCardFace: View {
+    var name: String
+    var amount: String
+    var digits: String
+    var foot: String
+    var palette: Int
+
+    private static let ink = Color(hex: 0xFFFFFF)
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        let c: [Color] = PayCardPalette.colors(palette)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(name).font(.geist(16, .semibold)).foregroundStyle(Self.ink)
+                    .lineLimit(1).truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(amount).font(.geist(30, .semibold)).tracking(em: -0.03, size: 30)
+                    .foregroundStyle(Self.ink).lineLimit(1).fixedSize()
+            }
+            Spacer(minLength: 8)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(digits.isEmpty ? "••••" : "•••• " + digits)
+                    .font(.system(size: 17, weight: .medium, design: .monospaced))
+                    .tracking(em: 0.1, size: 17)
+                    .foregroundStyle(Self.ink).lineLimit(1).fixedSize()
+                Spacer(minLength: 0)
+                Text(foot).font(.geist(14, .medium)).foregroundStyle(Self.ink)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+        }
+        .padding(.vertical, 18).padding(.horizontal, 20)
+        .frame(maxWidth: .infinity, minHeight: 150, maxHeight: 150, alignment: .topLeading)
+        .background {
+            shape.fill(LinearGradient(colors: c, startPoint: .topLeading, endPoint: .bottomTrailing))
+            // The sheen (115°, white .2 → 0 at 45%).
+            shape.fill(LinearGradient(stops: [.init(color: Color.white.opacity(0.2), location: 0),
+                                              .init(color: Color.white.opacity(0), location: 0.45)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+        .overlay {
+            shape.stroke(Color.white.opacity(0.3), lineWidth: 1)
+                .mask(alignment: .top) { Rectangle().frame(height: 3) }
+                .clipShape(shape)
+        }
+        .background {
+            shape.fill(c[0].opacity(0.55)).blur(radius: 16).offset(y: 14).padding(.horizontal, 12)
+        }
+    }
+}
+
+/// One card to pick (".mc"): a small card in its own colours, 78 high with 18 corners, its name
+/// (14pt) over its digits; "New card" (`palette` nil) is a dashed outline over "+".
 struct JustInCardChoice: View {
     var name: String
     var sub: String
+    var palette: Int?
     var action: () -> Void
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         Button(action: action) {
-            VStack(spacing: 3) {
-                Text(name).font(.geist(15, .semibold)).foregroundStyle(Tok.text).lineLimit(1).minimumScaleFactor(0.8)
-                Text(sub).font(.geist(12)).foregroundStyle(AutoLook.mute).lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name).font(.geist(14, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                Text(sub).font(.geist(12, .medium)).opacity(0.9).lineLimit(1)
             }
-            .padding(.horizontal, 10)
-            .frame(maxWidth: .infinity, minHeight: 58)
-            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(AutoLook.wash))
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(AutoLook.line, lineWidth: 1.5))
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .foregroundStyle(palette == nil ? Tok.text : Color.white)
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 78, maxHeight: 78, alignment: .topLeading)
+            .background {
+                if let palette {
+                    let c: [Color] = PayCardPalette.colors(palette)
+                    shape.fill(LinearGradient(colors: c, startPoint: .topLeading, endPoint: .bottomTrailing))
+                    shape.stroke(Color.white.opacity(0.3), lineWidth: 1)
+                        .mask(alignment: .top) { Rectangle().frame(height: 3) }
+                        .clipShape(shape)
+                } else {
+                    shape.strokeBorder(AutoLook.ghost, style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                }
+            }
+            .contentShape(shape)
         }
         .buttonStyle(PressStyle(scale: 0.94, animation: Motion.bounce))
     }

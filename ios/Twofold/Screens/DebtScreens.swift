@@ -40,7 +40,7 @@ struct DebtView: View {
     var body: some View {
         if let L = store.ledger() {
             if item != nil && !wide && !Self.isEmpty(L) {
-                DebtNarrowPage(cap: "Debts", title: pageTitle(L)) {
+                DebtNarrowPage(cap: router.titleUnder(.debtItem(item ?? ""), or: "Debts"), title: pageTitle(L)) {
                     detailPart(L)
                 }
                 .onChange(of: itemExists(L)) { _, exists in
@@ -51,7 +51,7 @@ struct DebtView: View {
                 page(L)
             }
         } else {
-            SplitPage(title: "Debts", cap: "More", route: .debt) {
+            SplitPage(title: "Debts", cap: router.titleUnder(.debt, or: "More"), route: .debt) {
                 EmptyView()
             } detail: {
                 EmptyView()
@@ -60,11 +60,13 @@ struct DebtView: View {
     }
 
     private func page(_ L: Ledger) -> some View {
-        SplitPage(title: "Debts", cap: "More", route: .debt, note: headNote(L), spacing: 0) {
+        // Open Duo: the right half's own caption and title over what's open (fix 20).
+        let pane: (cap: String, title: String)? = wide && !Self.isEmpty(L) ? (cap: pageCap(L), title: pageTitle(L)) : nil
+        return SplitPage(title: "Debts", cap: router.titleUnder(.debt, or: "More"), route: .debt, note: headNote(L),
+                         spacing: 0, pane: pane) {
             listPart(L)
         } detail: {
             if wide && !Self.isEmpty(L) {
-                detailHead(L).padding(.top, 18)
                 detailPart(L)
             }
         }
@@ -280,19 +282,6 @@ struct DebtView: View {
     }
 
     // MARK: Details
-
-    /// Open Duo: the details' caption over what's open (22pt semibold), 4 in, 12 below.
-    private func detailHead(_ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Cap(pageCap(L))
-            Text(pageTitle(L)).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
-                .foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityAddTraits(.isHeader)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
-    }
 
     @ViewBuilder
     private func detailPart(_ L: Ledger) -> some View {
