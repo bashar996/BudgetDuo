@@ -356,7 +356,12 @@ struct ParentsRentView: View {
 /// the first of its 12 cheques, the days each cheque can be paid (from the bill's own day, written
 /// to the bill field by field, to `parentsDayTo`) and the category that is their rent
 /// (`parentsCat`; left out when it's the bill's own, so it follows the bill). Remove takes Parents'
-/// rent off Budget; the bill, its paid cheques and the entries stay as they are.
+/// rent off Budget; the bill, its paid cheques and the entries stay as they are, and a bill day
+/// this sheet moved goes back to what it was (`parentsBillDay`).
+///
+/// When budget months don't start on the 1st, the first day stays on the same side of the start
+/// day as the bill's own day: crossing it would move a budget month's due date into the other
+/// calendar month, and the month's paid cheque (`paid.<ym>`) would read wrongly.
 @MainActor
 struct ParentsSetupSheet: View {
     @Environment(HouseholdStore.self) private var store
@@ -373,8 +378,9 @@ struct ParentsSetupSheet: View {
         let h: Household? = L?.household
         let bills: [Bill] = (L?.bills ?? []).filter { !$0.sub && $0.debtId == nil }
         let isSet: Bool = !((h?.parentsBill ?? "").isEmpty)
-        let remove: (() -> Void)? = isSet ? { removeAll() } : nil
+        let remove: (() -> Void)? = isSet ? { removeAll(L) } : nil
         let picked: Bill? = bills.first { $0.id == bill }
+        let start: Int = h.map { Period.startDay(of: $0) } ?? 1
         FormSheetFrame(kicker: isSet ? "Change parents' rent" : "Set up parents' rent", title: "Parents' rent",
                        canSave: picked != nil, onSave: { save(L) }, onDelete: remove,
                        deleteMessage: "Parents' rent goes from Budget. The bill, its paid cheques and your entries stay as they are.") {
@@ -392,9 +398,12 @@ struct ParentsSetupSheet: View {
             if let b = picked {
                 monthStepper.padding(.top, 14)
                 FormLabel("When it can be paid").padding(.top, 22)
-                OrdinalDayStepper(label: "From the", day: $dayFrom)
+                OrdinalDayStepper(label: "From the", day: $dayFrom, range: fromRange(b, h))
                 OrdinalDayStepper(label: "Late after the", day: $dayTo, range: dayFrom...31)
                     .padding(.top, 8)
+                if start > 1 {
+                    note(startNote(b, h, start: start))
+                }
                 note("Parents' rent: \(RentJar.between(from: dayFrom, to: max(dayFrom, dayTo))). It's late only after the \(RentJar.ordinal(max(dayFrom, dayTo))).")
                 FormLabel("Counted as").padding(.top, 22)
                 note("The category that is your parents' rent. It's never a jar on Budget, and what's in it, older entries too, counts once, with the cheques.")
@@ -430,6 +439,27 @@ struct ParentsSetupSheet: View {
             .padding(.top, 6)
     }
 
+    /// The bill's own day before this sheet moved it (`parentsBillDay`), else its day.
+    private func baseDay(_ b: Bill, _ h: Household?) -> Int {
+        if let h, h.parentsBill == b.id, let d = h.parentsBillDay { return d }
+        return b.day
+    }
+
+    /// The days the first day can be: any with calendar months; else the same side of the budget
+    /// month's start day as the bill's own day.
+    private func fromRange(_ b: Bill, _ h: Household?) -> ClosedRange<Int> {
+        let start: Int = h.map { Period.startDay(of: $0) } ?? 1
+        guard start > 1 else { return 1...31 }
+        return baseDay(b, h) < start ? 1...(start - 1) : start...31
+    }
+
+    /// "Your budget months start on the 25th, so its first day stays from the 1st to the 24th."
+    private func startNote(_ b: Bill, _ h: Household?, start: Int) -> String {
+        let r = fromRange(b, h)
+        let span: String = "from the \(RentJar.ordinal(r.lowerBound)) to the \(RentJar.ordinal(r.upperBound))"
+        return "Your budget months start on the \(RentJar.ordinal(start)), so its first day stays \(span), in the same budget month as before."
+    }
+
     /// "First of the 12 cheques": − Sep 2026 +
     private var monthStepper: some View {
         HStack(spacing: 10) {
@@ -460,7 +490,8 @@ struct ParentsSetupSheet: View {
         } else {
             days = (from: b.day, to: b.day + RentJar.parentsGrace)
         }
-        dayFrom = max(1, min(31, days.from))
+        let r: ClosedRange<Int> = fromRange(b, L?.household)
+        dayFrom = min(r.upperBound, max(r.lowerBound, days.from))
         dayTo = max(dayFrom, min(31, days.to))
         // A category picked for another bill stays picked; else it's this bill's own.
         if cat == b.cat { cat = nil }
@@ -483,26 +514,49 @@ struct ParentsSetupSheet: View {
     }
 
     /// Field by field (`updateHousehold`; the bill's day with `setBillDay`), so what the other
-    /// phone set elsewhere stays. Your own rent's fields aren't touched.
+    /// phone set elsewhere stays. Your own rent's fields aren't touched. The bill's own day before
+    /// it was first moved is kept (`parentsBillDay`); another bill picked gets its day back.
     private func save(_ L: Ledger?) {
-        guard let id = bill, let b = L?.bills.first(where: { $0.id == id }) else { return }
+        guard let id = bill, let L, let b = L.bills.first(where: { $0.id == id }) else { return }
+        let h: Household = L.household
         var fields: [AnyHashable: Any] = [:]
         var drop: [String] = []
         fields["parentsBill"] = id
         fields["parentsFrom"] = from
-        fields["parentsDayTo"] = max(dayFrom, dayTo)
+        let r: ClosedRange<Int> = fromRange(b, h)
+        let first: Int = min(r.upperBound, max(r.lowerBound, dayFrom))
+        fields["parentsDayTo"] = max(first, dayTo)
         if let c = cat, c != b.cat {
             fields["parentsCat"] = c
         } else {
             drop.append("parentsCat")
         }
+        // The bill picked before gets back the day this sheet gave it.
+        let oldId: String? = h.parentsBill
+        var original: Int? = oldId == id ? h.parentsBillDay : nil
+        if let o = oldId, o != id, let d = h.parentsBillDay, let old = L.bills.first(where: { $0.id == o }), old.day != d {
+            store.setBillDay(o, day: d)
+        }
+        if b.day != first {
+            if original == nil { original = b.day }
+            store.setBillDay(id, day: first)
+        }
+        if let d = original, d != first {
+            fields["parentsBillDay"] = d
+        } else {
+            drop.append("parentsBillDay")
+        }
         store.updateHousehold(fields)
         store.removeHouseholdFields(drop)
-        if b.day != dayFrom { store.setBillDay(id, day: dayFrom) }
     }
 
-    /// Parents' rent's set-up only: your own rent and the bill stay.
-    private func removeAll() {
-        store.removeHouseholdFields(["parentsBill", "parentsFrom", "parentsCat", "parentsDayTo"])
+    /// Parents' rent's set-up only: your own rent stays, and the bill keeps everything but a day
+    /// this sheet moved, which goes back (`parentsBillDay`).
+    private func removeAll(_ L: Ledger?) {
+        if let L, let id = L.household.parentsBill, let d = L.household.parentsBillDay,
+           let b = L.bills.first(where: { $0.id == id }), b.day != d {
+            store.setBillDay(id, day: d)
+        }
+        store.removeHouseholdFields(["parentsBill", "parentsFrom", "parentsCat", "parentsDayTo", "parentsBillDay"])
     }
 }

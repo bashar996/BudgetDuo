@@ -750,6 +750,8 @@ struct BudgetView: View {
     @State private var moveNote: String?
     /// Fix e6: the rent set-up sheet, from the Rent jar card's "Set it up".
     @State private var rentSetup = false
+    /// Parents' rent's own set-up, from its "Set it up" card.
+    @State private var parentsSetup = false
 
     /// Above this many categories search and filters show.
     private static let manyAt = 12
@@ -792,6 +794,13 @@ struct BudgetView: View {
             }
             .sheet(isPresented: $rentSetup) {
                 RentSetupSheet().environment(store).environment(router)
+            }
+            .background {
+                // A second sheet on a view of its own (one `.sheet` per view).
+                Color.clear
+                    .sheet(isPresented: $parentsSetup) {
+                        ParentsSetupSheet().environment(store).environment(router)
+                    }
             }
         }
     }
@@ -1338,20 +1347,20 @@ struct BudgetView: View {
         }
     }
 
-    /// Fix e6: the Rent jar card (your own rent only) and, while a parents' bill is picked, the
-    /// Parents' rent card beside it, the two the same height.
-    @ViewBuilder
+    /// Fix e6: the Rent jar card (your own rent only) and the Parents' rent card beside it (or,
+    /// with no parents' bill picked, its "Set it up" card), the two the same height. Each can be
+    /// set up whether or not the other is.
     private func rentCards(_ L: Ledger) -> some View {
         let c: RentCards = RentJar.cards(L)
-        if let b = c.parents {
-            HStack(alignment: .top, spacing: 12) {
-                rentCard(L, c.own)
-                parentsCard(L, c, b)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        } else {
+        return HStack(alignment: .top, spacing: 12) {
             rentCard(L, c.own)
+            if let b = c.parents {
+                parentsCard(L, c, b)
+            } else {
+                parentsSetUpCard()
+            }
         }
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -1457,7 +1466,7 @@ struct BudgetView: View {
     }
 
     /// Your own rent isn't set up: the empty jar, "Rent jar", "Not set up" and Set it up, which
-    /// opens the set-up sheet (your rent cheque, how often, the next date, your parents' bill).
+    /// opens its set-up sheet (your rent cheque, how often, the next date, when the share goes in).
     private func rentSetUpCard() -> some View {
         rentFrame {
             rentHead("Rent jar", pill: nil, pillColor: Tok.sub) {
@@ -1475,6 +1484,30 @@ struct BudgetView: View {
             GlowButton("Set it up", kind: .outline, compact: true, height: 44) { rentSetup = true }
                 .accessibilityLabel("Set up the rent jar")
                 .accessibilityHint("Your rent cheque, how often and the next date")
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// No parents' bill picked: 🏡, "Parents' rent", "Not set up" and Set it up, which opens
+    /// Parents' rent's own set-up (the bill, its 12 cheques, the days, its category).
+    private func parentsSetUpCard() -> some View {
+        rentFrame {
+            rentHead("Parents' rent", pill: nil, pillColor: Tok.sub) {
+                Text("🏡").font(.system(size: 24))
+                    .frame(width: 28, height: 36)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Parents' rent, not set up")
+            Text("Not set up").font(.geist(20, .semibold)).tracking(em: -0.02, size: 20)
+                .foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.top, 10)
+                .accessibilityHidden(true)
+            rentSub("Your parents' 12 monthly cheques, from a bill: never a jar, counted once.")
+            Spacer(minLength: 10)
+            GlowButton("Set it up", kind: .outline, compact: true, height: 44) { parentsSetup = true }
+                .accessibilityLabel("Set up parents' rent")
+                .accessibilityHint("Pick the bill, the first of its 12 cheques, the days it can be paid and its category")
         }
         .accessibilityElement(children: .contain)
     }
@@ -2853,7 +2886,9 @@ struct BudgetView: View {
     /// "A share of the next rent cheque, put in each payday" (or "on the 20th").
     private func rentWhen(_ L: Ledger) -> String {
         let h: Household = L.household
-        let when: String = RentJar.followsPayday(h) ? "each payday" : "on the \(RentJar.ordinal(RentJar.saveDay(h)))"
+        let day: String = "on the \(RentJar.ordinal(RentJar.saveDay(h)))"
+        let payday: String = Payday.hasPay(h) ? "each payday" : day + " (no payday set)"
+        let when: String = RentJar.followsPayday(h) ? payday : day
         return "A share of the next rent cheque, put in " + when
     }
 

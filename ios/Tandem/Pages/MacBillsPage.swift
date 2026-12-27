@@ -886,7 +886,9 @@ struct MacBillsMonth {
             let paid: Bool = weekly ? (t != nil) : (b.paid[String(iso.prefix(7))] ?? false)
             if stopped && !paid { continue }
             let amt: Double = paid ? (t?.amt ?? b.amt) : price
-            out.append(MacBillCharge(bill: b, iso: iso, paid: paid, late: !paid && iso < L.todayIso,
+            // Late only after its last day (`Ledger.payBy`: your parents' rent's window).
+            let late: Bool = !paid && L.isLate(b, due: iso)
+            out.append(MacBillCharge(bill: b, iso: iso, paid: paid, late: late,
                                      amt: amt, weekly: weekly, payment: t))
         }
         return out

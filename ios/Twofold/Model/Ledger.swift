@@ -211,6 +211,14 @@ struct Ledger {
         prevExpenses = pExp
         var psp: [String: Double] = [:]
         pExp.forEach { psp[$0.cat, default: 0] += $0.amt }
+        // Your parents' rent's category (`RentJar.parentsCat`). What rolls over counts their rent
+        // once: last month's entries a paid cheque already covered aren't taken off again
+        // (`RentJar.parentsDoubled`), so `totalAvail` (safe to spend, the Mac's Home bar) agrees.
+        let pc: ParentsCat? = RentJar.parentsCat(household, bills: bills)
+        if let c = pc?.id {
+            let prevDoubled: Double = RentJar.parentsDoubled(pExp, household, cat: c)
+            if prevDoubled > 0 { psp[c] = max(0, (psp[c] ?? 0) - prevDoubled) }
+        }
         // Rollover (Settings, shared with the Mac): last budget month's unspent limit (or
         // overspend) carries into this one, once there was spending last budget month.
         let roll = (household.rollover ?? false) && !pExp.isEmpty
@@ -232,7 +240,6 @@ struct Ledger {
         // Your parents' cheques are their bill's: the jars count without them. Their category is
         // their rent, counted once: the month's cheques, or what was logged by hand in a month
         // with none.
-        let pc: ParentsCat? = RentJar.parentsCat(household, bills: bills)
         parentsCat = pc
         let hasParents: Bool = !(household.parentsBill ?? "").isEmpty
         if !hasParents {
@@ -538,7 +545,13 @@ struct Ledger {
         }
     }
 
-    func spent(by w: Who) -> Double { monthExpenses.filter { $0.who == w }.reduce(0) { $0 + $1.amt } }
+    /// What each of you (or Joint) spent this month, your parents' rent once: entries logged by
+    /// hand in its category in a month with a cheque paid are left out (`RentJar.withoutDoubled`),
+    /// so the three add up to `totalSpent`. Settle up counts every entry as paid (`settleUp`).
+    func spent(by w: Who) -> Double {
+        RentJar.withoutDoubled(monthExpenses, household, cat: parentsCat?.id)
+            .filter { $0.who == w }.reduce(0) { $0 + $1.amt }
+    }
 
     // MARK: Custom categories
 
@@ -877,7 +890,10 @@ struct Ledger {
             // The same number of days into last budget month.
             let prev = period.previous
             let idx = dayIndex
-            let lastMonthSoFar = prevExpenses.filter { prev.dayIndex($0.date) <= idx }.reduce(0) { $0 + $1.amt }
+            // Both months count your parents' rent once (`totalSpent` does).
+            let upTo: [Tx] = prevExpenses.filter { prev.dayIndex($0.date) <= idx }
+            let lastMonthSoFar: Double = upTo.reduce(0) { $0 + $1.amt }
+                - RentJar.parentsDoubled(upTo, household, cat: parentsCat?.id)
             let diff = lastMonthSoFar - totalSpent
             out.append(diff >= 0 ? "You’ve spent \(money.f(diff)) less than at this point last month. Nicely done, you two."
                                  : "Spending is \(money.f(-diff)) ahead of this point last month — worth a quick look together.")

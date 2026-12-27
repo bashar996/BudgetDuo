@@ -507,9 +507,15 @@ final class ParentsRentTests: XCTestCase {
         XCTAssertEqual(counted.carry, 0, accuracy: 0.001)
         XCTAssertEqual(L.parentsDoubled, 150, accuracy: 0.001)
         XCTAssertEqual(L.totalSpent, 2000, accuracy: 0.001)
-        // No jar spends any of it.
+        // What rolls over counts it once too: November's 100 logged by hand next to its cheque
+        // isn't taken off again (the category's own carry, and `totalAvail`).
+        XCTAssertEqual(raw.carry, 0, accuracy: 0.001)
+        // No jar spends any of it. Groceries (nothing spent in November) rolls its 1,000 over.
         XCTAssertEqual(SpendingJars.spent(L), 0, accuracy: 0.001)
-        XCTAssertEqual(SpendingJars.total(L), 1000, accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.total(L), 2000, accuracy: 0.001)
+        // Who spent adds up to the month's total.
+        let who: Double = L.spent(by: .a) + L.spent(by: .b) + L.spent(by: .joint)
+        XCTAssertEqual(who, L.totalSpent, accuracy: 0.001)
         XCTAssertEqual(L.jarExpenses.map(\.id), ["toys"])
         let s = try XCTUnwrap(SafeToday.compute(L, carry: .spread))
         XCTAssertEqual(s.monthSpent, 0, accuracy: 0.001)

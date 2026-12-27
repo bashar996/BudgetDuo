@@ -117,6 +117,9 @@ struct Household: Codable, Equatable {
     /// The bill that is your parents' rent (one cheque a month), if any. Its own `day` is the
     /// first day of the month it can be paid.
     var parentsBill: String?
+    /// The picked bill's own day before Parents' rent's set-up moved it (its first day), so
+    /// removing Parents' rent or picking another bill puts it back. Missing = never moved.
+    var parentsBillDay: Int?
     /// The month of the first of your parents' 12 cheques ("yyyy-MM"); a new book of 12 starts
     /// every 12 months from it.
     var parentsFrom: String?

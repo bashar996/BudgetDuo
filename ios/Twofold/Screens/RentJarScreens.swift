@@ -354,6 +354,8 @@ struct RentJarView: View {
     @Environment(\.railShown) private var railShown
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var setup = false
+    /// Parents' rent's own set-up, from the link while it isn't set up.
+    @State private var parentsSetup = false
 
     private var wide: Bool { router.isWide && !halfPane }
     /// Upright (bottom bar): the jar keeps to a phone's width.
@@ -405,6 +407,9 @@ struct RentJarView: View {
         }
         // Fix 27: green while on track (Rent25Duo), amber once a month is behind (Rent25DuoLate).
         .environment(\.pageGlow, (jar?.behind ?? 0) > 0 ? PageGlow.rentBehind : PageGlow.rentOnTrack)
+        .sheet(isPresented: $parentsSetup) {
+            ParentsSetupSheet().environment(store).environment(router)
+        }
     }
 
     // MARK: Numbers
@@ -421,9 +426,11 @@ struct RentJarView: View {
     /// Nothing behind and nothing due today.
     private func onTrack(_ j: RentJarState) -> Bool { j.behind == 0 && j.dueToday == nil }
 
-    /// "payday (the 25th)" or "the 20th".
-    private func whenWords(_ j: RentJarState) -> String {
-        j.followsPayday ? "payday (the \(RentJar.ordinal(j.saveDay)))" : "the \(RentJar.ordinal(j.saveDay))"
+    /// "payday (the 25th)", "the 20th", or with no pay set "the 1st (no payday set)".
+    private func whenWords(_ j: RentJarState, hasPay: Bool) -> String {
+        let day: String = "the \(RentJar.ordinal(j.saveDay))"
+        guard j.followsPayday else { return day }
+        return hasPay ? "payday (\(day))" : "\(day) (no payday set)"
     }
 
     // MARK: Left pane
@@ -573,18 +580,20 @@ struct RentJarView: View {
     private func nextShareCard(_ L: Ledger, _ j: RentJarState) -> some View {
         let m = L.money
         let when: String = j.nextShare == L.todayIso ? "today" : day(j.nextShare)
-        let cap: String = j.followsPayday ? "Next share · payday, \(when)" : "Next share · \(when)"
+        let hasPay: Bool = Payday.hasPay(L.household)
+        let onPayday: Bool = j.followsPayday && hasPay
+        let cap: String = onPayday ? "Next share · payday, \(when)" : "Next share · \(when)"
         let spokenWhen: String = j.nextShare == L.todayIso ? "today" : DateKit.dateLabel(j.nextShare)
         return VStack(alignment: .leading, spacing: 0) {
             Cap(cap)
             HStack(spacing: 8) {
                 flow("🫙", m.num(j.share), "Rent jar")
-                    .accessibilityLabel("\(m.f(j.share)) into the rent jar \(j.followsPayday ? "on payday, " : "")\(spokenWhen)")
+                    .accessibilityLabel("\(m.f(j.share)) into the rent jar \(onPayday ? "on payday, " : "")\(spokenWhen)")
                 flow("🧾", day(j.next), "Next cheque")
                     .accessibilityLabel("Next cheque \(day(j.next)), \(m.f(j.amt))")
             }
             .padding(.top, 12)
-            Text("A share goes in each month on \(whenWords(j)).")
+            Text("A share goes in each month on \(whenWords(j, hasPay: hasPay)).")
                 .font(.geist(12)).foregroundStyle(Tok.sub)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 10)
@@ -629,12 +638,15 @@ struct RentJarView: View {
             .accessibilityHint("Opens Studio cheques in Plan ahead")
     }
 
-    /// 🏡 Parents' rent: how many of the 12 are paid, or "Not set up"; it opens their page.
+    /// 🏡 Parents' rent: how many of the 12 are paid (it opens their page), or "Not set up · Set
+    /// it up" (it opens their set-up), whether or not your own rent is set up.
     private func parentsLink(_ L: Ledger) -> some View {
         let book: ParentsBook? = RentJar.parents(L.household, bills: L.bills, today: L.todayIso)
         let sub: String = book.map { (b: ParentsBook) -> String in "\(b.count) of 12 cheques paid" }
-            ?? "Not set up · pick the bill for their 12 cheques"
-        return Button { router.open(.rentParents) } label: {
+            ?? "Not set up · Set it up"
+        return Button {
+            if book == nil { parentsSetup = true } else { router.open(.rentParents) }
+        } label: {
             HStack(spacing: 12) {
                 Text("🏡").font(.system(size: 26)).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -653,8 +665,8 @@ struct RentJarView: View {
         }
         .buttonStyle(.press)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Parents' rent, " + sub)
-        .accessibilityHint("Opens Parents' rent")
+        .accessibilityLabel(book == nil ? "Parents' rent, not set up" : "Parents' rent, " + sub)
+        .accessibilityHint(book == nil ? "Opens the set-up for your parents' 12 monthly cheques" : "Opens Parents' rent")
         .accessibilityAddTraits(.isButton)
     }
 

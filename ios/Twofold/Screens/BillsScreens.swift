@@ -567,9 +567,13 @@ struct BillsView: View {
         let skippedText: String = BillSkip.label(ym: String(c.iso.prefix(7)))
         let lateDays: Int = max(1, Period.daysBetween(c.lastDay, L.todayIso))
         let lateBy: String? = c.late ? "Late by " + MSKit.count(lateDays, "day") : nil
+        // Your parents' rent inside its window (its day went by, not late yet): "by Dec 3".
+        let inWindow: Bool = !c.paid && !c.late && !c.skipped && c.iso <= L.todayIso
+        let byWhen: String? = inWindow ? c.payBy.map { "by " + RentJar.shortDay($0) } : nil
         var aria: String = "\(c.bill.name), \(c.weekday) \(c.day), \(amount)"
         if c.skipped { aria = "\(c.bill.name), \(c.weekday) \(c.day), \(skippedText)" }
         if let lateBy { aria += ", " + lateBy.lowercased() } else if c.paid { aria += ", paid" }
+        if let byWhen { aria += ", due " + byWhen }
         if c.bill.sub { aria += ", subscription" }
         let hint: String = wide ? "Shows it on the right. Touch and hold for more" : "Opens its page. Touch and hold for more"
         return HStack(spacing: 10) {
@@ -590,7 +594,7 @@ struct BillsView: View {
                         if c.skipped {
                             Text(skippedText).font(.geist(13, .medium)).foregroundStyle(Tok.sub).lineLimit(1)
                         } else {
-                            amountLine(amount, lateBy: lateBy)
+                            amountLine(amount, lateBy: lateBy, byWhen: byWhen)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -632,12 +636,16 @@ struct BillsView: View {
         }
     }
 
-    /// The row's second line: the amount, and for a late one "· Late by 2 days" in words.
-    private func amountLine(_ amount: String, lateBy: String?) -> some View {
+    /// The row's second line: the amount, and for a late one "· Late by 2 days" in words (your
+    /// parents' rent inside its window: "· by Dec 3").
+    private func amountLine(_ amount: String, lateBy: String?, byWhen: String? = nil) -> some View {
         let base: Text = Text(amount).foregroundStyle(Tok.sub)
         var line: Text = base
         if let lateBy {
             let words: Text = Text(" · " + lateBy).foregroundStyle(Tok.hot)
+            line = base + words
+        } else if let byWhen {
+            let words: Text = Text(" · " + byWhen).foregroundStyle(Tok.sub)
             line = base + words
         }
         return line.font(.geist(13, .medium))

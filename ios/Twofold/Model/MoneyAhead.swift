@@ -245,7 +245,10 @@ enum MoneyAhead {
                 if gone && m != L.calendarYm { continue }
                 let at = gone ? today : due
                 guard at <= end else { continue }
-                let payBy: String? = gone && !late ? L.payBy(b, due: due) : nil
+                // From its day until its last day (your parents' rent): "Due by Dec 3", as Today
+                // and Budget say.
+                let by: String = L.payBy(b, due: due)
+                let payBy: String? = due <= today && !late && by != due ? by : nil
                 out.append(billItem(L, b, month: m, at: at, late: late, payBy: payBy))
             }
         }

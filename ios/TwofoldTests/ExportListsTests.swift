@@ -53,6 +53,20 @@ final class ExportListsTests: XCTestCase {
         XCTAssertEqual(billTotal, 5000)
     }
 
+    /// Your parents' rent's category picked apart from its bill's (Kids & family; the bill under
+    /// Gifts): the bill's row covers it, so it isn't listed again as a bill category.
+    func testParentsRentCategoryIsNotListedTwice() {
+        var h = Household.new(uid: "u", nameA: "A", nameB: "B", currency: "AED")
+        h.budgets = ["kids": 2000, "gifts": 300]
+        h.parentsBill = "p"
+        h.parentsCat = "kids"
+        let bill = Bill(id: "p", day: 1, name: "Parents", amt: 2000, cat: "gifts", sub: false, paid: [:])
+        let L = Ledger(household: h, tx: [], accounts: [], bills: [bill], goals: [], today: today)
+        XCTAssertEqual(L.parentsBillCat, "kids")
+        let cats = ExportLists.billCategories(L, inJars: jarCats(L), debtLine: false)
+        XCTAssertFalse(cats.contains { $0.id == "kids" })
+    }
+
     func testABillCategoryWithSpendingAndNoLimitShowsUp() {
         let paid = Tx(id: "t1", date: "2026-12-03", name: "Car insurance", cat: "insurance", amt: 900, who: .a,
                       type: .expense, acct: "x")
