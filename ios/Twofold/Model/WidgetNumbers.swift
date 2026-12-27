@@ -65,8 +65,9 @@ enum WidgetNumbers {
     static func nextBill(_ L: Ledger) -> WidgetSnapshot.NextBill? {
         let today = L.todayIso
         var all: [WidgetSnapshot.NextBill] = []
-        for r in L.billRows where !r.isPaid && r.due >= today {
-            all.append(item(r.bill, due: r.due))
+        // Your parents' rent is still to pay (today) until its last day (`Ledger.payBy`).
+        for r in L.billRows where !r.isPaid && L.payBy(r.bill, due: r.due) >= today {
+            all.append(item(r.bill, due: max(r.due, today)))
         }
         let next = L.period.shifted(1)
         for b in L.bills where !L.billEnded(b) {

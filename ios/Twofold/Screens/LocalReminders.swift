@@ -425,6 +425,9 @@ enum LocalReminders {
     private struct UsualSet: Codable, Equatable {
         var household: String
         var spends: [UsualSpend]
+        /// Your parents' rent's category when the set was saved (`Ledger.parentsBillCat`), so the
+        /// saved note never calls it the weekly jar (missing in sets saved before).
+        var parentsCat: String? = nil
     }
 
     /// A one-tap log from the nudge, saved as soon as the household is open on this phone.
@@ -451,7 +454,7 @@ enum LocalReminders {
         var spends: [UsualSpend] = ReminderPlanner.usualSpends(store.tx, who: store.me, today: store.today)
         let fallback: String = L.mainAccountId ?? ""
         for i in spends.indices where spends[i].acct.isEmpty { spends[i].acct = fallback }
-        let set = UsualSet(household: store.householdId, spends: spends)
+        let set = UsualSet(household: store.householdId, spends: spends, parentsCat: L.parentsBillCat)
         if loadUsual() != set, let d = try? JSONEncoder().encode(set) {
             UserDefaults.standard.set(d, forKey: usualKey)
         }
@@ -509,7 +512,7 @@ enum LocalReminders {
         markLogged(now)
         let ctx: AutoLogEngine.Context? = await AutoLogEngine.context()
         if let ctx, ctx.householdId == set.household, await AutoLogEngine.writeEntry(entry(log), ctx: ctx) {
-            await confirm(spend.saved(jar: UsualSpend.jarName(spend.cat, ctx.household)))
+            await confirm(spend.saved(jar: UsualSpend.jarName(spend.cat, ctx.household, parentsCat: set.parentsCat)))
         } else {
             var queue: [QuickLog] = loadQueue()
             queue.append(log)
@@ -575,7 +578,9 @@ enum LocalReminders {
         }
         markLogged(now)
         let spend = UsualSpend(name: name, cat: pick.cat, amt: typed.amount, acct: pick.acct, who: pick.who.rawValue)
-        await confirm(spend.saved(jar: UsualSpend.jarName(pick.cat, h)))
+        let usual: UsualSet? = loadUsual()
+        let parents: String? = usual?.household == ctx.householdId ? usual?.parentsCat : nil
+        await confirm(spend.saved(jar: UsualSpend.jarName(pick.cat, h, parentsCat: parents)))
         await replanNow()
     }
 

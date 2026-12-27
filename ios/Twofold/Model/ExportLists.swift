@@ -61,14 +61,19 @@ enum ExportLists {
 
     /// Every category with a limit or spending this month that the file would otherwise miss:
     /// not in one of Budget's jars (`inJars`: the jars' categories, pocket money and the
-    /// Subscriptions jar included) and without a Bill this month. Debt payments is left out while
+    /// Subscriptions jar included), without a Bill this month and not your parents' rent's
+    /// category (their bill's row covers it). Debt payments is left out while
     /// the Debt payments line is in Bills (`debtLine`), so it isn't counted twice. In Budget's
     /// order.
     static func billCategories(_ L: Ledger, inJars: Set<String>, debtLine: Bool) -> [BillCategory] {
         let covered: Set<String> = billCats(L)
+        // Your parents' rent's category is their bill's row in Bills (`Ledger.parentsBillCat`),
+        // even when the bill is filed under another category: never listed again.
+        let parents: String? = L.parentsBillCat
         var out: [BillCategory] = []
         for r in L.rows {
             if r.group == .personal || inJars.contains(r.id) || covered.contains(r.id) { continue }
+            if let p = parents, r.id == p { continue }
             if r.id == "debt" && debtLine { continue }
             guard r.avail > 0.005 || r.spent > 0.005 else { continue }
             out.append(BillCategory(id: r.id, name: r.name, limit: r.avail, spent: r.spent))

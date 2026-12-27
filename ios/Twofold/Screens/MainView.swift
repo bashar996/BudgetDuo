@@ -304,7 +304,7 @@ struct RouteView: View {
         case .buyout: BuyoutView()
         case .spending: SpendingCalendarView()
         case .rentJar: RentJarView()
-        case .rentParents: RentJarView(focusParents: true)
+        case .rentParents: ParentsRentView()
         case .studio: StudioChequesView()
         case .matchBank: MatchBankView()
         case .renewal(let id): RenewalCheckView(billId: id).id(id)

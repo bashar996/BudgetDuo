@@ -16,7 +16,7 @@ import SwiftUI
 // Pouring: tap the coin to fill the next jar, tap a jar to fill it (or take it back out), drag
 // the coin onto a jar, or hold to fill the rest one after another (all at once with Reduce
 // Motion). While it waits the coin floats 6 pt up and back every 4.5 s (not with Reduce Motion). Nothing moves money: it records the month's plan (see Model/Payday.swift). The rent
-// jar's pour is the rent jar's 1st set-aside for the month (`rentIn`), and the left over going to
+// jar's pour is the rent jar's set-aside for the month (`rentIn`), and the left over going to
 // the studio puts it away for the next studio cheque.
 // Not on the boards: a short line under the left over choices saying what each one does, a
 // "Move to the studio" line on the bank checklist when the left over went there, and a set-up

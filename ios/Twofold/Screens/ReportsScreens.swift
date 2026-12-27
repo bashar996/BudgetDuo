@@ -84,7 +84,8 @@ struct ReportsView: View {
     /// categories, then the line that opens the rest (how this month compares with the last
     /// one opens with it).
     private func foldedLayout(_ L: Ledger) -> some View {
-        let spent: Double = L.monthExpenses.reduce(0) { $0 + $1.amt }
+        // Your parents' rent once (`Ledger.parentsDoubled`); each category keeps its own total.
+        let spent: Double = L.monthExpenses.reduce(0) { $0 + $1.amt } - L.parentsDoubled
         return VStack(alignment: .leading, spacing: 0) {
             foldListCard(L, spent: spent)
                 .rise(1)

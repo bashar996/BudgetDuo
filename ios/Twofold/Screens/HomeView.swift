@@ -129,7 +129,7 @@ struct TodayView: View {
     /// The next bill on the cover: date tile, name, "Next bill · AED 33", Hold to pay.
     @ViewBuilder private func nextBill(_ L: Ledger) -> some View {
         if let b = upcoming(L).first {
-            let late: Bool = !b.isPaid && L.daysUntil(b.due) < 0
+            let late: Bool = !b.isPaid && L.isLate(b.bill, due: b.due)
             let amt: String = L.money.f(b.planned)
             let sub: String = b.isPaid ? "Paid · \(amt)" : late ? "Overdue · \(amt)" : "Next bill · \(amt)"
             HStack(spacing: 12) {
@@ -340,7 +340,7 @@ struct TodayView: View {
     }
 
     private func billRow(_ b: BillRow, _ L: Ledger) -> some View {
-        let late = !b.isPaid && L.daysUntil(b.due) < 0
+        let late = !b.isPaid && L.isLate(b.bill, due: b.due)
         return HStack(spacing: 12) {
             HStack(spacing: 12) {
                 TodayDateTile(day: b.dueDay, month: b.monthShort, hot: late)
@@ -359,6 +359,8 @@ struct TodayView: View {
     private func billNote(_ b: BillRow, _ L: Ledger) -> String {
         let amt = L.money.f(b.planned)
         if b.isPaid { return "Paid · \(amt)" }
+        // Your parents' rent, paid any day of its window (`Ledger.payBy`).
+        if L.payBy(b.bill, due: b.due) != b.due { return "\(L.billStatus(b)) · \(amt)" }
         let n = L.daysUntil(b.due)
         let when: String = n < 0 ? "Overdue" : n == 0 ? "Due today" : n == 1 ? "Tomorrow" : "In \(n) days"
         return "\(when) · \(amt)"

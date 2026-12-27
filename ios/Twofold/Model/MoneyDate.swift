@@ -120,14 +120,16 @@ enum MoneyDate {
                 // A loan's bill is paid with its loan (the Debts line).
                 if let d = b.debtId, loanIds.contains(d) { continue }
                 if L.billEnded(b) { continue }
-                guard let due = Ledger.billDue(b, p), due >= today, due <= end else { continue }
+                // Your parents' rent stays coming (today) until its last day (`Ledger.payBy`).
+                guard let due = Ledger.billDue(b, p), L.payBy(b, due: due) >= today, due <= end else { continue }
                 if b.paid[String(due.prefix(7))] ?? false { continue }
                 // Fix 16: skipped this month.
                 if BillSkip.isSkipped(b, ym: String(due.prefix(7))) { continue }
                 let id: String = "\(b.id)-\(due)"
                 if seen.contains(id) { continue }
                 seen.insert(id)
-                out.append(DateBillItem(id: id, name: b.name, icon: billIcon(b), date: due, amount: b.amt, debt: false))
+                let on: String = max(due, today)
+                out.append(DateBillItem(id: id, name: b.name, icon: billIcon(b), date: on, amount: b.amt, debt: false))
             }
         }
         // Weekly subscriptions charge every 7 days.
@@ -160,12 +162,13 @@ enum MoneyDate {
         }
     }
 
-    /// Bills of this budget month still unpaid after their day, and loan installments overdue.
+    /// Bills of this budget month still unpaid after their last day (`Ledger.payBy`: their day,
+    /// your parents' rent's window), and loan installments overdue.
     static func late(_ L: Ledger) -> [DateBillItem] {
         let today: String = L.todayIso
         let loanIds: Set<String> = Set(L.debts.map(\.id))
         var out: [DateBillItem] = L.billRows.compactMap { (r: BillRow) -> DateBillItem? in
-            guard !r.isPaid, r.due < today else { return nil }
+            guard !r.isPaid, L.isLate(r.bill, due: r.due) else { return nil }
             if let d = r.bill.debtId, loanIds.contains(d) { return nil }
             return DateBillItem(id: "late-\(r.bill.id)", name: r.bill.name, icon: billIcon(r.bill), date: r.due,
                                 amount: r.bill.amt, debt: false)

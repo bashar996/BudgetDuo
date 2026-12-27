@@ -343,6 +343,13 @@ final class HouseholdStore {
         return f
     }
 
+    /// Writes a bill's day only (your parents' rent's first day, set on its set-up), so a paid
+    /// flag or an amount set on the other phone isn't overwritten.
+    func setBillDay(_ billId: String, day: Int) {
+        guard !billId.isEmpty else { return }
+        col("bills").document(billId).updateData(["day": max(1, min(31, day))], completion: report)
+    }
+
     /// Fix 16: skips one month of a bill (`BillSkip`), or brings it back. Only that month's key
     /// is written, so a skip or payment from the other phone isn't overwritten.
     func setBillSkipped(_ billId: String, ym: String, _ on: Bool) {

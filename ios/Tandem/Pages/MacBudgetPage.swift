@@ -302,12 +302,15 @@ struct MacBudgetPage: View {
 
     private func billWhen(_ L: Ledger, _ b: MacBudBill) -> String {
         if b.row.isPaid { return paidText(L, b) }
+        // Your parents' rent, paid any day of its window (`Ledger.payBy`).
+        if L.payBy(b.row.bill, due: b.row.due) != b.row.due { return L.billStatus(b.row) }
         return dueText(L, b.row.due)
     }
 
     /// "Paid Dec 1", else "AED 350 · due Dec 18 · in 6 days".
     private func billSub(_ L: Ledger, _ b: MacBudBill) -> String {
         if b.row.isPaid { return paidText(L, b) }
+        if L.payBy(b.row.bill, due: b.row.due) != b.row.due { return L.money.f(b.amount) + " · " + L.billStatus(b.row) }
         return L.money.f(b.amount) + " · " + dueLower(L, b.row.due)
     }
 

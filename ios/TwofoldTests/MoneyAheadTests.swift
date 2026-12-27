@@ -181,6 +181,44 @@ final class MoneyAheadTests: XCTestCase {
         XCTAssertEqual(items.first?.kind, .parents)
     }
 
+    func testRentChequesLandOnTheirDay() {
+        var h = rentHousehold()
+        h.rentDay = 10
+        let L = ledger(h, accounts: [current(30_000)])
+        XCTAssertEqual(MoneyAhead.forecast(L).items.filter { $0.kind == .rent }.map(\.iso), ["2027-01-10"])
+        XCTAssertEqual(L.ahead(through: "2027-04-30").filter { $0.kind == .rent }.map(\.iso), ["2027-01-10", "2027-04-10"])
+    }
+
+    /// Your parents' cheque can be paid from the 1st to the 3rd: unpaid on the 2nd it falls today,
+    /// "Due by Dec 3", and isn't late; from the 4th it's overdue. Next month's lands on the 1st.
+    func testParentsChequeBetweenTheFirstAndTheThird() {
+        var h = household()
+        h.parentsBill = "par"
+        h.parentsFrom = "2026-08"
+        let par = bill("par", day: 1, amt: 2000)
+        let second = Ledger(household: h, tx: [], accounts: [current(10_000)], bills: [par], goals: [],
+                            today: DateKit.date("2026-12-02"))
+        let items = second.ahead(through: "2027-01-31").filter { $0.kind == .parents }
+        XCTAssertEqual(items.map(\.iso), ["2026-12-02", "2027-01-01"])
+        XCTAssertEqual(items.first?.note, "Due by Dec 3")
+        XCTAssertEqual(items.first?.late, false)
+        XCTAssertEqual(items.last?.note, "6 of 12")
+        let fourth = Ledger(household: h, tx: [], accounts: [current(10_000)], bills: [par], goals: [],
+                            today: DateKit.date("2026-12-04"))
+        let late = fourth.ahead(through: "2026-12-31").filter { $0.kind == .parents }
+        XCTAssertEqual(late.map(\.iso), ["2026-12-04"])
+        XCTAssertEqual(late.first?.note, "Overdue")
+        XCTAssertEqual(late.first?.late, true)
+        // A window of its own: the bill on the 5th, late after the 8th.
+        h.parentsDayTo = 8
+        let fifth = bill("par", day: 5, amt: 2000)
+        let eighth = Ledger(household: h, tx: [], accounts: [current(10_000)], bills: [fifth], goals: [],
+                            today: DateKit.date("2026-12-08"))
+        XCTAssertEqual(eighth.ahead(through: "2026-12-31").filter { $0.kind == .parents }.first?.note, "Due by Dec 8")
+        XCTAssertEqual(eighth.ahead(through: "2027-01-31").filter { $0.kind == .parents }.map(\.iso),
+                       ["2026-12-08", "2027-01-05"])
+    }
+
     // MARK: Pay, everyday spending and the lowest day
 
     func testPayAndEverydaySpendingMakeTheLowestDay() {
