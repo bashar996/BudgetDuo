@@ -1,10 +1,15 @@
 import SwiftUI
 import UIKit
 
-/// Full-screen entry with the keypad (Duo5Add / Duo5AddPaper).
-/// Open Duo (`router.isWide`): the left half is the stage (dark room, walls, pedestal, noise)
-/// with ×, Expense / Income / Move, the date chip, the LCD amount screen, the name field and
-/// the category tiles; the right half has Who, Paid from, the 3×4 keypad and Save.
+/// Full-screen entry with the keypad (Fix28Log / Fix28LogNew, Night and Paper; fix 5).
+/// One plain page with the soft green light (no stage, no hinge strip). Every posture starts
+/// with the full-width Expense | Income | Move capsule and the amount screen (the date pill on
+/// its left, the number in 54pt Geist Mono on its right, no currency, no ghost digits), as
+/// wide as the fields under it. × is the 50pt round glass button: on the rail side at y 104
+/// (open Duo and folded, where the cover hides the rail), left of the capsule upright.
+/// Open Duo (`router.isWide`): the left half has the capsule, amount, place, recent places and
+/// the jars (one 66pt tile each, emoji and name inside, the whole tile lit); the right half has
+/// Who (with the coin faces), Paid from, the 3×4 keypad and Save.
 /// Folded / phone (Round 28, Fix28Log): one column in the order amount, place, recent places,
 /// then jar, who and paid from as three tiles above the keypad. Tapping a tile swaps the keypad
 /// for its choices and picking one swaps back, so Save never moves and nothing needs scrolling.
@@ -44,8 +49,11 @@ struct AddEntryView: View {
     /// Which account list the "All" sheet is picking for.
     @State private var accountSheet: AddAccountPick?
     @State private var pickingDate = false
-    /// The Today / Yesterday / Pick a date pill under the date chip.
+    /// The Today / Yesterday / Pick a date pill under the date pill on the amount screen.
     @State private var dateOpen = false
+    /// Folded and upright: the height the sizes are worked out from, kept while the keyboard is
+    /// up (typing the name) so the amount screen doesn't shrink under it.
+    @State private var roomH: CGFloat = 0
     /// Typing the name (the system keyboard is up).
     @FocusState private var naming: Bool
 
@@ -55,20 +63,32 @@ struct AddEntryView: View {
     private static let typeChoices: [(TxType, String)] = [(.expense, "Expense"), (.income, "Income"), (.transfer, "Move")]
     /// From this many categories on, the grid shows 5 recent ones and an "All" tile.
     private static let manyCategories = 24
-    /// The board's tile grid: 6 across, 6pt between columns.
-    private static let grid6 = Array(repeating: GridItem(.flexible(), spacing: 6), count: 6)
+    /// The board's jar grid on the open Duo (`.cg`, `--cc: 6`): 6 across, 7pt apart.
+    private static let grid6 = Array(repeating: GridItem(.flexible(), spacing: 7), count: 6)
+    /// The gap between keys and between jar tiles (`.kp`, `.cg`: 7px).
+    private static let keyGap: CGFloat = 7
 
     var body: some View {
         GeometryReader { geo in
-            if let L = store.ledger() {
-                if router.isWide {
-                    wide(L, geo)
-                } else {
-                    narrow(L, geo)
+            let strip: CGFloat = geo.safeAreaInsets.trailing
+            // The cover hides the rail, so on the open Duo and folded the × takes its place.
+            let folded: Bool = !router.isWide && ShellPosture.of(width: geo.size.width, strip: strip) == .folded
+            ZStack(alignment: .topTrailing) {
+                if let L = store.ledger() {
+                    if router.isWide {
+                        wide(L, geo)
+                    } else {
+                        narrow(L, geo, folded: folded)
+                    }
+                }
+                if router.isWide || folded {
+                    railClose(strip: strip)
                 }
             }
+            .onAppear { roomH = geo.size.height }
+            .onChange(of: geo.size.height) { _, h in if !naming { roomH = h } }
         }
-        .background(Tok.bg.ignoresSafeArea())
+        .background { PageBackground().environment(\.pageGlow, AddInk.pageGlow) }
         .foregroundStyle(Tok.text)
         .overlay {
             // Tapping anywhere else closes the date pill.
@@ -118,42 +138,60 @@ struct AddEntryView: View {
 
     // MARK: Layouts
 
-    /// The open Duo: two halves split on the hinge, with the board's 10pt hinge strip between.
+    /// What the × column needs beyond the side strip: the rail's 72pt, as MainView gives the
+    /// pages (a strip as wide or wider needs nothing more).
+    private static func railExtra(_ strip: CGFloat) -> CGFloat {
+        strip > 0 ? max(0, ShellRail.foldedReserve - strip) : ShellRail.foldedReserve
+    }
+
+    /// Open Duo and folded: × where the rail's Back would be (the board's 50pt nav glass, right
+    /// 15, top 104 under the clock in the side strip; 14pt down without a strip, as the rail).
+    private func railClose(strip: CGFloat) -> some View {
+        closeButton
+            .frame(width: strip > 0 ? max(strip, ShellRail.foldedReserve) : ShellRail.foldedReserve)
+            .padding(.top, strip > 0 ? 104 : 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .ignoresSafeArea(.container, edges: .trailing)
+    }
+
+    /// The open Duo: two halves split on the hinge (no strip between them), the right one
+    /// ending at the × column.
     private func wide(_ L: Ledger, _ geo: GeometryProxy) -> some View {
         let lead = geo.safeAreaInsets.leading
         let trail = geo.safeAreaInsets.trailing
-        let hinge = (lead + geo.size.width + trail) / 2 - lead
-        let leftW = max(300, min(geo.size.width - 300, hinge - 5))
+        let extra: CGFloat = AddEntryView.railExtra(trail)
+        let hinge: CGFloat = (lead + geo.size.width + trail) / 2 - lead
+        let leftW: CGFloat = max(300, min(geo.size.width - extra - 300, hinge))
         return HStack(spacing: 0) {
-            leftHalf(L, topInset: geo.safeAreaInsets.top)
+            leftHalf(L)
                 .frame(width: leftW)
-            AddHinge().frame(width: 10)
             rightHalf(L, height: geo.size.height)
                 .frame(maxWidth: .infinity)
         }
+        .padding(.trailing, extra)
     }
 
-    /// Left half (board section "Entry"): 18pt top, 20pt sides.
-    private func leftHalf(_ L: Ledger, topInset: CGFloat) -> some View {
+    /// Left half (board `.pane` "Log spending": 14 top, 14 right, 20 left): the capsule, the
+    /// amount screen (104 high), the place and recent places, then the jars, which scroll.
+    private func leftHalf(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                topBar(L)
-                amountDisplay(L, compact: false).padding(.top, 22)
-                nameField.padding(.top, 16)
+                topBar(L, close: false)
+                amountDisplay(L, height: 104).padding(.top, 10)
+                nameField.padding(.top, 10)
                 recentRow
             }
-            .padding(.horizontal, 20).padding(.top, 18)
+            .padding(.leading, 20).padding(.trailing, 14).padding(.top, 14)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) { pickSection(L) }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 24)
+                    .padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 20)
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.immediately)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background { AddStage(originY: topInset).ignoresSafeArea() }
         .overlay(alignment: .top) {
             // The board's "All 24 categories" sheet rises inside this half, from 150pt down.
             if allCategories {
@@ -170,33 +208,33 @@ struct AddEntryView: View {
         }
     }
 
-    /// Right half (board section "Who, account and amount"): 22pt all round, the page's soft
-    /// light at the top. The keys are 72pt like the board's, smaller only when the half is short.
+    /// Right half (board `.pane` "Details": 24 top, 12 right, 14 left): Who, Paid from, the keys
+    /// (72pt like the board's, smaller only when the half is short) and Save.
     private func rightHalf(_ L: Ledger, height: CGFloat) -> some View {
         let editing = !d.txId.isEmpty
-        // Everything but the keys: padding, Who, Paid from, the gaps, Save (and Delete).
-        let fixed: CGFloat = editing ? 349 : 295
-        let keyH = max(52, min(72, (height - fixed - 30) / 4))
+        // Everything but the keys: padding, the two captions and rows of chips, the gaps, the
+        // keys' three gaps, Save (and Delete).
+        let fixed: CGFloat = editing ? 355 : 301
+        let keyH: CGFloat = max(52, min(72, (height - fixed) / 4))
         return VStack(alignment: .leading, spacing: 0) {
             whoSection(L)
-            accountSection(L).padding(.top, 20)
+            accountSection(L).padding(.top, 16)
             if !naming {
-                keypad(keyH: keyH, font: 28, gap: 10)
-                    .padding(.top, 22)
+                keypad(keyH: keyH, gap: AddEntryView.keyGap)
+                    .padding(.top, 10)
                     .transition(.opacity)
             }
-            saveButton(L).padding(.top, 16)
+            saveButton(L).padding(.top, 10)
             if editing {
                 deleteLink.padding(.top, 10)
             }
             Spacer(minLength: 0)
         }
-        .padding(22)
+        .padding(.top, 24).padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(PageBackground())
         .overlay(alignment: .top) {
             // Where the board shows its status pill.
-            errorPill.padding(.top, 14).padding(.horizontal, 22)
+            errorPill.padding(.top, 14).padding(.horizontal, 12)
         }
         .overlay(alignment: .top) {
             if let p = accountSheet, p != .to {
@@ -211,26 +249,22 @@ struct AddEntryView: View {
     /// Folded / phone (Fix28Log, Fix28LogNew): one column. The bar stays at the top; the amount,
     /// the place and the recent places sit under it (they scroll only if the text is very large);
     /// then the jar, who and paid from tiles, the keypad (or the open tile's choices, in the same
-    /// space) and Save, pinned at the bottom, so Save never moves. The board's own key size off
-    /// the open Duo (`.key`: 56pt, 24pt digits, 10 apart), smaller on short screens (44pt at
-    /// least) and larger on tall ones; the board's 132pt amount screen when there's room for it
-    /// (800pt and up), else a shorter one.
-    private func narrow(_ L: Ledger, _ geo: GeometryProxy) -> some View {
-        let h = geo.size.height
-        let compact = h < 800
-        let shortKeys = h < 700
-        let keyH: CGFloat = shortKeys ? 44 : (compact ? 50 : (h >= 900 ? 64 : 56))
-        let gap: CGFloat = shortKeys ? 8 : 10
-        let tileH: CGFloat = shortKeys ? 60 : (compact ? 68 : 76)
-        // Where the name field's top lands, so the pedestal sits behind it as on the board (232).
-        let fieldTop: CGFloat = compact ? 172 : 214
+    /// space) and Save, pinned at the bottom, so Save never moves. Folded: 14 top, 16 left, 6
+    /// before the × column (`.s-fold`: screen 76, tiles 76, keys 48). Upright: × left of the
+    /// capsule, 8 top, 18 each side (`.s-up`: screen 124, tiles 96, keys 78) where the height
+    /// allows (`narrowSizes`).
+    private func narrow(_ L: Ledger, _ geo: GeometryProxy, folded: Bool) -> some View {
+        let lead: CGFloat = folded ? 16 : 18
+        let trail: CGFloat = folded ? 6 + AddEntryView.railExtra(geo.safeAreaInsets.trailing) : 18
+        let room: CGFloat = roomH > 0 ? roomH : geo.size.height
+        let s: AddSizes = AddEntryView.narrowSizes(height: room, folded: folded, scrolled: scrolledExtra)
         return VStack(spacing: 0) {
-            topBar(L)
-                .padding(.horizontal, 16).padding(.top, 8)
+            topBar(L, close: !folded)
+                .padding(.leading, lead).padding(.trailing, trail).padding(.top, folded ? 14 : 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    amountDisplay(L, compact: compact)
-                    nameField.padding(.top, compact ? 10 : 14)
+                    amountDisplay(L, height: s.lcd)
+                    nameField.padding(.top, 10)
                     recentRow
                     links
                     if !d.txId.isEmpty {
@@ -238,29 +272,73 @@ struct AddEntryView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16).padding(.top, compact ? 10 : 16).padding(.bottom, 8)
+                .padding(.leading, lead).padding(.trailing, trail).padding(.top, 10).padding(.bottom, 4)
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.immediately)
             .frame(maxHeight: .infinity)
-            VStack(spacing: gap) {
+            VStack(spacing: 10) {
                 if !naming {
-                    choiceTiles(L, height: tileH)
+                    choiceTiles(L, height: s.tile)
                         .transition(.opacity)
-                    swapArea(L, keyH: keyH, gap: gap)
+                    swapArea(L, keyH: s.key, gap: AddEntryView.keyGap, folded: folded)
                         .transition(.opacity)
                 }
                 saveButton(L)
             }
-            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10)
-            .background {
-                LinearGradient(colors: [Tok.bg.opacity(0), Tok.bg.opacity(0.9)], startPoint: .top, endPoint: .bottom)
-                    .allowsHitTesting(false)
-            }
-            .overlay(alignment: .top) { errorPill.offset(y: -50).padding(.horizontal, 16) }
+            .padding(.leading, lead).padding(.trailing, trail).padding(.top, 6).padding(.bottom, folded ? 14 : 10)
+            .overlay(alignment: .top) { errorPill.offset(y: -50).padding(.leading, lead).padding(.trailing, trail) }
         }
-        .background { AddStage(originY: geo.safeAreaInsets.top + fieldTop - 232).ignoresSafeArea() }
+    }
+
+    /// What the scrolling part holds beyond the amount screen and the place: the recent places
+    /// (8 + 44), a bill or loan tag (14 + about 26) and Delete (14 + 44) when editing.
+    private var scrolledExtra: CGFloat {
+        let rec: CGFloat = fillsIn ? 52 : 0
+        let tied: CGFloat = d.billId != nil || d.debtId != nil ? 40 : 0
+        let del: CGFloat = d.txId.isEmpty ? 0 : 58
+        return rec + tied + del
+    }
+
+    /// Folded and upright: the amount screen, the three tiles and the keys, from the board's
+    /// sizes down to what fits in `h` (the safe area's height). Upright gives up screen height
+    /// first, then key and tile height, a little at a time; folded gives up key height first.
+    /// A taller folded screen gets bigger keys (up to 60).
+    private static func narrowSizes(height h: CGFloat, folded: Bool, scrolled: CGFloat) -> AddSizes {
+        let top: CGFloat = folded ? 14 : 8
+        let bottom: CGFloat = folded ? 14 : 10
+        // The bar 54; the screen's 10 gap and 16 of bezel; the place 10 + 48; the gap over the
+        // tiles (6 + 10 + 10 between the blocks), the keys' three 7pt gaps and Save 56.
+        let above: CGFloat = top + 54 + 10 + 16 + 10 + 48 + 4 + scrolled
+        let below: CGFloat = 6 + 10 + 10 + 3 * AddEntryView.keyGap + 56 + bottom
+        var lcd: CGFloat = folded ? 76 : 124
+        var tile: CGFloat = folded ? 76 : 96
+        var key: CGFloat = folded ? 48 : 78
+        var over: CGFloat = above + below + lcd + tile + 4 * key - h
+        func cut(_ v: inout CGFloat, to floor: CGFloat, per: CGFloat) {
+            guard over > 0, v > floor else { return }
+            let d: CGFloat = min(over / per, v - floor)
+            v -= d
+            over -= d * per
+        }
+        if folded {
+            cut(&key, to: 44, per: 4)
+            cut(&tile, to: 64, per: 1)
+            cut(&lcd, to: 64, per: 1)
+            cut(&tile, to: 60, per: 1)
+            if over < 0 { key += min(-over / 4, 60 - key) }
+        } else {
+            cut(&lcd, to: 100, per: 1)
+            cut(&key, to: 64, per: 4)
+            cut(&tile, to: 80, per: 1)
+            cut(&lcd, to: 84, per: 1)
+            cut(&key, to: 52, per: 4)
+            cut(&tile, to: 64, per: 1)
+            cut(&lcd, to: 68, per: 1)
+            cut(&key, to: 44, per: 4)
+        }
+        return AddSizes(lcd: lcd.rounded(.down), tile: tile.rounded(.down), key: key.rounded(.down))
     }
 
     // MARK: Pot, titles
@@ -288,43 +366,19 @@ struct AddEntryView: View {
         }
     }
 
-    // MARK: Top: close, type, date
+    // MARK: Top: close and type
 
-    /// × · Expense Income Move · date. Shrinks the chips, then goes to two rows, when the
-    /// width is short (a small iPhone or large text).
-    private func topBar(_ L: Ledger) -> some View {
-        ViewThatFits(in: .horizontal) {
-            topRow(L, chip: 14, pad: 16)
-            topRow(L, chip: 13, pad: 12)
-            topRow(L, chip: 13, pad: 10)
-            topTwoRows(L)
-        }
-    }
-
-    private func topRow(_ L: Ledger, chip: CGFloat, pad: CGFloat) -> some View {
-        HStack(spacing: 0) {
-            closeButton
+    /// Upright: × and the capsule, 10 apart. Open and folded: the capsule alone (× is on the
+    /// rail side). A pot shows its title in the capsule's place.
+    private func topBar(_ L: Ledger, close: Bool) -> some View {
+        HStack(spacing: 10) {
+            if close { closeButton }
             if pot == nil {
-                typeChips(L, size: chip, pad: pad, fill: false).padding(.leading, 12)
-            } else {
-                potTitle.padding(.leading, 12)
-            }
-            Spacer(minLength: 8)
-            dateChip(size: chip, pad: pad)
-        }
-    }
-
-    private func topTwoRows(_ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 0) {
-                closeButton
-                Spacer(minLength: 8)
-                dateChip(size: 13, pad: 12)
-            }
-            if pot == nil {
-                typeChips(L, size: 13, pad: 10, fill: true)
+                typeCapsule(L)
             } else {
                 potTitle
+                    .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                    .padding(.leading, close ? 0 : 4)
             }
         }
     }
@@ -334,32 +388,36 @@ struct AddEntryView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    private func typeChips(_ L: Ledger, size: CGFloat, pad: CGFloat, fill: Bool) -> some View {
+    /// Fix28Log `.lsg`: one full-width glass capsule (4pt in, 6 apart), Expense | Income | Move in
+    /// equal thirds, 44pt each, the picked one lit mint.
+    private func typeCapsule(_ L: Ledger) -> some View {
         HStack(spacing: 6) {
             ForEach(AddEntryView.typeChoices, id: \.0) { t in
-                AddChip(t.1, on: d.type == t.0, size: size, pad: pad, fill: fill) { pickType(t.0, L) }
-                    .fixedSize(horizontal: !fill, vertical: false)
+                AddTypeButton(label: t.1, on: d.type == t.0) { pickType(t.0, L) }
             }
         }
+        .padding(4)
+        .frame(maxWidth: .infinity)
+        .background {
+            Capsule().fill(AddInk.wash)
+                .overlay(Capsule().strokeBorder(AddInk.line, lineWidth: 1))
+        }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Entry type")
+        .accessibilityLabel("What to log")
     }
 
-    /// The board's 44pt round glass ×. (On the board it gets squeezed to 38pt wide when the
-    /// bar is full; here it does the same rather than push the date chip off.)
+    /// The board's 50pt round nav-glass ×.
     private var closeButton: some View {
         Button { dismiss() } label: {
-            AddCrossIcon()
-                .stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
-                .frame(width: 18, height: 18)
-                .frame(minWidth: 36, idealWidth: 36, maxWidth: 44)
-                .frame(height: 44)
-                .foregroundStyle(AddInk.glassInk)
-                .background { AddGlassFill(shape: Ellipse()) }
-                .contentShape(Ellipse())
+            LineGlyph(name: "xmark", size: 22, weight: 2.4)
+                .foregroundStyle(Tok.text)
+                .frame(width: 50, height: 50)
+                .navGlass(radius: 25)
+                .contentShape(Circle())
         }
-        .buttonStyle(PressStyle(scale: 0.95))
+        .buttonStyle(PressStyle(scale: 0.94))
         .accessibilityLabel("Close")
+        .accessibilityHint("Closes without saving")
     }
 
     private func pickType(_ t: TxType, _ L: Ledger) {
@@ -388,14 +446,27 @@ struct AddEntryView: View {
         d.date = DateKit.cal.date(byAdding: .day, value: offset, to: Date()) ?? Date()
     }
 
-    private func dateChip(size: CGFloat, pad: CGFloat) -> some View {
-        AddChip(dateText, on: false, size: size, pad: pad, icon: true) {
+    /// Fix28Log `.lcd button`: "📅 Today" on the left of the amount screen (44pt, 14pt semibold,
+    /// a dark wash on the green glass).
+    private var datePill: some View {
+        Button {
             naming = false
             dateOpen.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Text("📅").font(.system(size: 13)).accessibilityHidden(true)
+                Text(dateText).font(.geist(14, .semibold)).lineLimit(1)
+            }
+            .foregroundStyle(AddInk.lcdInk)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 44)
+            .background(Capsule().fill(AddInk.lcdPill))
+            .contentShape(Capsule())
         }
+        .buttonStyle(PressStyle(scale: 0.95))
         .fixedSize()
         .anchorPreference(key: AddDateAnchor.self, value: .bounds) { $0 }
-        .accessibilityLabel("Date: \(dateText). Change date")
+        .accessibilityLabel("Date, \(dateText). Change")
         .accessibilityAddTraits(dateOpen ? .isSelected : [])
     }
 
@@ -415,7 +486,8 @@ struct AddEntryView: View {
         ]
     }
 
-    /// The board's date pill: 190pt wide, 10pt under the chip, its right edge on the chip's.
+    /// The Today / Yesterday / Pick a date pill: 190pt wide, 10pt under the date pill, its left
+    /// edge on the date pill's (kept on screen).
     @ViewBuilder
     private func datePopover(_ a: Anchor<CGRect>?) -> some View {
         GeometryReader { g in
@@ -429,8 +501,8 @@ struct AddEntryView: View {
                 .padding(8)
                 .frame(width: 190)
                 .background { AddPillFill(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)) }
-                .offset(x: max(8, r.maxX - 190), y: r.minY + 52)
-                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+                .offset(x: max(8, min(r.minX, g.size.width - 198)), y: r.maxY + 10)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Date")
                 .accessibilityAddTraits(.isModal)
@@ -450,26 +522,16 @@ struct AddEntryView: View {
         return parts.count > 1 ? grouped + "." + String(parts[1]) : grouped
     }
 
-    /// The faint seven-segment "88,888" behind the digits: at least five 8s, one under every
-    /// digit typed, with the same commas and decimals, so the two line up from the right.
-    private var ghostDigits: String {
-        let raw = d.amt.isEmpty ? "0" : d.amt
-        let parts = raw.split(separator: ".", omittingEmptySubsequences: false)
-        let wholeCount = max(5, parts.first?.count ?? 1)
-        let grouped = Money(currency: "").num(Double(String(repeating: "8", count: wholeCount)) ?? 88_888)
-        return parts.count > 1 ? grouped + "." + String(repeating: "8", count: parts[1].count) : grouped
-    }
-
     private var amountValue: Double { Double(d.amt) ?? 0 }
 
-    private func amountDisplay(_ L: Ledger, compact: Bool) -> some View {
-        AddAmountDisplay(currency: L.money.currency, amount: shownAmount, ghost: ghostDigits,
-                         title: d.txId.isEmpty ? nil : "Edit entry", compact: compact)
+    /// The amount screen, `height` high inside its bezel, with the date pill in it. Tapping the
+    /// glass puts the keyboard away. VoiceOver reads the number with its currency ("Amount AED
+    /// 64"), though the screen shows none.
+    private func amountDisplay(_ L: Ledger, height: CGFloat) -> some View {
+        let spoken: String = (d.txId.isEmpty ? "Amount " : "Editing, amount ") + L.money.currency + " " + shownAmount
+        return AddAmountDisplay(amount: shownAmount, spoken: spoken, height: height) { datePill }
             .contentShape(Rectangle())
             .onTapGesture { naming = false }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Amount \(L.money.currency) \(shownAmount)")
-            .accessibilityAddTraits(.updatesFrequently)
     }
 
     private var placeholder: String {
@@ -480,8 +542,8 @@ struct AddEntryView: View {
     /// A spend typed by hand (not editing, not a pot): the place fills in the rest (Round 28).
     private var fillsIn: Bool { d.txId.isEmpty && d.type == .expense && pot == nil }
 
-    /// The board's field: 48pt capsule, 20pt in, faint glass. For a spend (Fix28Log `.wht`): the
-    /// known place's jar (📍 for a new one) on the left and "✨ Like last time" on the right.
+    /// Fix28Log `.wht`: 48pt capsule, 18pt in, the faint wash and line, 16pt text. For a spend:
+    /// the known place's jar (📍 for a new one) on the left and "✨ Like last time" on the right.
     private var nameField: some View {
         HStack(spacing: 10) {
             if fillsIn {
@@ -489,7 +551,7 @@ struct AddEntryView: View {
                     .accessibilityHidden(true)
             }
             TextField("", text: $d.name, prompt: Text(placeholder).foregroundStyle(AddInk.placeholder))
-                .font(.geist(15, .medium)).foregroundStyle(AddInk.fieldText)
+                .font(.geist(16, .medium)).foregroundStyle(AddInk.fieldText)
                 .focused($naming)
                 .submitLabel(.done)
                 .onSubmit { naming = false }
@@ -500,11 +562,11 @@ struct AddEntryView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
             }
         }
-        .padding(.leading, fillsIn ? 18 : 20).padding(.trailing, fillsIn && hit != nil ? 6 : 20)
+        .padding(.leading, 18).padding(.trailing, fillsIn && hit != nil ? 6 : 18)
         .frame(height: 48)
         .background {
-            Capsule().fill(LinearGradient(colors: [AddInk.fieldTop, AddInk.fieldBottom], startPoint: .top, endPoint: .bottom))
-                .overlay(Capsule().strokeBorder(naming ? Tok.cap : Tok.fieldBorder, lineWidth: naming ? 1.5 : 1))
+            Capsule().fill(AddInk.wash)
+                .overlay(Capsule().strokeBorder(naming ? Tok.cap : AddInk.line, lineWidth: naming ? 1.5 : 1))
         }
     }
 
@@ -631,10 +693,11 @@ struct AddEntryView: View {
         links
     }
 
-    /// Fix28Log's Duo panel: "Jar" and every jar. No "left after this": the jar is never previewed
-    /// before saving (the owner's rule); a spend with no jar yet says so instead.
+    /// Fix28Log's Duo panel: "Jar" (16 above, 10 below, 4 in) and every jar as one 66pt tile.
+    /// No "left after this": the jar is never previewed before saving (the owner's rule); a
+    /// spend with no jar yet says so instead.
     private func categorySection(_ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Cap("Jar")
                 Spacer(minLength: 8)
@@ -646,13 +709,14 @@ struct AddEntryView: View {
                         .lineLimit(1)
                 }
             }
+            .padding(.horizontal, 4)
             let many = L.rows.count >= AddEntryView.manyCategories
-            LazyVGrid(columns: AddEntryView.grid6, spacing: 12) {
+            LazyVGrid(columns: AddEntryView.grid6, spacing: AddEntryView.keyGap) {
                 ForEach(many ? recentCategories(L) : L.rows) { r in
-                    AddTile(icon: Catalog.emoji(r.id), name: r.name, on: d.cat == r.id) { pickJar(r.id) }
+                    AddJarTile(icon: Catalog.emoji(r.id), name: r.name, on: d.cat == r.id, height: 66) { pickJar(r.id) }
                 }
                 if many {
-                    AddTile(icon: "⋯", name: "All \(L.rows.count)", on: false) {
+                    AddJarTile(icon: "⋯", name: "All \(L.rows.count)", on: false, height: 66) {
                         naming = false
                         allCategories = true
                     }
@@ -660,29 +724,32 @@ struct AddEntryView: View {
                 }
             }
         }
+        .padding(.top, 16)
     }
 
-    /// Income has no budget category: the one lit "Income" tile says so in the board's grid
-    /// (16pt from the caption, as the expense grid sits under its 16pt header row).
+    /// Income has no budget category: the one lit "Income" tile says so in the jars' place.
     private var incomeSection: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Cap("Category")
-            LazyVGrid(columns: AddEntryView.grid6, spacing: 12) {
-                AddTile(icon: Catalog.emoji("income"), name: "Income", on: true) {}
+        VStack(alignment: .leading, spacing: 10) {
+            Cap("Category").padding(.horizontal, 4)
+            LazyVGrid(columns: AddEntryView.grid6, spacing: AddEntryView.keyGap) {
+                AddJarTile(icon: Catalog.emoji("income"), name: "Income", on: true, height: 66) {}
                     .accessibilityLabel("Category: Income")
             }
         }
+        .padding(.top, 16)
     }
 
     /// What's left in the jar this month once this spend is saved (nil: no limit set, or not
     /// this month). Worked out only when saving, for the bar afterwards: never shown before.
     private func leftAfterSaving(_ L: Ledger, cat: String, amount: Double) -> Double? {
-        guard let row = L.rows.first(where: { $0.id == cat }) else { return nil }
+        // As the jars count it (`Ledger.jarRows`): your parents' cheques are their bill's.
+        guard let row = L.jarRows.first(where: { $0.id == cat }) else { return nil }
         if row.avail <= 0 && row.spent <= 0 { return nil }
         guard L.period.contains(DateKit.iso(d.date)) else { return nil }
         var left = row.left
-        // An entry being edited already counts in what's spent.
-        if let old = store.tx.first(where: { $0.id == d.txId }), old.type == .expense, old.cat == row.id, L.period.contains(old.date) {
+        // An entry being edited already counts in what's spent (a parents' cheque never does).
+        if let old = store.tx.first(where: { $0.id == d.txId }), old.type == .expense, old.cat == row.id,
+           L.period.contains(old.date), !RentJar.isParentsCheque(old, L.household) {
             left += old.amt
         }
         return left - amount
@@ -708,7 +775,7 @@ struct AddEntryView: View {
     private func moveToSection(_ L: Ledger) -> some View {
         let dests = L.accounts.filter { $0.id != d.acct }
         return VStack(alignment: .leading, spacing: 10) {
-            Cap("To")
+            Cap("To").padding(.horizontal, 4)
             if dests.isEmpty {
                 Text("Add a second account to move money between them.").font(.geist(13)).foregroundStyle(Tok.sub)
                     .fixedSize(horizontal: false, vertical: true)
@@ -716,6 +783,7 @@ struct AddEntryView: View {
                 accountChips(L, options: dests, selected: d.to, purpose: .to) { d.to = $0; d.error = "" }
             }
         }
+        .padding(.top, 16)
     }
 
     /// What this entry is tied to (a bill it pays, a loan payment), kept when it's saved.
@@ -734,13 +802,14 @@ struct AddEntryView: View {
 
     // MARK: Who, account
 
-    /// "Who" (cap), 16pt, the three chips (Duo5Add: 22 → 50).
+    /// "Who" (cap, 4 in, 10 above the row), then Fix28Log `.rw3`: the three 48pt chips, the two
+    /// of you with your 22pt coin faces.
     private func whoSection(_ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Cap("Who")
+        VStack(alignment: .leading, spacing: 10) {
+            Cap("Who").padding(.horizontal, 4)
             HStack(spacing: 8) {
                 ForEach([Who.a, .b, .joint]) { w in
-                    AddChip(L.name(w), on: d.who == w, fill: true) { pickWho(w) }
+                    AddRowChip(label: L.name(w), on: d.who == w, face: w == .joint ? nil : w) { pickWho(w) }
                 }
             }
             .accessibilityElement(children: .contain)
@@ -753,7 +822,7 @@ struct AddEntryView: View {
         // "Paid from" (cap), 10pt, the chips (Duo5Add: 112 → 134).
         if L.accounts.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Cap("Paid from")
+                Cap("Paid from").padding(.horizontal, 4)
                 GlowButton("Add an account first", icon: "plus", compact: true) {
                     dismiss()
                     router.form = .account(nil)
@@ -763,7 +832,7 @@ struct AddEntryView: View {
             let liquid = L.accounts.filter { $0.type == .current || $0.type == .cash }
             let out = d.potDir == .out
             VStack(alignment: .leading, spacing: 10) {
-                Cap(out ? "Into" : "From")
+                Cap(out ? "Into" : "From").padding(.horizontal, 4)
                 accountChips(L, options: liquid, selected: out ? d.to : d.acct, purpose: .pot) { id in
                     if out { d.to = id } else { d.acct = id }
                     d.error = ""
@@ -771,7 +840,7 @@ struct AddEntryView: View {
             }
         } else if d.type == .transfer {
             VStack(alignment: .leading, spacing: 10) {
-                Cap("From")
+                Cap("From").padding(.horizontal, 4)
                 accountChips(L, options: L.accounts, selected: d.acct, purpose: .from) { id in
                     d.acct = id; d.error = ""
                     if d.to == id { d.to = "" }
@@ -779,7 +848,7 @@ struct AddEntryView: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                Cap(d.type == .income ? "Paid into" : "Paid from")
+                Cap(d.type == .income ? "Paid into" : "Paid from").padding(.horizontal, 4)
                 accountChips(L, options: L.accounts.filter { $0.type != .invest }, selected: d.acct, purpose: .paidFrom) { id in
                     d.acct = id; d.error = ""
                     d.picks.insert(.acct)
@@ -793,28 +862,29 @@ struct AddEntryView: View {
         return a.name
     }
 
-    /// Up to three accounts as equal chips; more: the two used most recently (the picked one
-    /// first) and an "All 11" chip that opens the list with search and owner chips.
+    /// Open Duo (`.rw3`): up to three accounts as equal 48pt chips; more: the two used most
+    /// recently (the picked one first) and an "All 11" chip that opens the list with search and
+    /// owner chips.
     @ViewBuilder
     private func accountChips(_ L: Ledger, options: [Account], selected: String, purpose: AddAccountPick,
                               pick: @escaping (String) -> Void) -> some View {
         if options.count <= 3 {
             HStack(spacing: 8) {
                 ForEach(options) { a in
-                    AddChip(accountLabel(a), on: selected == a.id, pad: 10, fill: true) { pick(a.id) }
+                    AddRowChip(label: accountLabel(a), on: selected == a.id) { pick(a.id) }
                 }
             }
         } else {
             let shown = recentAccounts(L, options: options, selected: selected)
             HStack(spacing: 8) {
                 ForEach(shown) { a in
-                    AddChip(accountLabel(a), on: selected == a.id, size: 13, pad: 8, fill: true) { pick(a.id) }
+                    AddRowChip(label: accountLabel(a), on: selected == a.id, size: 13) { pick(a.id) }
                 }
-                AddChip("All \(options.count)", on: false, size: 13, pad: 12) {
+                AddRowChip(label: "All \(options.count)", on: false, size: 13, fill: false) {
                     naming = false
                     accountSheet = purpose
                 }
-                .fixedSize()
+                .fixedSize(horizontal: true, vertical: false)
                 .accessibilityLabel("All \(options.count) accounts")
             }
         }
@@ -841,8 +911,10 @@ struct AddEntryView: View {
 
     // MARK: Keypad and Save
 
-    private func keypad(keyH: CGFloat, font: CGFloat, gap: CGFloat) -> some View {
-        VStack(spacing: gap) {
+    /// Fix28Log `.kp`: 3 × 4 keys, 7 apart, 24pt digits (the board's `.key`).
+    private func keypad(keyH: CGFloat, gap: CGFloat) -> some View {
+        let font: CGFloat = 24
+        return VStack(spacing: gap) {
             ForEach(0..<4, id: \.self) { r in
                 HStack(spacing: gap) {
                     ForEach(0..<3, id: \.self) { c in
@@ -865,7 +937,7 @@ struct AddEntryView: View {
         }
     }
 
-    /// The board's full-width primary pill, 58pt, 17pt label, breathing while it can save.
+    /// The board's full-width primary pill (`.zb`: 56pt, 16pt label), breathing while it can save.
     /// A spend with no jar yet (Fix28LogNew): "Pick a jar first", dimmed; tapping it opens the
     /// jars (folded and upright) rather than saving.
     private func saveButton(_ L: Ledger) -> some View {
@@ -903,7 +975,7 @@ struct AddEntryView: View {
             firstTile(L, height: height)
             AddPickTile(name: L.name(d.who), height: height, open: sw == .who,
                         a11y: "Who: \(L.name(d.who)). Change", action: { toggle(.who) }) {
-                AddFace(who: d.who, size: 28)
+                AddFace(who: d.who, size: 28, pair: 22)
             }
             accountTile(L, height: height)
         }
@@ -986,25 +1058,28 @@ struct AddEntryView: View {
         sw = sw == s ? nil : s
     }
 
-    /// The keypad, or the open tile's choices in exactly its space, so Save never moves.
-    private func swapArea(_ L: Ledger, keyH: CGFloat, gap: CGFloat) -> some View {
+    /// The keypad, or the open tile's choices in exactly its space (`.swp`, centred), so Save
+    /// never moves.
+    private func swapArea(_ L: Ledger, keyH: CGFloat, gap: CGFloat, folded: Bool) -> some View {
         let padH: CGFloat = keyH * 4 + gap * 3
+        // `.w3`: 150 high folded, 220 upright (never taller than the keypad).
+        let whoH: CGFloat = min(padH, folded ? 150 : 220)
         return ZStack {
             switch sw {
             case nil:
-                keypad(keyH: keyH, font: 24, gap: gap)
+                keypad(keyH: keyH, gap: gap)
                     .transition(.opacity)
             case .jar?:
                 jarChoices(L, rowH: keyH, gap: gap)
                     .transition(.opacity)
             case .who?:
-                whoChoices(L, height: min(padH, 120))
+                whoChoices(L, height: whoH)
                     .transition(.opacity)
             case .acct?:
-                accountChoices(L, accountPurpose, rowH: keyH, gap: gap, height: padH)
+                accountChoices(L, accountPurpose, height: padH)
                     .transition(.opacity)
             case .to?:
-                accountChoices(L, .to, rowH: keyH, gap: gap, height: padH)
+                accountChoices(L, .to, height: padH)
                     .transition(.opacity)
             }
         }
@@ -1012,8 +1087,8 @@ struct AddEntryView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// Fix28LogNew `.cg`: the jars four across, as many rows as the keypad has (16 jars; more:
-    /// the 15 used most recently and "All").
+    /// Fix28LogNew `.cg`: the jars four across, as many rows as the keypad has, each as tall as
+    /// a key (16 jars; more: the 15 used most recently and "All").
     private func jarChoices(_ L: Ledger, rowH: CGFloat, gap: CGFloat) -> some View {
         let fit = 16
         let many: Bool = L.rows.count > fit
@@ -1021,10 +1096,10 @@ struct AddEntryView: View {
         let cols = Array(repeating: GridItem(.flexible(), spacing: gap), count: 4)
         return LazyVGrid(columns: cols, spacing: gap) {
             ForEach(shown) { r in
-                AddMiniTile(icon: Catalog.emoji(r.id), name: r.name, on: d.cat == r.id, height: rowH) { pickJar(r.id) }
+                AddJarTile(icon: Catalog.emoji(r.id), name: r.name, on: d.cat == r.id, height: rowH) { pickJar(r.id) }
             }
             if many {
-                AddMiniTile(icon: "⋯", name: "All \(L.rows.count)", on: false, height: rowH) {
+                AddJarTile(icon: "⋯", name: "All \(L.rows.count)", on: false, height: rowH) {
                     naming = false
                     allCategories = true
                 }
@@ -1035,9 +1110,9 @@ struct AddEntryView: View {
         .accessibilityLabel("Jar")
     }
 
-    /// Fix28Log `.w3`: the two of you and Joint, as three tall buttons.
+    /// Fix28Log `.w3`: the two of you and Joint, as three tall buttons 10 apart.
     private func whoChoices(_ L: Ledger, height: CGFloat) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             ForEach([Who.a, .b, .joint]) { w in
                 AddWhoButton(who: w, name: L.name(w), on: d.who == w, height: height) { pickWho(w) }
             }
@@ -1046,10 +1121,12 @@ struct AddEntryView: View {
         .accessibilityLabel("Who")
     }
 
-    /// Fix28Log `.p3`: the accounts three across (up to 12; more: the 11 used most recently and
-    /// "All", which opens the list with search).
+    /// Fix28Log `.p3`: the accounts as full-width cards in each account's own colour (62 high, 8
+    /// apart), name left, digits right, a mint ring on the picked one. More than 4, or more than
+    /// fit one above the other, go two across; more than fit two across: the ones used most
+    /// recently and "All", which opens the list with search.
     @ViewBuilder
-    private func accountChoices(_ L: Ledger, _ p: AddAccountPick, rowH: CGFloat, gap: CGFloat, height: CGFloat) -> some View {
+    private func accountChoices(_ L: Ledger, _ p: AddAccountPick, height: CGFloat) -> some View {
         let a = accountPick(p, L)
         if a.accounts.isEmpty {
             Text(p == .to ? "Add a second account to move money between them." : "Add an account first.")
@@ -1057,22 +1134,26 @@ struct AddEntryView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         } else {
-            let fit = 12
-            let many: Bool = a.accounts.count > fit
-            let shown: [Account] = many ? recentAccounts(L, options: a.accounts, selected: a.selected, count: fit - 1) : a.accounts
-            let tileH: CGFloat = shown.count <= 3 && !many ? min(height, 110) : rowH
-            let cols = Array(repeating: GridItem(.flexible(), spacing: gap), count: 3)
+            let cardH: CGFloat = 62
+            let gap: CGFloat = 8
+            let rows: Int = max(1, Int((height + gap) / (cardH + gap)))
+            let two: Bool = a.accounts.count > 4 || a.accounts.count > rows
+            let room: Int = two ? rows * 2 : rows
+            let many: Bool = a.accounts.count > room
+            let shown: [Account] = many ? recentAccounts(L, options: a.accounts, selected: a.selected, count: room - 1) : a.accounts
+            let cols = Array(repeating: GridItem(.flexible(), spacing: gap), count: two ? 2 : 1)
             LazyVGrid(columns: cols, spacing: gap) {
                 ForEach(shown) { acct in
-                    AddMiniTile(icon: AddEntryView.accountIcon(acct), name: acct.name,
-                                sub: acct.last4.flatMap { $0.isEmpty ? nil : "··" + $0 },
-                                on: a.selected == acct.id, height: tileH) {
+                    AddAccountCard(name: acct.name, tail: AddEntryView.accountTail(acct),
+                                   colors: PayCardPalette.colors(JustIn.palette(acct, L)),
+                                   on: a.selected == acct.id, height: cardH) {
                         a.pick(acct.id)
                         sw = nil
                     }
+                    .accessibilityLabel(acct.last4.flatMap { $0.isEmpty ? nil : acct.name + ", ending " + $0 } ?? acct.name)
                 }
                 if many {
-                    AddMiniTile(icon: "⋯", name: "All \(a.accounts.count)", on: false, height: tileH) {
+                    AddAccountCard(name: "All \(a.accounts.count)", tail: "›", colors: [], on: false, height: cardH) {
                         naming = false
                         accountSheet = p
                     }
@@ -1082,6 +1163,13 @@ struct AddEntryView: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel(a.title)
         }
+    }
+
+    /// The right of an account card: "··0937", or the account's emoji when it has no digits (💵
+    /// for cash).
+    static func accountTail(_ a: Account) -> String {
+        if let l4 = a.last4, !l4.isEmpty { return "··" + l4 }
+        return accountIcon(a)
     }
 
     private func key(_ k: String) {
@@ -1306,26 +1394,48 @@ private extension View {
     }
 }
 
-// MARK: - Colours (Duo5Add's CSS, Night then Paper)
+/// Folded and upright: how tall the amount screen (inside its bezel), the three tiles and the
+/// keys are (`AddEntryView.narrowSizes`).
+private struct AddSizes {
+    var lcd: CGFloat
+    var tile: CGFloat
+    var key: CGFloat
+}
+
+// MARK: - Colours (Fix28Log's CSS, Night then Paper)
 
 private enum AddInk {
+    /// The page's light (`.zapp`: radial-gradient(90% 55% at 38% 0%), rgba(60,90,75,.42) in Night,
+    /// rgba(150,215,180,.5) in Paper, gone at 72%).
+    static let pageGlow = PageGlow(color: Color.dyn(0x3C5A4B, 0x96D7B4, night: 0.42, paper: 0.5), fade: 0.72, height: 1.1, x: 0.38)
+    /// `--zw` and `--zl`: the faint wash and line of the capsule, the field, the chips and tiles.
+    static let wash = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06)
+    static let line = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.13)
+    /// `--zm`: the capsule's unpicked words.
+    static let soft = Color.dyn(0xA3ACA8, 0x56605B)
+    /// `--zy`: the dashed edge of "Which jar?" (yellow; dark amber in Paper).
+    static let ask = Color.dyn(0xF3D98B, 0x7A5200)
+    /// The lit mint (`#F2FFF9` → `#BDEFD9`, dark ink) of the capsule, the chips and the jars, the
+    /// same in both looks.
+    static let litTop = Color(hex: 0xF2FFF9)
+    static let litBottom = Color(hex: 0xBDEFD9)
+    static let litInk = Color(hex: 0x0B120F)
+    static var litGradient: LinearGradient { LinearGradient(colors: [litTop, litBottom], startPoint: .top, endPoint: .bottom) }
+    /// `.s3 button`: white .09 → .03 in Night, white .7 in Paper.
+    static let tileTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.09, paper: 0.7)
+    static let tileBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.7)
     /// `.chip` text.
     static let chipText = Color.dyn(0xD6DEDA, 0x2C3A33)
-    /// `.tile` label, and when picked.
-    static let tileText = Color.dyn(0xC9D2CD, 0x3F4944)
-    static let tileTextOn = Color.dyn(0xFFFFFF, 0x16201B)
     /// `.key` digits.
     static let keyText = Color.dyn(0xF4FFF9, 0x16201B)
     static let keyDown = Color.dyn(0xEFFFF6, 0x18211D)
     static let keyGlow = Color.dyn(0xAAFAD7, 0x46C8A0, night: 0.35, paper: 0.35)
-    /// `.gg` (×, Done).
+    /// `.gg` (Done).
     static let glassInk = Color.dyn(0xF4FFF9, 0x16201B)
-    /// The name field (`.fld` with the board's own gradient).
+    /// The name field.
     static let fieldText = Color.dyn(0xFFFFFF, 0x16201B)
     static let placeholder = Color.dyn(0x757575, 0x626B66)
-    static let fieldTop = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 0.65)
-    static let fieldBottom = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.03, paper: 0.37)
-    /// `.pill` (the date pill and the status pill).
+    /// `.pill` (the date choices and the status pill).
     static let pillFill = Color.dyn(0x2A302D, 0xFFFFFF, night: 0.62, paper: 0.82)
     static let pillBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.13, paper: 0.12)
     static let pillShadow = Color.dyn(0x000000, 0x16201B, night: 0, paper: 0.25)
@@ -1333,126 +1443,22 @@ private enum AddInk {
     static let sheetBorder = Color.dyn(0xFFFFFF, 0x16201B, night: 0.14, paper: 0.12)
     static let sheetShadow = Color.dyn(0x000000, 0x16201B, night: 0.6, paper: 0.25)
     static let grab = Color.dyn(0xFFFFFF, 0x16201B, night: 0.25, paper: 0.2)
-    /// The 10pt strip on the hinge (`--k21`, `--k22`).
-    static let hingeEdge = Color.dyn(0x000000, 0xC9CCC2)
-    static let hingeMid = Color.dyn(0x191D1B, 0xF4F2EA)
     /// The amount screen. The bezel and the green glass are the same in both looks; only the
-    /// shadows soften in Paper (`--k15`, `--k16`, `--k17`).
-    static let bezelShadow = Color.dyn(0x000000, 0x16201B, night: 0.75, paper: 0.22)
+    /// shadows soften in Paper.
+    static let bezelShadow = Color.dyn(0x000000, 0x16201B, night: 0.6, paper: 0.22)
     static let bezelGlow = Color.dyn(0x96F0C8, 0x50C8A0, night: 0.12, paper: 0.096)
     static let screenInset = Color.dyn(0x000000, 0x16201B, night: 0.35, paper: 0.1)
     static let lcdInk = Color(hex: 0x121813)
-    static let lcdSoft = Color(hex: 0x101612, opacity: 0.7)
-    static let lcdGhost = Color(hex: 0x101612, opacity: 0.07)
     static let lcdShadow = Color(hex: 0x101612, opacity: 0.15)
-    /// The stage (`--k3`…`--k6`, the walls' and pedestal's fills).
-    static let stageBase = Color.dyn(0x050807, 0xEEEADF)
-    static let stageTop = Color.dyn(0x10201A, 0xDCE8DA)
-    static let stageGlow = Color.dyn(0x6EBE96, 0x78C8A0, night: 0.30, paper: 0.33)
-    static let wallLeftA = Color.dyn(0x0A0E0C, 0xCBD3C7)
-    static let wallLeftB = Color.dyn(0x1A231F, 0xE3E7DE)
-    static let wallRight = Color.dyn(0x151C19, 0xD6DCD1)
-    static let pedestalTop = Color.dyn(0x2A332F, 0xFFFFFF)
-    static let pedestalBottom = Color.dyn(0x070908, 0xDADED3)
-    static let pedestalLight = Color.dyn(0xC8FFE6, 0x16201B, night: 0.10, paper: 0.07)
+    /// `.lcd button`: the date pill's dark wash on the glass.
+    static let lcdPill = Color(hex: 0x101612, opacity: 0.13)
     /// `.scrl`: lists fade out over their last 12%.
     static var listFade: LinearGradient {
         LinearGradient(stops: [.init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
     }
 }
 
-// MARK: - Stage
-
-/// The still stage behind the left half (and behind the top of the phone layout): the dark
-/// green room with its glow and stars, the two curved walls and the pedestal, all with the
-/// board's grain. Drawn in the board's coordinates: x stretched to the width, y 1:1 from
-/// `originY` (where the board's y = 0 falls), so the pedestal stays behind the name field.
-/// Below 256pt it fades into the page. Nothing moves.
-private struct AddStage: View {
-    var originY: CGFloat
-    @Environment(\.colorScheme) private var scheme
-
-    var body: some View {
-        let night = scheme == .dark
-        Canvas { ctx, size in
-            let sx = size.width / 445
-            let oy = originY
-            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sx, y: oy + y) }
-            // The walls start at the canvas top even when the board's 0 sits lower.
-            let ext = min(0, -oy)
-
-            // The room: radial-gradient(130% 85% at 50% 0%), then the glow (55% 40% at 50% 27%).
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(AddInk.stageBase))
-            AddDraw.ellipse(ctx, center: pt(222.5, 0), rx: size.width * 1.3, ry: 626 * 0.85,
-                            stops: [.init(color: AddInk.stageTop, location: 0), .init(color: AddInk.stageBase, location: 0.72)])
-            AddDraw.ellipse(ctx, center: pt(222.5, 626 * 0.27), rx: size.width * 0.55, ry: 626 * 0.4,
-                            stops: [.init(color: AddInk.stageGlow, location: 0), .init(color: AddInk.stageGlow.opacity(0), location: 0.7)])
-
-            // Stars (Night only), in the board's 222×189 box from x 111.
-            if night {
-                for s in AddStage.stars {
-                    let c = pt(111 + 222 * s.x, 189 * s.y)
-                    let r = s.r * 0.75
-                    ctx.fill(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)),
-                             with: .color(Color.white.opacity(s.a)))
-                }
-            }
-
-            // The grain's opacity per shape (Paper sets every grain layer to .22).
-            func grain(_ n: Double) -> Double { night ? n : 0.22 }
-            // Left wall: M0 0 H151 C118 42 169 85 136 130 C106 177 159 212 121 255 L0 283 Z
-            var left = Path()
-            left.move(to: pt(0, ext)); left.addLine(to: pt(151, ext)); left.addLine(to: pt(151, 0))
-            left.addCurve(to: pt(136, 130), control1: pt(118, 42), control2: pt(169, 85))
-            left.addCurve(to: pt(121, 255), control1: pt(106, 177), control2: pt(159, 212))
-            left.addLine(to: pt(0, 283)); left.closeSubpath()
-            ctx.fill(left, with: .linearGradient(Gradient(colors: [AddInk.wallLeftA, AddInk.wallLeftB]),
-                                                 startPoint: pt(0, 0), endPoint: pt(151, 0)))
-            AddDraw.grain(ctx, left, opacity: grain(0.5))
-
-            // Right wall: M445 0 H298 C329 47 280 94 320 142 C352 184 307 224 343 264 L445 295 Z
-            var right = Path()
-            right.move(to: pt(445, ext)); right.addLine(to: pt(298, ext)); right.addLine(to: pt(298, 0))
-            right.addCurve(to: pt(320, 142), control1: pt(329, 47), control2: pt(280, 94))
-            right.addCurve(to: pt(343, 264), control1: pt(352, 184), control2: pt(307, 224))
-            right.addLine(to: pt(445, 295)); right.closeSubpath()
-            ctx.fill(right, with: .color(AddInk.wallRight))
-            AddDraw.grain(ctx, right, opacity: grain(0.45))
-
-            // Pedestal: M67 244 C129 226 316 226 378 242 L400 361 L44 361 Z
-            var ped = Path()
-            ped.move(to: pt(67, 244))
-            ped.addCurve(to: pt(378, 242), control1: pt(129, 226), control2: pt(316, 226))
-            ped.addLine(to: pt(400, 361)); ped.addLine(to: pt(44, 361)); ped.closeSubpath()
-            ctx.fill(ped, with: .linearGradient(Gradient(colors: [AddInk.pedestalTop, AddInk.pedestalBottom]),
-                                                startPoint: pt(0, 230), endPoint: pt(0, 361)))
-            AddDraw.grain(ctx, ped, opacity: grain(0.4))
-            // The light along its top edge.
-            ctx.fill(Path(ellipseIn: CGRect(x: (222.5 - 131) * sx, y: oy + 231, width: 262 * sx, height: 12)),
-                     with: .color(AddInk.pedestalLight))
-
-            // The fade into the page: 370pt from y 256 (transparent, 88% at 45%, solid).
-            let fade = CGRect(x: 0, y: oy + 256, width: size.width, height: 370)
-            ctx.fill(Path(fade), with: .linearGradient(
-                Gradient(stops: [.init(color: Tok.bg.opacity(0), location: 0), .init(color: Tok.bg.opacity(0.88), location: 0.45),
-                                 .init(color: Tok.bg, location: 1)]),
-                startPoint: CGPoint(x: 0, y: fade.minY), endPoint: CGPoint(x: 0, y: fade.maxY)))
-            if fade.maxY < size.height {
-                ctx.fill(Path(CGRect(x: 0, y: fade.maxY, width: size.width, height: size.height - fade.maxY)), with: .color(Tok.bg))
-            }
-        }
-        .accessibilityHidden(true)
-    }
-
-    /// The board's 12 stars: position in the box (0…1), size (px) and opacity.
-    private static let stars: [(x: CGFloat, y: CGFloat, r: CGFloat, a: Double)] = [
-        (0.12, 0.08, 1.4, 0.9), (0.30, 0.18, 1.0, 0.7), (0.46, 0.06, 1.6, 0.9), (0.62, 0.22, 1.0, 0.6),
-        (0.78, 0.12, 1.3, 0.8), (0.20, 0.34, 1.0, 0.5), (0.54, 0.40, 1.2, 0.6), (0.70, 0.46, 1.0, 0.5),
-        (0.38, 0.52, 1.0, 0.4), (0.86, 0.30, 1.0, 0.6), (0.08, 0.48, 1.0, 0.4), (0.58, 0.58, 1.4, 0.5),
-    ]
-}
-
-/// Drawing helpers for the stage and the amount screen.
+/// Drawing helper for the amount screen's glass.
 private enum AddDraw {
     /// A CSS elliptical radial gradient: radii `rx` × `ry` around `center`.
     static func ellipse(_ ctx: GraphicsContext, center: CGPoint, rx: CGFloat, ry: CGFloat, stops: [Gradient.Stop]) {
@@ -1463,131 +1469,71 @@ private enum AddDraw {
         g.fill(Path(ellipseIn: CGRect(x: -1, y: -1, width: 2, height: 2)),
                with: .radialGradient(Gradient(stops: stops), center: .zero, startRadius: 0, endRadius: 1))
     }
-
-    /// The board's `feTurbulence` grain (pale green-grey specks) tiled over a shape.
-    static func grain(_ ctx: GraphicsContext, _ path: Path, opacity: Double) {
-        guard let noise else { return }
-        var c = ctx
-        c.clip(to: path)
-        c.opacity = opacity
-        let img = c.resolve(Image(decorative: noise, scale: 2))
-        let t: CGFloat = 96
-        let b = path.boundingRect
-        var y = (b.minY / t).rounded(.down) * t
-        while y < b.maxY {
-            var x = (b.minX / t).rounded(.down) * t
-            while x < b.maxX {
-                c.draw(img, in: CGRect(x: x, y: y, width: t, height: t))
-                x += t
-            }
-            y += t
-        }
-    }
-
-    /// 192×192 px of fixed noise, drawn at 96pt: colour (0.62, 0.72, 0.66), random alpha.
-    static let noise: CGImage? = {
-        let n = 192
-        var px = [UInt8](repeating: 0, count: n * n * 4)
-        var seed: UInt32 = 4
-        for i in 0..<(n * n) {
-            seed = seed &* 1_664_525 &+ 1_013_904_223
-            let r = Double(seed >> 8) / Double(1 << 24)
-            let a = max(0, min(1, 1.1 * r - 0.1))
-            px[i * 4] = UInt8(158 * a)
-            px[i * 4 + 1] = UInt8(184 * a)
-            px[i * 4 + 2] = UInt8(168 * a)
-            px[i * 4 + 3] = UInt8(255 * a)
-        }
-        guard let provider = CGDataProvider(data: Data(px) as CFData) else { return nil }
-        return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4,
-                       space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-    }()
-}
-
-/// The hinge strip between the halves (black edges, a soft grey middle; cream in Paper).
-private struct AddHinge: View {
-    var body: some View {
-        LinearGradient(stops: [.init(color: AddInk.hingeEdge, location: 0), .init(color: AddInk.hingeMid, location: 0.5),
-                               .init(color: AddInk.hingeEdge, location: 1)],
-                       startPoint: .leading, endPoint: .trailing)
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
-    }
 }
 
 // MARK: - Amount screen
 
-/// The LCD: a pale green screen (372×112, 25 corner) in a dark 10pt bezel (34 corner), "AED"
-/// top left, the amount in 66pt mono digits on the right over faint "88,888" segments.
-private struct AddAmountDisplay: View {
-    var currency: String
+/// Fix28Log `.lcd`: the pale green screen (23 corner, `height` high) in a dark 8pt bezel (30
+/// corner), as wide as the fields under it. The date pill sits on its left; the amount is on
+/// its right in 54pt Geist Mono, smaller only when it wouldn't fit. No currency, no ghost
+/// digits. VoiceOver reads `spoken`.
+private struct AddAmountDisplay<Pill: View>: View {
     var amount: String
-    var ghost: String
-    var title: String?
-    var compact: Bool
+    var spoken: String
+    var height: CGFloat
+    @ViewBuilder var pill: Pill
 
     var body: some View {
-        let screen = RoundedRectangle(cornerRadius: compact ? 22 : 25, style: .continuous)
-        let bezel = RoundedRectangle(cornerRadius: compact ? 30 : 34, style: .continuous)
-        let label: CGFloat = compact ? 12 : 13
-        ZStack(alignment: .topLeading) {
+        let screen = RoundedRectangle(cornerRadius: 23, style: .continuous)
+        let bezel = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        let lip = LinearGradient(stops: [.init(color: .white.opacity(0), location: 0.8), .init(color: .white.opacity(0.35), location: 1)],
+                                 startPoint: .top, endPoint: .bottom)
+        ZStack {
             AddLCDGlass()
             // inset 0 3px 10px: the screen sits a little under the bezel.
             screen.stroke(AddInk.screenInset, lineWidth: 10).blur(radius: 5).offset(y: 3)
+                .accessibilityHidden(true)
             // inset 0 -2px 0 white .35: the lit lower lip.
-            screen.strokeBorder(LinearGradient(stops: [.init(color: .white.opacity(0), location: 0.8),
-                                                       .init(color: .white.opacity(0.35), location: 1)],
-                                               startPoint: .top, endPoint: .bottom), lineWidth: 2)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(currency).font(.geist(label, .semibold)).tracking(em: 0.12, size: label)
-                Spacer(minLength: 8)
-                if let title {
-                    Text(title.uppercased()).font(.geist(label, .semibold)).tracking(em: 0.12, size: label).lineLimit(1)
-                }
+            screen.strokeBorder(lip, lineWidth: 2)
+                .accessibilityHidden(true)
+            HStack(spacing: 8) {
+                pill
+                digits
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .layoutPriority(1)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spoken)
+                    .accessibilityAddTraits(.updatesFrequently)
             }
-            .foregroundStyle(AddInk.lcdSoft)
-            .padding(.horizontal, 20).padding(.top, compact ? 12 : 16)
-            digits
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                .padding(.horizontal, compact ? 18 : 22)
+            .padding(.leading, 10).padding(.trailing, 20)
         }
-        .frame(height: compact ? 84 : 112)
+        .frame(height: height)
         .clipShape(screen)
-        .padding(compact ? 8 : 10)
+        .padding(8)
         .background {
             bezel.fill(LinearGradient(colors: [Color(hex: 0x2B3330), Color(hex: 0x0C0F0E)], startPoint: .top, endPoint: .bottom))
                 .overlay(bezel.strokeBorder(LinearGradient(colors: [.white.opacity(0.2), .white.opacity(0)],
                                                            startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.1)), lineWidth: 1))
-                .shadow(color: AddInk.bezelShadow, radius: 22, y: 22)
+                .shadow(color: AddInk.bezelShadow, radius: 20, y: 20)
                 .shadow(color: AddInk.bezelGlow, radius: 20)
         }
-        .frame(maxWidth: 392)
         .frame(maxWidth: .infinity)
     }
 
-    /// The biggest size that fits (the board's 66pt first).
-    @ViewBuilder
+    /// The biggest size that fits beside the date pill (the board's 54pt first).
     private var digits: some View {
-        if compact {
-            ViewThatFits(in: .horizontal) { row(50); row(42); row(36); row(30) }
-        } else {
-            ViewThatFits(in: .horizontal) { row(66); row(56); row(46); row(38); row(30) }
-        }
+        ViewThatFits(in: .horizontal) { row(54); row(46); row(40); row(34); row(28) }
     }
 
     private func row(_ s: CGFloat) -> some View {
-        ZStack(alignment: .trailing) {
-            Text(ghost).foregroundStyle(AddInk.lcdGhost)
-            Text(amount).foregroundStyle(AddInk.lcdInk)
-                .shadow(color: AddInk.lcdShadow, radius: 0, x: 2, y: 3)
-                .contentTransition(.numericText())
-        }
-        .font(AddLCDFont.font(s))
-        .tracking(-0.02 * s)
-        .lineLimit(1)
-        .fixedSize()
+        Text(amount)
+            .font(AddLCDFont.font(s))
+            .tracking(-0.02 * s)
+            .foregroundStyle(AddInk.lcdInk)
+            .shadow(color: AddInk.lcdShadow, radius: 0, x: 2, y: 3)
+            .contentTransition(.numericText())
+            .lineLimit(1)
+            .fixedSize()
     }
 }
 
@@ -1605,7 +1551,7 @@ private struct AddLCDGlass: View {
     }
 }
 
-/// The board sets the digits in Geist Mono 500 (`font: 500 66px/1 'Geist Mono'`), bundled
+/// The board sets the digits in Geist Mono 500 (`font: 500 54px/1 'Geist Mono'`), bundled
 /// with the app (its zero has the slash the board shows).
 private enum AddLCDFont {
     static func font(_ s: CGFloat) -> Font { .geistMono(s, .medium) }
@@ -1659,8 +1605,8 @@ private struct AddFill<S: InsettableShape>: View {
     }
 }
 
-/// `.chip`: 42pt glass pill, 14pt medium, 16pt in. `fill` stretches it (Who, accounts),
-/// `leading` puts the label on the left (the date pill), `icon` adds the calendar.
+/// `.chip`: 42pt glass pill, 14pt medium, 16pt in (the date choices and the sheets' filters).
+/// `fill` stretches it, `leading` puts the label on the left (the date choices).
 private struct AddChip: View {
     var label: String
     var on: Bool
@@ -1669,29 +1615,84 @@ private struct AddChip: View {
     var pad: CGFloat
     var fill: Bool
     var leading: Bool
-    var icon: Bool
     var action: () -> Void
 
     init(_ label: String, on: Bool, size: CGFloat = 14, height: CGFloat = 42, pad: CGFloat = 16, fill: Bool = false,
-         leading: Bool = false, icon: Bool = false, action: @escaping () -> Void) {
+         leading: Bool = false, action: @escaping () -> Void) {
         self.label = label; self.on = on; self.size = size; self.height = height; self.pad = pad
-        self.fill = fill; self.leading = leading; self.icon = icon; self.action = action
+        self.fill = fill; self.leading = leading; self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                if icon {
-                    AddCalendarIcon()
-                        .stroke(style: StrokeStyle(lineWidth: 1.4, lineCap: .round, lineJoin: .round))
-                        .frame(width: 15, height: 15)
+            Text(label).font(.geist(size, .medium)).lineLimit(1)
+                .padding(.horizontal, pad)
+                .frame(maxWidth: fill ? .infinity : nil, minHeight: height, alignment: leading ? .leading : .center)
+                .foregroundStyle(on ? Tok.onLit : AddInk.chipText)
+                .background { AddFill(shape: Capsule(), on: on, kind: .chip) }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle(scale: 0.94))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Fix28Log `.lsg button`: a third of the capsule, 44pt, 14pt semibold in the soft colour; the
+/// picked one lit mint with dark ink.
+private struct AddTypeButton: View {
+    var label: String
+    var on: Bool
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(label)
+                .font(.geist(14, .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(on ? AddInk.litInk : AddInk.soft)
+                .padding(.horizontal, 4)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background {
+                    if on { Capsule().fill(AddInk.litGradient) }
                 }
-                Text(label).font(.geist(size, .medium)).lineLimit(1)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle(scale: 0.95))
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Fix28Log `.rw3 button` (open Duo): a 48pt capsule, 14pt medium on the faint wash, lit mint
+/// with semibold dark ink when picked. `face`: the person's 22pt coin face before the name.
+/// `fill` false: as wide as its words ("All 11").
+private struct AddRowChip: View {
+    var label: String
+    var on: Bool
+    var face: Who? = nil
+    var size: CGFloat = 14
+    var fill = true
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                if let face { AddFace(who: face, size: 22) }
+                Text(label)
+                    .font(.geist(size, on ? .semibold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .padding(.horizontal, pad)
-            .frame(maxWidth: fill ? .infinity : nil, minHeight: height, alignment: leading ? .leading : .center)
-            .foregroundStyle(on ? Tok.onLit : AddInk.chipText)
-            .background { AddFill(shape: Capsule(), on: on, kind: .chip) }
+            .padding(.horizontal, fill ? 6 : 14)
+            .frame(maxWidth: fill ? .infinity : nil, minHeight: 48)
+            .foregroundStyle(on ? AddInk.litInk : Tok.text)
+            .background {
+                if on {
+                    Capsule().fill(AddInk.litGradient)
+                } else {
+                    Capsule().fill(AddInk.wash).overlay(Capsule().strokeBorder(AddInk.line, lineWidth: 1))
+                }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(PressStyle(scale: 0.94))
@@ -1699,25 +1700,37 @@ private struct AddChip: View {
     }
 }
 
-/// `.tile`: 52pt glass square (18 corner) with the emoji, the 11pt name under it.
-private struct AddTile: View {
+/// Fix28Log `.cg button`: one jar as one tile (16 corner, `height` high), the 20pt emoji over
+/// the 12pt name inside it, on the faint wash; picked, the whole tile lights mint.
+private struct AddJarTile: View {
     var icon: String
     var name: String
     var on: Bool
+    var height: CGFloat
     var action: () -> Void
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         Button(action: action) {
-            VStack(spacing: 6) {
-                Text(icon).font(.system(size: 20))
-                    .foregroundStyle(on ? Tok.onLit : AddInk.tileText)
-                    .frame(width: 52, height: 52)
-                    .background { AddFill(shape: RoundedRectangle(cornerRadius: 18, style: .continuous), on: on, kind: .tile) }
-                Text(name).font(.geist(11, .medium)).lineLimit(1).truncationMode(.tail)
-                    .foregroundStyle(on ? AddInk.tileTextOn : AddInk.tileText)
+            VStack(spacing: height >= 56 ? 5 : 2) {
+                Text(icon).font(.system(size: height >= 50 ? 20 : 17))
+                Text(name)
+                    .font(.geist(12, on ? .semibold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.92)
             }
+            .padding(.horizontal, 2)
+            .foregroundStyle(on ? AddInk.litInk : Tok.text)
             .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+            .frame(height: height)
+            .background {
+                if on {
+                    shape.fill(AddInk.litGradient)
+                } else {
+                    shape.fill(AddInk.wash).overlay(shape.strokeBorder(AddInk.line, lineWidth: 1))
+                }
+            }
+            .contentShape(shape)
         }
         .buttonStyle(PressStyle(scale: 0.94))
         .accessibilityLabel(name)
@@ -1725,7 +1738,7 @@ private struct AddTile: View {
     }
 }
 
-/// `.key`: glass pill (72pt and 28pt on the open Duo), lit mint (ink in Paper) while pressed.
+/// `.key`: glass pill (`--kh` high, 24pt digits), lit mint (ink in Paper) while pressed.
 private struct AddKeyStyle: ButtonStyle {
     var height: CGFloat
     var font: CGFloat
@@ -1760,7 +1773,7 @@ private struct AddKeyBody: View {
     }
 }
 
-/// `.gb` at the board's Save size: 58pt, 17pt semibold. `dim`: it can't save yet but still
+/// `.gb.zb`, the board's Save size: 56pt, 16pt semibold. `dim`: it can't save yet but still
 /// answers a tap ("Pick a jar first" opens the jars).
 private struct AddSaveStyle: ButtonStyle {
     var dim = false
@@ -1775,12 +1788,12 @@ private struct AddSaveBody: View {
 
     var body: some View {
         configuration.label
-            .font(.geist(17, .semibold))
+            .font(.geist(16, .semibold))
             .lineLimit(1).minimumScaleFactor(0.75)
             .foregroundStyle(Tok.primaryText)
             .padding(.horizontal, 26)
             .frame(maxWidth: .infinity)
-            .frame(height: 58)
+            .frame(height: 56)
             .background { GlowFill(kind: .primary) }
             .contentShape(Capsule())
             .scaleEffect(configuration.isPressed && !reduce ? 0.96 : 1)
@@ -1789,7 +1802,7 @@ private struct AddSaveBody: View {
     }
 }
 
-/// `.gg`: the × and Done glass (white glass with a mint underglow and a soft drop in Paper).
+/// `.gg`: the Done glass (white glass with a mint underglow and a soft drop in Paper).
 private struct AddGlassFill<S: InsettableShape>: View {
     var shape: S
     @Environment(\.colorScheme) private var scheme
@@ -1835,32 +1848,6 @@ private struct AddDoneButton: View {
     }
 }
 
-/// The board's × (M6 6l12 12M18 6L6 18 in 24×24).
-private struct AddCrossIcon: Shape {
-    func path(in r: CGRect) -> Path {
-        let s = r.width / 24
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * s, y: r.minY + y * s) }
-        var path = Path()
-        path.move(to: p(6, 6)); path.addLine(to: p(18, 18))
-        path.move(to: p(18, 6)); path.addLine(to: p(6, 18))
-        return path
-    }
-}
-
-/// The board's calendar (M5 5h14v15H5z M5 10h14 M9 3v4 M15 3v4 in 24×24).
-private struct AddCalendarIcon: Shape {
-    func path(in r: CGRect) -> Path {
-        let s = r.width / 24
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * s, y: r.minY + y * s) }
-        var path = Path()
-        path.addRect(CGRect(origin: p(5, 5), size: CGSize(width: 14 * s, height: 15 * s)))
-        path.move(to: p(5, 10)); path.addLine(to: p(19, 10))
-        path.move(to: p(9, 3)); path.addLine(to: p(9, 7))
-        path.move(to: p(15, 3)); path.addLine(to: p(15, 7))
-        return path
-    }
-}
-
 // MARK: - Round 28: place, tiles, choices, the saved bar
 
 /// Fix28Log `.lrn`: "✨ Like last time" inside the field (lime to sky, dark ink in both looks).
@@ -1892,12 +1879,12 @@ private struct AddRecentChip: View {
             Text(label)
                 .font(.geist(13, .medium))
                 .lineLimit(1)
-                .foregroundStyle(AddInk.chipText)
+                .foregroundStyle(Tok.text)
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background {
-                    Capsule().fill(on ? AddInk.fieldTop : Color.clear)
-                        .overlay(Capsule().strokeBorder(on ? Tok.cap : Tok.fieldBorder, lineWidth: on ? 1.5 : 1))
+                    Capsule().fill(on ? AddInk.wash : Color.clear)
+                        .overlay(Capsule().strokeBorder(on ? Tok.cap : AddInk.line, lineWidth: on ? 1.5 : 1))
                 }
                 .contentShape(Capsule())
         }
@@ -1906,9 +1893,10 @@ private struct AddRecentChip: View {
     }
 }
 
-/// Fix28Log `.s3 button`: one of the three tiles over the keypad (22 corner, the icon over a
-/// 14pt name). `open`: its choices show (accent ring); `ask`: nothing picked yet (dashed edge,
-/// with words that say so, never colour alone); `enabled` false: fixed (Income, a pot).
+/// Fix28Log `.s3 button`: one of the three tiles over the keypad (22 corner, the 24pt icon over
+/// a 14pt semibold name, faint glass). `open`: its choices show (a 2pt mint ring); `ask`: nothing
+/// picked yet (a dashed yellow edge, with words that say so, never colour alone); `enabled`
+/// false: fixed (Income, a pot).
 private struct AddPickTile<Icon: View>: View {
     var name: String
     var height: CGFloat
@@ -1929,19 +1917,23 @@ private struct AddPickTile<Icon: View>: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .padding(.horizontal, 6)
-            .foregroundStyle(AddInk.chipText)
+            .padding(.horizontal, 4)
+            .foregroundStyle(Tok.text)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background { AddFill(shape: shape, on: false, kind: .tile) }
-            .overlay {
-                if ask {
-                    shape.strokeBorder(Tok.cap, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                }
+            .background {
+                shape.fill(LinearGradient(colors: [AddInk.tileTop, AddInk.tileBottom], startPoint: .top, endPoint: .bottom))
+                    .overlay {
+                        if ask {
+                            shape.strokeBorder(AddInk.ask, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                        } else {
+                            shape.strokeBorder(AddInk.line, lineWidth: 1)
+                        }
+                    }
             }
             .overlay {
                 if open {
-                    shape.strokeBorder(Tok.cap, lineWidth: 2)
+                    shape.inset(by: -1).stroke(Tok.cap, lineWidth: 2)
                 }
             }
             .contentShape(shape)
@@ -1953,41 +1945,66 @@ private struct AddPickTile<Icon: View>: View {
     }
 }
 
-/// A choice in the keypad's place (a jar, an account): the icon over its 11pt name, as tall as a
-/// key, lit when picked.
-private struct AddMiniTile: View {
-    var icon: String
+/// Fix28Log `.p3 button`: an account as a card in its own colours (the cards' palette on a
+/// diagonal, with their sheen), 20 corner, `height` high, white 16pt semibold name on the left
+/// and the 13pt digits on the right; picked, a 2.5pt mint ring 2pt outside the edge. No
+/// colours: the plain glass "All" card.
+private struct AddAccountCard: View {
     var name: String
-    var sub: String? = nil
+    var tail: String
+    var colors: [Color]
     var on: Bool
     var height: CGFloat
     var action: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-        let label: String = sub.map { name + " " + $0 } ?? name
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let plain: Bool = colors.isEmpty
         Button(action: action) {
-            VStack(spacing: 2) {
-                Text(icon).font(.system(size: height >= 56 ? 20 : 16))
-                Text(label)
-                    .font(.geist(11, .medium))
+            HStack(spacing: 8) {
+                Text(name)
+                    .font(.geist(16, .semibold))
                     .lineLimit(1)
-                    .truncationMode(.middle)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                Text(tail)
+                    .font(.geist(13, .medium))
+                    .lineLimit(1)
+                    .opacity(0.85)
+                    .fixedSize()
             }
-            .padding(.horizontal, 3)
-            .foregroundStyle(on ? Tok.onLit : AddInk.tileText)
+            .padding(.horizontal, 18)
+            .foregroundStyle(plain ? Tok.text : Color.white)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background { AddFill(shape: shape, on: on, kind: .tile) }
+            .background { face(shape, plain: plain) }
+            .overlay {
+                if on {
+                    shape.inset(by: -3.25).stroke(Tok.cap, lineWidth: 2.5)
+                }
+            }
             .contentShape(shape)
         }
-        .buttonStyle(PressStyle(scale: 0.94))
-        .accessibilityLabel(sub.map { name + ", " + $0 } ?? name)
+        .buttonStyle(PressStyle(scale: 0.96))
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func face(_ shape: RoundedRectangle, plain: Bool) -> some View {
+        if plain {
+            shape.fill(AddInk.wash).overlay(shape.strokeBorder(AddInk.line, lineWidth: 1))
+        } else {
+            let sheen = LinearGradient(stops: [.init(color: .white.opacity(0.18), location: 0), .init(color: .white.opacity(0), location: 0.42)],
+                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+            shape.fill(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(shape.fill(sheen))
+                .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+        }
     }
 }
 
-/// Fix28Log `.w3 button`: a tall button with the person's coin face and name.
+/// Fix28Log `.w3 button`: a tall button (28 corner) with the person's 54pt coin face (Joint:
+/// both, 40pt) over the 16pt name; picked, a 2.5pt mint ring inside the edge.
 private struct AddWhoButton: View {
     var who: Who
     var name: String
@@ -1996,17 +2013,22 @@ private struct AddWhoButton: View {
     var action: () -> Void
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
         Button(action: action) {
-            VStack(spacing: 8) {
-                AddFace(who: who, size: 40)
-                Text(name).font(.geist(14, .semibold)).lineLimit(1)
+            VStack(spacing: 12) {
+                AddFace(who: who, size: 54, pair: 40)
+                Text(name).font(.geist(16, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 6)
-            .foregroundStyle(on ? Tok.onLit : AddInk.chipText)
+            .foregroundStyle(Tok.text)
             .frame(maxWidth: .infinity)
             .frame(height: height)
-            .background { AddFill(shape: shape, on: on, kind: .tile) }
+            .background { shape.fill(AddInk.wash).overlay(shape.strokeBorder(AddInk.line, lineWidth: 1)) }
+            .overlay {
+                if on {
+                    shape.strokeBorder(Tok.cap, lineWidth: 2.5)
+                }
+            }
             .contentShape(shape)
         }
         .buttonStyle(PressStyle(scale: 0.95))
@@ -2015,10 +2037,12 @@ private struct AddWhoButton: View {
     }
 }
 
-/// The boards' coin faces: mint for the first of you, lilac for the second, both for Joint.
+/// The boards' coin faces: mint for the first of you, lilac for the second, both for Joint
+/// (`pair` each, overlapping by 8pt as the boards draw them).
 private struct AddFace: View {
     var who: Who
     var size: CGFloat
+    var pair: CGFloat? = nil
 
     static let colorA = Color(hex: 0x9FE8D0)
     static let colorB = Color(hex: 0xDDB0F5)
@@ -2026,9 +2050,10 @@ private struct AddFace: View {
     var body: some View {
         Group {
             if who == .joint {
-                HStack(spacing: -size * 0.3) {
-                    AddFaceDisc(fill: AddFace.colorA, size: size * 0.78)
-                    AddFaceDisc(fill: AddFace.colorB, size: size * 0.78)
+                let each: CGFloat = pair ?? size * 0.78
+                HStack(spacing: -8) {
+                    AddFaceDisc(fill: AddFace.colorA, size: each)
+                    AddFaceDisc(fill: AddFace.colorB, size: each)
                 }
             } else {
                 AddFaceDisc(fill: who == .a ? AddFace.colorA : AddFace.colorB, size: size)
@@ -2220,9 +2245,9 @@ private struct AddCategoryList: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(groups.filter { group == nil || $0.0 == group }, id: \.0) { g in
                         Cap(g.1).padding(.top, 12).padding(.bottom, 8)
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 6), spacing: 10) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 60), spacing: 7)], spacing: 7) {
                             ForEach(rows.filter { $0.group == g.0 }) { r in
-                                AddTile(icon: Catalog.emoji(r.id), name: r.name, on: selected == r.id) { onPick(r.id) }
+                                AddJarTile(icon: Catalog.emoji(r.id), name: r.name, on: selected == r.id, height: 66) { onPick(r.id) }
                             }
                         }
                     }

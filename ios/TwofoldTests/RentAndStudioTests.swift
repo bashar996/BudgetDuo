@@ -235,3 +235,195 @@ final class StudioPlanTests: XCTestCase {
         XCTAssertTrue(StudioPlan.rows(h, today: today).isEmpty)
     }
 }
+
+/// Fix e6: Budget's rent cards (`RentCards`: your own rent apart from your parents' cheques) and
+/// the parents' cheque counted once, as its bill (`ParentsCat`, `Ledger.jarRows`), today
+/// Saturday Dec 12, 2026.
+final class ParentsRentTests: XCTestCase {
+    private let today = "2026-12-12"
+
+    private func household(rent: Bool, parents: Bool, budgets: [String: Double] = [:]) -> Household {
+        var h = Household.new(uid: "u", nameA: "A", nameB: "B", currency: "AED")
+        h.budgets = budgets
+        if rent {
+            h.rentAmt = 19_500
+            h.rentEvery = 3
+            h.rentDate = "2027-02-01"
+            h.rentIn = ["2026-11": 6500, "2026-12": 6500]
+        }
+        if parents {
+            h.parentsBill = "p"
+            h.parentsFrom = "2026-09"
+        }
+        return h
+    }
+
+    private func parentsBill(cat: String = "housing", paidDecember: Bool = true) -> Bill {
+        let paid: [String: Bool] = ["2026-09": true, "2026-10": true, "2026-11": true, "2026-12": paidDecember]
+        return Bill(id: "p", day: 1, name: "Parents", amt: 2000, cat: cat, sub: false, paid: paid)
+    }
+
+    /// The cheque's payment entry, as paying the bill logs it.
+    private func cheque(_ ym: String, cat: String) -> Tx {
+        Tx(id: "bill-p-\(ym)", date: "\(ym)-01", name: "Parents", cat: cat, amt: 2000, who: .joint, type: .expense,
+           billId: "p", acct: "cur")
+    }
+
+    private func spend(_ id: String, _ date: String, _ cat: String, _ amt: Double) -> Tx {
+        Tx(id: id, date: date, name: id, cat: cat, amt: amt, who: .joint, type: .expense, acct: "cur")
+    }
+
+    private func ledger(_ h: Household, bills: [Bill] = [], tx: [Tx] = []) -> Ledger {
+        Ledger(household: h, tx: tx, accounts: [], bills: bills, goals: [], today: DateKit.date(today))
+    }
+
+    // MARK: Budget's cards
+
+    func testParentsOnly() throws {
+        let L = ledger(household(rent: false, parents: true), bills: [parentsBill()])
+        let c = RentJar.cards(L)
+        // The Rent jar card has no own rent to show: it says so (Set it up), never the parents' count.
+        XCTAssertNil(c.own)
+        XCTAssertTrue(c.showsParents)
+        let b = try XCTUnwrap(c.parents)
+        XCTAssertEqual(b.count, 4)
+        XCTAssertEqual(c.month, "2026-12")
+        XCTAssertEqual(c.parentsNumber, 4)
+        XCTAssertTrue(c.parentsPaid)
+    }
+
+    func testOwnRentOnly() throws {
+        let L = ledger(household(rent: true, parents: false))
+        let c = RentJar.cards(L)
+        let own = try XCTUnwrap(c.own)
+        XCTAssertEqual(own.inJar, 13_000, accuracy: 0.001)
+        XCTAssertEqual(own.amt, 19_500, accuracy: 0.001)
+        XCTAssertFalse(c.showsParents)
+        XCTAssertNil(c.parentsNumber)
+        XCTAssertFalse(c.parentsPaid)
+    }
+
+    func testBoth() throws {
+        let L = ledger(household(rent: true, parents: true), bills: [parentsBill(paidDecember: false)])
+        let c = RentJar.cards(L)
+        // Each card keeps to its own: the jar's money for your rent, the cheques for your parents.
+        let own = try XCTUnwrap(c.own)
+        XCTAssertEqual(own.inJar, 13_000, accuracy: 0.001)
+        XCTAssertEqual(own.next, "2027-02-01")
+        let b = try XCTUnwrap(c.parents)
+        XCTAssertEqual(b.count, 3)
+        XCTAssertEqual(c.parentsNumber, 4)
+        XCTAssertFalse(c.parentsPaid)
+        XCTAssertFalse(b.isPaid("2026-12"))
+        XCTAssertTrue(b.isPaid("2026-11"))
+        XCTAssertFalse(b.isPaid("2030-01"))
+    }
+
+    func testNeither() {
+        let L = ledger(household(rent: false, parents: false))
+        let c = RentJar.cards(L)
+        XCTAssertNil(c.own)
+        XCTAssertNil(c.parents)
+        XCTAssertFalse(c.showsParents)
+        XCTAssertNil(L.parentsCat)
+        // Without a parents' bill the jars count exactly the budget rows.
+        XCTAssertEqual(L.jarRows.map(\.id), L.rows.map(\.id))
+    }
+
+    func testAPickedBillThatWasDeletedShowsNoParentsCard() {
+        let L = ledger(household(rent: true, parents: true), bills: [])
+        XCTAssertNil(RentJar.cards(L).parents)
+        XCTAssertNil(L.parentsCat)
+    }
+
+    // MARK: Counted once
+
+    func testAParentsChequeIsTheBillsPayment() {
+        let h = household(rent: false, parents: true)
+        XCTAssertTrue(RentJar.isParentsCheque(cheque("2026-12", cat: "kids"), h))
+        var noBillId = cheque("2026-12", cat: "kids")
+        noBillId.billId = nil
+        XCTAssertTrue(RentJar.isParentsCheque(noBillId, h))
+        XCTAssertFalse(RentJar.isParentsCheque(spend("t1", "2026-12-03", "kids", 50), h))
+        XCTAssertFalse(RentJar.isParentsCheque(cheque("2026-12", cat: "kids"), household(rent: false, parents: false)))
+    }
+
+    /// Kids & family (a jar by default) used only for the parents' bill: a bill category, so it
+    /// has no jar and the month's jars don't count the cheque (it's in the bills, once).
+    func testACategoryOnlyTheParentsBillUsesIsABillCategory() throws {
+        let h = household(rent: false, parents: true, budgets: ["kids": 2000, "groceries": 1000])
+        let L = ledger(h, bills: [parentsBill(cat: "kids")],
+                       tx: [cheque("2026-11", cat: "kids"), cheque("2026-12", cat: "kids")])
+        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", only: true))
+        XCTAssertEqual(L.parentsBillCat, "kids")
+        let kids = try XCTUnwrap(L.rows.first { $0.id == "kids" })
+        XCTAssertEqual(L.jar(of: kids), "bill")
+        // Nothing saved changes: the category's own place is still a jar.
+        XCTAssertNil(h.catJar)
+        XCTAssertEqual(Catalog.jar("kids", group: kids.group, variable: kids.variable, h), "kids")
+        // The month's spending jars: Groceries only.
+        XCTAssertEqual(SpendingJars.rows(L).map(\.id), ["groceries"])
+        XCTAssertEqual(SpendingJars.total(L), 1000, accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.spent(L), 0, accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.left(L), 1000, accuracy: 0.001)
+        let s = try XCTUnwrap(SafeToday.compute(L, carry: .spread))
+        XCTAssertEqual(s.monthSpent, 0, accuracy: 0.001)
+        XCTAssertEqual(s.monthLeft, 1000, accuracy: 0.001)
+        // Moved to the weekly jar on its edit sheet, it still isn't a jar.
+        var moved = h
+        moved.catJar = ["kids": "wk"]
+        let M = ledger(moved, bills: [parentsBill(cat: "kids")], tx: [cheque("2026-12", cat: "kids")])
+        XCTAssertFalse(WeekJar.categories(M).contains { $0.id == "kids" })
+        XCTAssertFalse(WaitList.isWeekly(kids, moved, billCat: M.parentsBillCat))
+    }
+
+    /// The same category with other spending in it too: it keeps its jar, but the cheque isn't
+    /// counted in it (this month's, or last month's for what rolls over).
+    func testASharedCategoryKeepsItsJarWithoutTheCheque() throws {
+        var h = household(rent: false, parents: true, budgets: ["kids": 2000, "groceries": 1000])
+        h.rollover = true
+        let tx: [Tx] = [cheque("2026-11", cat: "kids"), spend("nov", "2026-11-20", "kids", 100),
+                        cheque("2026-12", cat: "kids"), spend("toys", "2026-12-05", "kids", 150)]
+        let L = ledger(h, bills: [parentsBill(cat: "kids")], tx: tx)
+        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", only: false))
+        XCTAssertNil(L.parentsBillCat)
+        let raw = try XCTUnwrap(L.rows.first { $0.id == "kids" })
+        XCTAssertEqual(L.jar(of: raw), "kids")
+        // The budget rows still hold everything spent in the category …
+        XCTAssertEqual(raw.spent, 2150, accuracy: 0.001)
+        // … the jars count it without the cheques.
+        let jar = try XCTUnwrap(SpendingJars.rows(L).first { $0.id == "kids" })
+        XCTAssertEqual(jar.spent, 150, accuracy: 0.001)
+        XCTAssertEqual(jar.carry, 1900, accuracy: 0.001)
+        XCTAssertEqual(raw.carry, -100, accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.spent(L), 150, accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.spent(L, by: .joint), 150, accuracy: 0.001)
+        XCTAssertEqual(L.jarExpenses.map(\.id), ["toys"])
+        let s = try XCTUnwrap(SafeToday.compute(L, carry: .spread))
+        XCTAssertEqual(s.monthSpent, 150, accuracy: 0.001)
+    }
+
+    func testTheJarsThreeMonthAverageLeavesTheChequesOut() {
+        let h = household(rent: false, parents: true, budgets: ["kids": 2000])
+        let tx: [Tx] = [cheque("2026-11", cat: "kids"), spend("nov", "2026-11-20", "kids", 90)]
+        let L = ledger(h, bills: [parentsBill(cat: "kids")], tx: tx)
+        XCTAssertEqual(L.average(of: "kids", months: 1), 2090, accuracy: 0.001)
+        XCTAssertEqual(L.jarAverage(of: "kids", months: 1), 90, accuracy: 0.001)
+    }
+
+    func testAnotherBillInTheCategoryKeepsItsJar() {
+        let h = household(rent: false, parents: true, budgets: ["kids": 2000])
+        let school = Bill(id: "s", day: 5, name: "School bus", amt: 300, cat: "kids", sub: false, paid: [:])
+        let L = ledger(h, bills: [parentsBill(cat: "kids"), school])
+        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", only: false))
+        XCTAssertTrue(SpendingJars.rows(L).contains { $0.id == "kids" })
+    }
+
+    func testABillCategoryStaysABill() {
+        // Housing is a bill category anyway: nothing changes, the cheque is in the bills.
+        let h = household(rent: false, parents: true, budgets: ["housing": 2000, "groceries": 1000])
+        let L = ledger(h, bills: [parentsBill(cat: "housing")], tx: [cheque("2026-12", cat: "housing")])
+        XCTAssertEqual(L.parentsCat, ParentsCat(id: "housing", only: true))
+        XCTAssertEqual(SpendingJars.rows(L).map(\.id), ["groceries"])
+    }
+}

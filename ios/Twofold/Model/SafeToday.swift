@@ -42,11 +42,12 @@ enum WeekJar {
     /// The Subscriptions category pays from its own jar, never the weekly one.
     static let subsCat = "subs"
 
-    /// The weekly jar's categories, in the household's order.
+    /// The weekly jar's categories, in the household's order (as the jars count them: your
+    /// parents' cheques left out, `Ledger.jarRows`).
     static func categories(_ L: Ledger) -> [BudgetRow] {
-        L.rows.filter { (r: BudgetRow) -> Bool in
+        L.jarRows.filter { (r: BudgetRow) -> Bool in
             guard r.group != .personal, r.id != subsCat else { return false }
-            return Catalog.jar(r.id, group: r.group, variable: r.variable, L.household) == "wk"
+            return L.jar(of: r) == "wk"
         }
     }
 
@@ -71,7 +72,7 @@ enum WeekJar {
         if segs.isEmpty { segs = [(from: p.from, to: p.to, days: max(1, p.days))] }
         let n = segs.count
         let spent: [Double] = segs.map { seg in
-            L.monthExpenses.filter { ids.contains($0.cat) && $0.date >= seg.from && $0.date <= seg.to }.reduce(0) { $0 + $1.amt }
+            L.jarExpenses.filter { ids.contains($0.cat) && $0.date >= seg.from && $0.date <= seg.to }.reduce(0) { $0 + $1.amt }
         }
         let today = L.todayIso
         let now: Int = segs.firstIndex { today >= $0.from && today <= $0.to } ?? (today < p.from ? 0 : n - 1)
@@ -114,14 +115,16 @@ enum WeekJar {
 /// The spending jars as one: every category that isn't paid with the bills, without pocket
 /// money ("Left in the jars" on the money date, "Month" under Safe today).
 enum SpendingJars {
-    /// The jar categories: not pocket money, not a bill category (`Catalog.jar` "bill"), except
-    /// Subscriptions, which has a jar of its own on Budget. Only those with a limit or spending.
+    /// The jar categories: not pocket money, not a bill category (`Ledger.jar` "bill": your
+    /// parents' rent's own category is one), except Subscriptions, which has a jar of its own on
+    /// Budget. Only those with a limit or spending, counted without your parents' cheques
+    /// (`Ledger.jarRows`), so the cheque is in the month once, as its bill.
     static func rows(_ L: Ledger) -> [BudgetRow] {
-        L.rows.filter { (r: BudgetRow) -> Bool in
+        L.jarRows.filter { (r: BudgetRow) -> Bool in
             guard r.group != .personal else { return false }
             guard r.avail > 0 || r.spent > 0 else { return false }
             if r.id == WeekJar.subsCat { return true }
-            return Catalog.jar(r.id, group: r.group, variable: r.variable, L.household) != "bill"
+            return L.jar(of: r) != "bill"
         }
     }
 
@@ -130,6 +133,17 @@ enum SpendingJars {
 
     /// What's left in them (below zero when they're over altogether).
     static func left(_ L: Ledger) -> Double { rows(L).reduce(0) { $0 + $1.left } }
+
+    /// What they've spent this month ("Spent" under Safe today, Today's month card), so
+    /// `left + spent == total` wherever the jars are shown.
+    static func spent(_ L: Ledger) -> Double { rows(L).reduce(0) { $0 + $1.spent } }
+
+    /// What one of you (or Joint) spent from them this month: the month card's three blocks,
+    /// which add up to `spent`.
+    static func spent(_ L: Ledger, by w: Who) -> Double {
+        let ids: Set<String> = Set(rows(L).map(\.id))
+        return L.jarExpenses.filter { $0.who == w && ids.contains($0.cat) }.reduce(0) { $0 + $1.amt }
+    }
 }
 
 /// One day under Safe today: its little jar, Monday to Sunday.
@@ -178,7 +192,8 @@ struct SafeToday: Equatable {
     let state: State
     /// "Month": what's left in the spending jars this month.
     let monthLeft: Double
-    /// "Spent": everything spent this month.
+    /// "Spent": what the same spending jars have spent this month (`SpendingJars.spent`), so
+    /// Month + Spent is the jars' limit, as on Budget.
     let monthSpent: Double
 
     /// The board's sum. `leftAtStart` is what the jar held when the day began.
@@ -195,6 +210,7 @@ struct SafeToday: Equatable {
         let jarRows: [BudgetRow] = SpendingJars.rows(L)
         if jarRows.isEmpty { return nil }
         let monthLeft: Double = jarRows.reduce(0) { $0 + $1.left }
+        let monthSpent: Double = jarRows.reduce(0) { $0 + $1.spent }
         let today: String = L.todayIso
         let weekCats: [BudgetRow] = WeekJar.categories(L)
         let wkTotal: Double = weekCats.reduce(0) { $0 + $1.avail }
@@ -226,12 +242,12 @@ struct SafeToday: Equatable {
         let days: [SafeDay] = SafeToday.week(today: today, from: segFrom, to: segTo, share: r.share,
                                              todayLeft: r.today, left: r.left, daysLeft: daysLeft, over: r.state == .over)
         return SafeToday(weekly: weekly, share: r.share, today: r.today, left: r.left, spentToday: spentToday,
-                         daysLeft: daysLeft, days: days, state: r.state, monthLeft: monthLeft, monthSpent: L.totalSpent)
+                         daysLeft: daysLeft, days: days, state: r.state, monthLeft: monthLeft, monthSpent: monthSpent)
     }
 
-    /// What the given categories spent on a day.
+    /// What the given categories spent on a day (as the jars count it: no parents' cheques).
     static func spent(_ L: Ledger, ids: Set<String>, on iso: String) -> Double {
-        L.monthExpenses.filter { $0.date == iso && ids.contains($0.cat) }.reduce(0) { $0 + $1.amt }
+        L.jarExpenses.filter { $0.date == iso && ids.contains($0.cat) }.reduce(0) { $0 + $1.amt }
     }
 
     /// The Monday of the week `iso` is in.

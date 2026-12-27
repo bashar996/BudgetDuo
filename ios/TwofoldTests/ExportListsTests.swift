@@ -20,7 +20,7 @@ final class ExportListsTests: XCTestCase {
                 cats.insert(r.id)
                 continue
             }
-            if Catalog.jar(r.id, group: r.group, variable: r.variable, L.household) != "bill" { cats.insert(r.id) }
+            if L.jar(of: r) != "bill" { cats.insert(r.id) }
         }
         return cats
     }

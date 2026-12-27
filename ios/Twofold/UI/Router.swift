@@ -48,6 +48,9 @@ enum Route: Hashable {
     /// Budget › Rent jar (Rent25*): your rent cheques every few months, a share put in each 1st,
     /// and your parents' 12 monthly cheques.
     case rentJar
+    /// The same Rent jar page opened at your parents' cheques (Budget's Parents' rent card, Plan
+    /// ahead's parents' cheque): folded and upright it starts scrolled to them.
+    case rentParents
     /// Plan ahead › Studio cheques (Chq25*): the cheques for a place you're buying, what to put
     /// away each month and whether it fits.
     case studio
@@ -130,7 +133,7 @@ enum Route: Hashable {
         case .payoffDebt: return "Debt"
         case .buyout: return "Buyout test"
         case .spending: return "Spending calendar"
-        case .rentJar: return "Rent jar"
+        case .rentJar, .rentParents: return "Rent jar"
         case .studio: return "Studio cheques"
         case .matchBank: return "Match your bank"
         case .renewal: return "Renewal check"
@@ -166,7 +169,7 @@ enum Route: Hashable {
         case .pots, .worth: return .savings
         case .monthJar: return nil
         case .importStatement, .settle, .loan, .export, .debtItem, .payoff, .payoffDebt, .buyout, .spending: return nil
-        case .rentJar, .studio, .matchBank, .renewal, .moneyDate, .payday, .reminders, .justIn, .autoLog: return nil
+        case .rentJar, .rentParents, .studio, .matchBank, .renewal, .moneyDate, .payday, .reminders, .justIn, .autoLog: return nil
         case .wants, .wantItem, .wantAdd: return nil
         case .settingsItem, .activityItem, .usItem, .goalItem, .importItem: return nil
         case .billItem, .subItem, .budgetItem, .accountItem, .worthItem: return nil

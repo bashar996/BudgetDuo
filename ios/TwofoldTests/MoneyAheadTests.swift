@@ -220,6 +220,45 @@ final class MoneyAheadTests: XCTestCase {
         XCTAssertEqual(f.cash, a.cash, accuracy: 0.001)
         XCTAssertEqual(f.events.count, a.items.filter(\.counted).count)
     }
+
+    // MARK: Coming up (Fix28Plan)
+
+    func testComingUpRunsToTheForecastsLastDay() {
+        var h = household(extra: 500)
+        h.incomes = [Income(who: .a, amt: 3000, day: 25)]
+        let L = ledger(h, accounts: [current(50_000)], bills: [carBill, bill("Phone", day: 22, amt: 350)],
+                       debts: [carLoan, personalLoan])
+        XCTAssertEqual(MoneyAhead.end(todayIso), in30)
+        let fc = MoneyAhead.forecast(L)
+        let list = L.ahead(through: MoneyAhead.end(L.todayIso))
+        XCTAssertEqual(list, fc.items)
+        let groups = MoneyAhead.groups(list, today: todayIso)
+        let total: Double = groups.map(\.out).reduce(0, +)
+        XCTAssertEqual(total, MoneyAhead.goingOut(fc.items), accuracy: 0.001)
+    }
+
+    func testComingUpGroupsWithTheirTotals() {
+        var h = household()
+        h.incomes = [Income(who: .a, amt: 5000, day: 25)]
+        let bills = [bill("Internet", day: 5, amt: 300), bill("Gas", day: 18, amt: 100),
+                     bill("Water", day: 19, amt: 120), bill("Phone", day: 22, amt: 350)]
+        let L = ledger(h, accounts: [current(10_000)], bills: bills)
+        let groups = MoneyAhead.groups(L.ahead(through: in30), today: todayIso)
+        XCTAssertEqual(groups.map(\.title), ["Next 7 days", "Then", "Late December", "Early January"])
+        // Today (the late Internet) and the 6 days after it; the 7th day starts "Then".
+        XCTAssertEqual(groups[0].items.map(\.iso), [todayIso, "2026-12-18"])
+        XCTAssertEqual(groups[1].items.map(\.iso), ["2026-12-19"])
+        XCTAssertEqual(groups.map(\.out), [400, 120, 350, 300])
+        // Pay isn't taken off what goes out.
+        XCTAssertEqual(groups[2].comesIn, 5000, accuracy: 0.001)
+        XCTAssertEqual(MoneyAhead.goingOut(L.ahead(through: in30)), 1170, accuracy: 0.001)
+    }
+
+    func testNoThenWithoutTheNextSevenDays() {
+        let L = ledger(household(), accounts: [current(10_000)], bills: [bill("Phone", day: 22, amt: 350)])
+        let groups = MoneyAhead.groups(L.ahead(through: in30), today: todayIso)
+        XCTAssertEqual(groups.map(\.title), ["Late December"])
+    }
 }
 
 /// Budget › Extra to debt's race (`ExtraRace`, Fix28Extra).

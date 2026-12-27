@@ -57,6 +57,18 @@ struct AheadItem: Identifiable, Equatable {
     var ref: String? = nil
 }
 
+/// A block of Plan ahead's Coming up ("Next 7 days", "Then", "Mid February") and its payments.
+struct AheadGroup: Identifiable, Equatable {
+    let index: Int
+    let title: String
+    var items: [AheadItem]
+    var id: Int { index }
+    /// What goes out in it (positive).
+    var out: Double { MoneyAhead.goingOut(items) }
+    /// What comes in in it.
+    var comesIn: Double { items.filter { $0.amt > 0 }.reduce(0.0) { $0 + $1.amt } }
+}
+
 /// The 30-day forecast: the balance each day (today first) and what moves it.
 struct AheadForecast: Equatable {
     /// Today's cash in current and cash accounts.
@@ -111,10 +123,13 @@ enum MoneyAhead {
         return total / 60
     }
 
+    /// The forecast's last day: 30 days after today. Coming up runs to the same day, so its total
+    /// is what the chart counts.
+    static func end(_ todayIso: String) -> String { Period.addDays(todayIso, days) }
+
     /// The next 30 days.
     static func forecast(_ L: Ledger) -> AheadForecast {
-        let end = Period.addDays(L.todayIso, days)
-        let list = items(L, through: end)
+        let list = items(L, through: MoneyAhead.end(L.todayIso))
         let cash: Double = L.accounts.filter(inBalance).map(L.balance).reduce(0, +)
         let perDay = daily(L)
         var byDay: [Int: Double] = [:]
@@ -144,6 +159,60 @@ enum MoneyAhead {
         out += extra(L, ms, end)
         out += pay(L, ms, end)
         return out.sorted(by: before)
+    }
+
+    // MARK: Coming up's groups
+
+    /// What goes out, as a positive amount (pay coming in isn't taken off it).
+    static func goingOut(_ items: [AheadItem]) -> Double {
+        items.filter { $0.amt < 0 }.reduce(0.0) { $0 - $1.amt }
+    }
+
+    /// Coming up in blocks (Fix28Plan): "Next 7 days" (today and the 6 after it), then each part
+    /// of a calendar month after that, early (1st to 10th), mid (11th to 20th) and late (21st
+    /// on). The first block after the next 7 days is "Then"; the others are named, as "Mid
+    /// February". `items` are by date (as `items(_:through:)` gives them).
+    static func groups(_ items: [AheadItem], today: String) -> [AheadGroup] {
+        var out: [AheadGroup] = []
+        var keys: [String] = []
+        for it in items {
+            let key: String = groupKey(it.iso, today: today)
+            if let i = keys.firstIndex(of: key) {
+                out[i].items.append(it)
+                continue
+            }
+            let title: String
+            if key == weekKey {
+                title = "Next 7 days"
+            } else if keys == [weekKey] {
+                title = "Then"
+            } else {
+                title = partName(it.iso)
+            }
+            keys.append(key)
+            out.append(AheadGroup(index: out.count, title: title, items: [it]))
+        }
+        return out
+    }
+
+    private static let weekKey = "week"
+
+    /// "week" within 7 days of today, else the month and its part ("2027-02-1").
+    private static func groupKey(_ iso: String, today: String) -> String {
+        if Period.daysBetween(today, iso) < 7 { return weekKey }
+        return String(iso.prefix(7)) + "-" + String(part(iso))
+    }
+
+    /// 0 for the 1st to the 10th, 1 for the 11th to the 20th, 2 from the 21st.
+    private static func part(_ iso: String) -> Int {
+        let d = Int(iso.suffix(2)) ?? 1
+        return d <= 10 ? 0 : (d <= 20 ? 1 : 2)
+    }
+
+    /// "Early February", "Mid February", "Late February".
+    private static func partName(_ iso: String) -> String {
+        let names = ["Early", "Mid", "Late"]
+        return names[part(iso)] + " " + DateKit.monthName(String(iso.prefix(7)))
     }
 
     static func before(_ a: AheadItem, _ b: AheadItem) -> Bool {

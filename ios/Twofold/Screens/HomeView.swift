@@ -138,7 +138,7 @@ struct TodayView: View {
         if L.dayIndex <= 3 {
             let key: String = MonthJarBuilder.lastFinished(household: L.household, today: L.todayIso)
             if !MonthJarSeen.isOpened(key),
-               let jar = MonthJarBuilder.build(key: key, household: L.household, tx: L.tx, today: L.todayIso) {
+               let jar = MonthJarBuilder.build(key: key, household: L.household, tx: L.tx, today: L.todayIso, billCat: L.parentsBillCat) {
                 TodayMonthJarCard(title: jar.title) {
                     router.open(.monthJar(key))
                     MonthJarSeen.mark(key)
@@ -233,37 +233,37 @@ struct TodayView: View {
 
     // Spent today
 
-    /// "Spent today ›" (opens Reports), the day's total 40 semibold, "Today · 4 entries", a
-    /// line, then each entry with its tile and a bar as long as its share of the biggest one
-    /// (the biggest in the warm colour), and See all entries.
+    /// Fix28Today: "Spent today ›" (15, soft; opens Reports), the day's total 40/600 without
+    /// AED, then each entry: a 38pt soft tile, the name with a lime-to-cyan bar under it as long
+    /// as its share of the biggest one, and the amount on the right in one column in the text
+    /// colour. See all entries stays.
     private func spentToday(_ L: Ledger) -> some View {
         let today: [Tx] = L.tx.filter { $0.date == L.todayIso }
         let spent: Double = today.filter { $0.type == .expense }.reduce(0) { $0 + $1.amt }
         let shown: [Tx] = Array(today.prefix(8))
         let top: Double = max(shown.map(\.amt).max() ?? 1, 0.01)
-        let biggest: String? = shown.count > 1 ? shown.filter { $0.type == .expense }.max(by: { $0.amt < $1.amt })?.id : nil
         let earlier: [Tx] = today.isEmpty ? Array(L.monthTx.prefix(3)) : []
-        let countText: String = "Today · \(today.count) entr\(today.count == 1 ? "y" : "ies")"
+        let count: String = "\(today.count) entr\(today.count == 1 ? "y" : "ies")"
         return VStack(alignment: .leading, spacing: 0) {
             Button { router.open(.reports) } label: {
                 HStack(spacing: 4) {
-                    Text("Spent today").font(.geist(16, .medium))
-                    TodayChevron().stroke(style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
-                        .frame(width: 14, height: 14)
+                    Text("Spent today").font(.geist(15))
+                    TodayChevron().stroke(style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                        .frame(width: 12, height: 12)
                 }
                 .foregroundStyle(Tok.sub2)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.press)
-            .padding(.vertical, -8)
+            .padding(.vertical, -10)
             .accessibilityHint("Opens Reports")
-            Text(L.money.f(spent)).font(.geist(40, .semibold)).tracking(em: -0.02, size: 40).foregroundStyle(Tok.text)
+            Text(L.money.num(spent)).font(.geist(40, .semibold)).tracking(em: -0.03, size: 40).foregroundStyle(Tok.text)
+                .monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.5)
                 .contentTransition(.numericText())
-                .padding(.top, 4)
-            Text(countText).font(.geist(15)).foregroundStyle(Tok.sub).padding(.top, 2)
-            Rectangle().fill(TodayTok.divider).frame(height: 1).padding(.top, 16).padding(.bottom, 4)
+                .padding(.top, 8).padding(.bottom, 8)
+                .accessibilityLabel("Spent today, \(L.money.f(spent)), \(count)")
             if today.isEmpty {
                 EmptyState(icon: "🧾", title: "Nothing logged today",
                            text: "Your entries show here as you log them, newest first.",
@@ -276,12 +276,13 @@ struct TodayView: View {
                 }
             } else {
                 ForEach(shown) { t in
-                    TodaySpentRow(tx: t, L: L, share: t.amt / top, hot: t.id == biggest)
+                    TodaySpentRow(tx: t, L: L, share: t.amt / top)
                 }
             }
-            link("See all entries") { router.open(.activity(account: nil)) }
+            link("See all entries", top: 2) { router.open(.activity(account: nil)) }
         }
-        .glassCard(padding: 22, radius: 34)
+        .padding(.top, 18).padding(.horizontal, 20).padding(.bottom, 8)
+        .glassCard(padding: 0, radius: 34)
     }
 
     // Coming up
@@ -364,59 +365,75 @@ struct TodayView: View {
         BillPayKit.unpay(b, L, store, router)
     }
 
-    // This month (kept from before; the board has no card for it, so it takes the board's card
-    // look: "This month ›" like "Spent today ›", the figure, a bar, who spent). Fix28: no daily
-    // amount here; Safe today is the one daily amount in the app.
+    // The month (Fix28Today): "December so far ›" with "of 7,000" on the right, what's been
+    // spent 40/600, a 6pt bar, then three blocks (up to 96 high, each as tall as that person's
+    // spending: mint, lilac, mint to lilac) with the figure inside and the name under. Counted
+    // from the spending jars (`SpendingJars`), the same as Safe today's Month and Spent and
+    // Budget's top card, so left + spent is the jars' limit. Fix28: no daily amount here; Safe
+    // today is the one daily amount in the app. The used-up sentence stays.
 
     private func thisMonth(_ L: Ledger) -> some View {
-        let ratio: Double = L.totalSpent / max(L.totalAvail, 1)
-        let catCount = L.rows.filter { $0.spent > 0 }.count
-        let sub: String = "of \(L.money.f(L.totalAvail)) · \(catCount) categor\(catCount == 1 ? "y" : "ies") used"
+        let m = L.money
+        let total: Double = SpendingJars.total(L)
+        let spent: Double = SpendingJars.spent(L)
+        let ratio: Double = spent / max(total, 1)
+        let over: Bool = total > 0 && spent > total + 0.5
+        var by: [Who: Double] = [:]
+        for w in Who.allCases { by[w] = SpendingJars.spent(L, by: w) }
+        let most: Double = max(by.values.max() ?? 0, 0.01)
         let usedUp: String? = L.safeToSpend <= 0 && L.totalLimit > 0 ? "Budgets are used up for now. Bills are still covered." : nil
+        let spoken: String = Who.allCases.map { (w: Who) -> String in L.name(w) + " " + m.f(by[w] ?? 0) }.joined(separator: ", ")
+        let aria: String = "\(L.monthName) so far: \(m.f(spent)) spent of \(m.f(total)) in the spending jars. " + spoken
+            + (usedUp.map { ". " + $0 } ?? "")
         return Button { router.open(.reports) } label: {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4) {
-                    Text("This month").font(.geist(16, .medium))
-                    TodayChevron().stroke(style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
-                        .frame(width: 14, height: 14)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(spacing: 4) {
+                        Text("\(L.monthName) so far").font(.geist(15)).lineLimit(1)
+                        TodayChevron().stroke(style: StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                            .frame(width: 12, height: 12)
+                    }
+                    Spacer(minLength: 8)
+                    Text("of " + m.num(total)).font(.geist(15)).lineLimit(1).monospacedDigit()
                 }
                 .foregroundStyle(Tok.sub2)
-                .frame(minHeight: 28)
-                Text(L.money.f(L.totalSpent)).font(.geist(30, .semibold)).tracking(em: -0.02, size: 30).foregroundStyle(Tok.text)
-                    .lineLimit(1).minimumScaleFactor(0.6)
+                Text(m.num(spent)).font(.geist(40, .semibold)).tracking(em: -0.03, size: 40)
+                    .foregroundStyle(over ? Tok.hot : Tok.text)
+                    .monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.5)
                     .contentTransition(.numericText())
-                    .padding(.top, 2)
-                Text(sub).font(.geist(13)).foregroundStyle(Tok.sub).padding(.top, 2)
-                GlowBar(ratio: ratio, hot: ratio > 1).padding(.top, 12)
-                HStack(spacing: 8) {
-                    whoSpent(L, .a)
-                    whoSpent(L, .b)
-                    whoSpent(L, .joint)
+                    .padding(.top, 8)
+                GlowBar(ratio: min(1, ratio), hot: over).padding(.top, 14)
+                HStack(alignment: .bottom, spacing: 10) {
+                    ForEach(Who.allCases) { (w: Who) in
+                        let amt: Double = by[w] ?? 0
+                        TodayWhoBlock(who: w, figure: m.num(amt), share: amt / most)
+                    }
                 }
-                .padding(.top, 14)
+                .frame(height: 96, alignment: .bottom)
+                .padding(.top, 16)
+                HStack(spacing: 10) {
+                    ForEach(Who.allCases) { (w: Who) in
+                        Text(L.name(w)).font(.geist(12)).foregroundStyle(Tok.sub)
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity)
+                    }
+                }
+                .padding(.top, 8)
                 if let usedUp {
                     Text(usedUp).font(.geist(13)).foregroundStyle(Tok.sub).padding(.top, 12)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            .glassCard(padding: 22, radius: 34)
+            .padding(.vertical, 18).padding(.horizontal, 20)
+            .glassCard(padding: 0, radius: 34)
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityAddTraits(.isButton)
         .accessibilityHint("Opens Reports")
-    }
-
-    private func whoSpent(_ L: Ledger, _ w: Who) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
-                Circle().fill(Tok.person(w)).frame(width: 8, height: 8)
-                Text(L.name(w)).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
-            }
-            Text(L.money.f(L.spent(by: w))).font(.geist(14, .medium)).foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.7)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
     }
 
     /// A card's link: 14pt in the caption colour, centred, 44 tall.
@@ -437,10 +454,6 @@ struct TodayView: View {
 private enum TodayTok {
     /// Body text in the settle card (k23).
     static let body = Color.dyn(0xBAC3BE, 0x46504A)
-    /// An entry's amount beside its bar (k35).
-    static let amount = Color.dyn(0xCFEFE2, 0x2C3A33)
-    /// The line under "Today · 4 entries" (k26).
-    static let divider = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.1, paper: 0.65)
     /// A bill's date tile (k27 / cover k20).
     static let tile = Color.dyn(0xFFFFFF, 0xFFFFFF, night: 0.07, paper: 0.53)
 }
@@ -649,15 +662,15 @@ private struct TodayPair: View {
     }
 }
 
-/// One of today's entries: 40pt pastel tile, the name, then a bar as long as its share of the
-/// biggest entry (78% at most) with "92 AED" beside it. Tap to edit; touch and hold for Edit and
-/// Delete (with Undo).
+/// One of today's entries (Fix28Today ".ent"): a 38pt soft tile, the name (15) with a
+/// lime-to-cyan bar under it as long as its share of the biggest entry, and the amount (14/500,
+/// no AED) on the right in one column, in the text colour (an income keeps its "+"). Tap to
+/// edit; touch and hold for Edit and Delete (with Undo).
 @MainActor
 private struct TodaySpentRow: View {
     var tx: Tx
     var L: Ledger
     var share: Double
-    var hot: Bool
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
 
@@ -666,21 +679,18 @@ private struct TodaySpentRow: View {
     }
 
     private var amount: String {
-        (tx.type == .income ? "+" : "") + L.money.num(tx.amt) + " " + L.money.currency
-    }
-
-    private var amountColor: Color {
-        hot ? Tok.hot : tx.type == .income ? Tok.cap : TodayTok.amount
+        (tx.type == .income ? "+" : "") + L.money.num(tx.amt)
     }
 
     var body: some View {
         let pending = store.pendingTx.contains(tx.id)
+        let width: CGFloat = CGFloat(min(0.92, max(0, share)))
         Button { router.edit(tx) } label: {
             HStack(spacing: 12) {
-                Text(icon).font(.system(size: 19))
-                    .frame(width: 40, height: 40)
+                Text(icon).font(.system(size: 18))
+                    .frame(width: 38, height: 38)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(TodayPastel.color(tx.cat)))
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 7) {
                     HStack(spacing: 6) {
                         Text(tx.name).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(1)
                         if pending {
@@ -688,19 +698,17 @@ private struct TodaySpentRow: View {
                         }
                     }
                     GeometryReader { g in
-                        HStack(spacing: 10) {
-                            GrowFill(ratio: 1, style: hot ? Tok.hotGradient : Tok.accentGradient)
-                                .frame(maxWidth: max(6, g.size.width * 0.78 * CGFloat(min(1, max(0, share)))))
-                                .frame(height: 6)
-                            Text(amount).font(.geist(14)).foregroundStyle(amountColor)
-                                .lineLimit(1).fixedSize()
-                        }
+                        GrowFill(ratio: 1, style: Tok.accentGradient)
+                            .frame(width: max(6, g.size.width * width), height: 6)
                     }
-                    .frame(height: 18)
+                    .frame(height: 6)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                Text(amount).font(.geist(14, .medium)).foregroundStyle(Tok.text)
+                    .monospacedDigit()
+                    .lineLimit(1).fixedSize()
             }
-            .padding(.vertical, 10)
+            .padding(.vertical, 9)
             .contentShape(Rectangle())
         }
         .buttonStyle(.press)
@@ -713,6 +721,37 @@ private struct TodaySpentRow: View {
         .accessibilityLabel("\(tx.name), \(L.money.f(tx.amt))" + (pending ? ", waiting to sync" : ""))
         .accessibilityAddTraits(.isButton)
         .accessibilityHint("Double-tap to edit")
+    }
+}
+
+/// The month card's block for one of you (Fix28Today ".mb"): as tall as that person's share
+/// of the biggest spender's (96 at most, never too short for its figure), 18 corners, mint for
+/// the first, lilac for the second, mint to lilac for Joint; the figure (15/600, dark) inside
+/// at the bottom. The name sits under it (the card draws it). VoiceOver reads the card.
+private struct TodayWhoBlock: View {
+    var who: Who
+    var figure: String
+    var share: Double
+
+    private var fill: LinearGradient {
+        switch who {
+        case .a: return LinearGradient(colors: [Color(hex: 0xC8F3E1), Color(hex: 0x9FE8CF)], startPoint: .top, endPoint: .bottom)
+        case .b: return LinearGradient(colors: [Color(hex: 0xEFD9FB), Color(hex: 0xDDB0F5)], startPoint: .top, endPoint: .bottom)
+        case .joint: return LinearGradient(colors: [Color(hex: 0x9FE8CF), Color(hex: 0xDDB0F5)], startPoint: .leading, endPoint: .trailing)
+        }
+    }
+
+    var body: some View {
+        let low: CGFloat = 40
+        let h: CGFloat = low + (96 - low) * CGFloat(min(1, max(0, share)))
+        Text(figure).font(.custom(GeistWeight.semibold.rawValue, fixedSize: 15))
+            .monospacedDigit()
+            .foregroundStyle(Color(hex: 0x14231C))
+            .lineLimit(1).minimumScaleFactor(0.7)
+            .padding(.horizontal, 6).padding(.bottom, 8)
+            .frame(maxWidth: .infinity, minHeight: h, maxHeight: h, alignment: .bottom)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(fill))
+            .accessibilityHidden(true)
     }
 }
 

@@ -4,8 +4,9 @@ import SwiftUI
 // two edits to one limit as on Duo5StatesConflict).
 //
 // Open Duo (the whole width beside the rail): list and details. The list, up to the hinge:
-// what's left to spend this month, the bills as a checklist, the spending jars and the today
-// line's legend. The details on the right: the picked jar (or bill, debt payments, or the
+// "DECEMBER · 20 DAYS LEFT" / "Budget" with Payday and "+ Jar" (every posture, Fix28Jar), what's
+// left to spend this month, the spending jars and the today line's legend, then the bills as a
+// checklist under them (change 34). The details on the right: the picked jar (or bill, debt payments, or the
 // month), each pane scrolling on its own. Folded (rail on the right) and upright / ordinary
 // iPhones (bottom bar): the list in one column; tapping a jar, a bill or the month card opens
 // its details as their own page (`Route.budgetItem`, "Budget" above its name), so there's one
@@ -49,8 +50,13 @@ import SwiftUI
 // - Bill buffer: income − bills & debt − pots' monthly amounts − pocket money − the other jars
 //   − the rent jar's share each month.
 // - The rent jar (Rent25): a jar of its own after the weekly jar, for rent paid by cheque every
-//   few months (`RentJar`): what's in it for the next cheque, on track or months behind, and your
-//   parents' cheques. It opens Budget › Rent jar (`Route.rentJar`), also to set it up.
+//   few months (`RentJar`): what's in it for the next cheque, on track or months behind. Your
+//   own rent only (fix e6): not set up, it says so with "Set it up" (the set-up sheet). It
+//   opens Budget › Rent jar (`Route.rentJar`).
+// - Parents' rent (fix e6): while a parents' bill is picked, a card of its own beside the rent
+//   jar: 🏡, the monthly amount, how many of the 12 cheques are paid and whether this month's
+//   is. It opens the Rent jar page at your parents' cheques (`Route.rentParents`). The cheque is
+//   counted once, as its bill (`ParentsCat`, `Ledger.jarRows`).
 //
 // The pace word (`BudPace`, the board's rule in Bud6Duo's `info`): a jar's "today line" is
 // where its spending would be if the money went evenly over its days: exp = limit × days gone
@@ -354,10 +360,11 @@ fileprivate struct Blend {
         return BudSubs(target: SubPlan.monthlyTotal(rows), jar: jar, yearly: yearly, rows: rows)
     }
 
-    /// Where a category's money sits (`Catalog.jar`): "wk" (the weekly jar, and its own jar),
-    /// another jar id (its own jar), or nil for bill categories and pocket money.
-    static func jarId(_ r: BudgetRow, _ h: Household) -> String? {
-        let j = Catalog.jar(r.id, group: r.group, variable: r.variable, h)
+    /// Where a category's money sits (`Ledger.jar`): "wk" (the weekly jar, and its own jar),
+    /// another jar id (its own jar), or nil for bill categories (your parents' rent's own
+    /// category among them) and pocket money.
+    static func jarId(_ r: BudgetRow, _ L: Ledger) -> String? {
+        let j = L.jar(of: r)
         return j == "bill" ? nil : j
     }
 
@@ -451,22 +458,23 @@ fileprivate struct Blend {
     }
 
     init(_ L: Ledger, mode: BlendMode) {
-        // One jar per category that isn't a bill category, then each pocket money.
+        // One jar per category that isn't a bill category, then each pocket money, counted
+        // without your parents' cheques (`Ledger.jarRows`): they're in the bills, once.
         var built: [BlendJar] = []
         var mine: [BlendJar] = []
         var weekCats: [BudgetRow] = []
-        for r in L.rows {
+        for r in L.jarRows {
             if r.group == .personal {
                 mine.append(BlendJar(id: r.id, name: r.name, cats: [r]))
                 continue
             }
             // The Subscriptions jar goes last (below).
             if r.id == Blend.subsId { continue }
-            guard let j = Blend.jarId(r, L.household) else { continue }
+            guard let j = Blend.jarId(r, L) else { continue }
             built.append(BlendJar(id: r.id, name: r.name, cats: [r]))
             if j == "wk" { weekCats.append(r) }
         }
-        let subsRow: BudgetRow? = L.rows.first { $0.id == Blend.subsId && $0.group != .personal }
+        let subsRow: BudgetRow? = L.jarRows.first { $0.id == Blend.subsId && $0.group != .personal }
         let subs: BudSubs? = subsRow.flatMap { Blend.subsLine(L, row: $0, rows: SubPlan.rows(L)) }
         if let r = subsRow, let s = subs {
             let jarRow = BudgetRow(id: r.id, group: r.group, name: r.name, variable: r.variable, limit: r.limit,
@@ -583,14 +591,12 @@ fileprivate struct Blend {
         return BudGauge(limit: w.allot, spent: w.spent, frac: frac, daysLeft: max(1, w.days - gone + 1))
     }
 
-    /// What every jar can spend this month together (the weekly jar's categories are in their
-    /// own jars, so it isn't counted twice).
-    var allAvail: Double { jars.reduce(0) { $0 + $1.avail } }
-
-    /// Every jar together, for the month.
-    var total: BudGauge {
-        let spent: Double = jars.reduce(0) { $0 + $1.spent }
-        return BudGauge(limit: allAvail, spent: spent, frac: monthFrac, daysLeft: monthDaysLeft)
+    /// Fix 13: the spending jars together for the month, from `SpendingJars` (no pocket money;
+    /// the Subscriptions jar counted by its category's own spending), so Budget's top card, the
+    /// month's Spent card, Safe today's Month and Spent and Today's month card show the same
+    /// three numbers: left + spent = what the jars hold.
+    func total(_ L: Ledger) -> BudGauge {
+        BudGauge(limit: SpendingJars.total(L), spent: SpendingJars.spent(L), frac: monthFrac, daysLeft: monthDaysLeft)
     }
 
     /// The weekly jar's weeks. Spread: each week up to this one gets what's left of the jar
@@ -612,7 +618,7 @@ fileprivate struct Blend {
         if segs.isEmpty { segs = [(from: p.from, to: p.to, days: max(1, p.days))] }
         let n = segs.count
         let spent: [Double] = segs.map { seg in
-            L.monthExpenses.filter { ids.contains($0.cat) && $0.date >= seg.from && $0.date <= seg.to }.reduce(0) { $0 + $1.amt }
+            L.jarExpenses.filter { ids.contains($0.cat) && $0.date >= seg.from && $0.date <= seg.to }.reduce(0) { $0 + $1.amt }
         }
         let today = L.todayIso
         let now: Int = segs.firstIndex { today >= $0.from && today <= $0.to } ?? (today < p.from ? 0 : n - 1)
@@ -679,27 +685,30 @@ enum BudgetPayday {
 
 // MARK: - Budget
 
-/// Budget (Bud6). The list: left to spend this month (tap it for the month), the bills as a
-/// checklist ("3 of 5 paid · AED 4,108 to go"), the spending jars (the weekly jar first as a
+/// Budget (Bud6, Fix28Jar). The list: the header (caption, "Budget", Payday, "+ Jar"), left to
+/// spend this month (tap it for the month), the spending jars (the weekly jar first as a
 /// row: what's left in large type, "spent … of …", the bar with today's line, the pace word and
 /// left per day; the rent jar; then every budget item as a glass jar in a grid (Fix28Jar), filled
 /// to what's left, with what's left "of" its limit, its name, "about AED 82 a day" and the pace
-/// word; with many items, search and filters above them), the legend. "+ Jar" at the top and
-/// "+ New category" under the jars add one. The details:
-/// - a jar (one category): what's left and its pace, the bar with today's line, what it means
-///   per day; move money in (100 a tap, from other jars with room to spare or the bill
-///   buffer); recent spending (tap one to edit it); Edit limit (straight to that category's
+/// word; with many items, search and filters above them), the legend, then the bills as a
+/// checklist ("3 of 5 paid · AED 4,108 to go", change 34). "+ Jar" adds one. The details:
+/// - a jar (one category, Fix28Jar): the big glass jar with today's line dashed across it,
+///   what's left "of" its limit and On track / Going fast, one line with the daily amount; move
+///   money in (100 a tap, from other jars with room to spare or the bill buffer, as tiles);
+///   recent spending (tap one to edit it); Edit limit (straight to that category's
 ///   limit: ± 50, the 3-month average, rename or regroup, delete) and See all spending
 ///   (Activity). The weekly jar: the same for this week, its categories under Edit limit, its
 ///   weeks, how a week that went over or under carries on, and how it works;
-/// - a bill: what it came to, Mark paid / not paid (with the one Undo bar, Fix28Undo), the
-///   amount typed on the keypad while it's still to pay (Fix28Real: tap the figure, or this
-///   month's amount when it changes each month), its payments, Edit bill, All bills;
+/// - a bill: the same page as Bills (fix 7, `BillsView` embedded: what it came to, the amount
+///   typed on the keypad while it's still to pay, the last months, Hold to pay with the one Undo
+///   bar, Edit bill, Delete), then, when it changes each month, how this month compares and
+///   what the bill buffer does; its payments, All bills;
 /// - debt payments: each loan (hold to pay) and card (Pay: in full, minimum, other on the
 ///   keypad), a link to Extra to debt (Fix28Extra) with both debt-free dates, See the payoff
 ///   timeline;
 /// - extra to debt (open Duo only; folded and upright it's `ExtraToDebtPage`): the bolt;
-/// - the month: where the money goes (income opens your pay; the bill buffer), Left to assign
+/// - the month: what's spent (with today's line), where the money goes (income opens your pay;
+///   the bill buffer), Left to assign
 ///   with the 50/30/20 check, where what's left goes at month end (rollover / savings),
 ///   pocket money, savings pots, every category with its limit (search and filters when there
 ///   are many; New category) and Reports.
@@ -738,8 +747,8 @@ struct BudgetView: View {
     @State private var kept: [BudgetKept] = []
     /// What the last Move money in tap did (cleared when you pick something else).
     @State private var moveNote: String?
-    /// Fix28Real: the bill whose amount is being typed (its id), the keypad in place of its card.
-    @State private var typingBill: String?
+    /// Fix e6: the rent set-up sheet, from the Rent jar card's "Set it up".
+    @State private var rentSetup = false
 
     /// Above this many categories search and filters show.
     private static let manyAt = 12
@@ -777,6 +786,9 @@ struct BudgetView: View {
             .onAppear { if gone { leaveItem() } }
             .onChange(of: gone) { _, now in
                 if now { leaveItem() }
+            }
+            .sheet(isPresented: $rentSetup) {
+                RentSetupSheet().environment(store).environment(router)
             }
         }
     }
@@ -846,9 +858,12 @@ struct BudgetView: View {
             let left: CGFloat = max(280, min(g.size.width - 280, total / 2 - g.safeAreaInsets.leading))
             HStack(alignment: .top, spacing: 0) {
                 ScrollView {
-                    list(L, B)
-                        .padding(.top, 18).padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 24)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 0) {
+                        listHeader(L).padding(.top, 4)
+                        list(L, B)
+                    }
+                    .padding(.top, 18).padding(.leading, 20).padding(.trailing, 14).padding(.bottom, 24)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .scrollIndicators(.hidden)
                 .frame(width: left)
@@ -885,11 +900,12 @@ struct BudgetView: View {
         }
     }
 
-    /// "JAR" over "Lulu" (22pt), 4pt in, 12 below (the card spacing).
+    /// "JAR" over "Lulu" (26pt, level with "Budget" on the left, as Fix28Jar draws both), 4pt
+    /// in, 12 below (the card spacing).
     private func detailHeader(_ L: Ledger, _ B: Blend) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Cap(detailCap(B))
-            Text(detailTitle(L, B)).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
+            Text(detailTitle(L, B)).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
                 .foregroundStyle(Tok.text)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
@@ -919,26 +935,13 @@ struct BudgetView: View {
 
     // MARK: Folded, upright, ordinary iPhones
 
-    /// The list under "DECEMBER · DAY 12 OF 31" / "Budget" (28pt); a tapped jar, bill or the
-    /// month opens as its own page (`itemBody`). Folded: 18 top, 16 left, 6 before the rail, 24
-    /// below; upright: 18 all round, 20 below.
+    /// The list under the header (`listHeader`); a tapped jar, bill or the month opens as its own
+    /// page (`itemBody`). Folded: 18 top, 16 left, 6 before the rail, 24 below; upright: 18 all
+    /// round, 20 below.
     private func narrowBody(_ L: Ledger, _ B: Blend) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Cap("\(L.monthName) · day \(L.dayIndex) of \(L.periodDays)")
-                        Text("Budget").font(.geist(28, .semibold)).tracking(em: -0.02, size: 28)
-                            .foregroundStyle(Tok.text).lineLimit(1)
-                            .accessibilityAddTraits(.isHeader)
-                        SyncIssueLine()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    // Payday (Pay26): from the Budget header.
-                    if Payday.hasPay(L.household) { BudgetPaydayChip(L: L) }
-                    addJarButton
-                }
-                .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
+                listHeader(L).padding(.top, 4)
                 if !store.limitConflicts.isEmpty || !kept.isEmpty {
                     VStack(alignment: .leading, spacing: 12) { conflicts(L) }.padding(.bottom, 12)
                 }
@@ -974,34 +977,43 @@ struct BudgetView: View {
 
     // MARK: The list
 
-    /// The month card; "BILLS THIS MONTH" and the checklist; "SPENDING JARS" and the jars (12pt
-    /// apart); the legend.
+    /// Fix28Jar (".zhd", every posture): "DECEMBER · 20 DAYS LEFT" (the days ring's count) over
+    /// "Budget" (26pt semibold), a sync issue under it only when there is one; on the right the
+    /// Payday chip (Pay26, only when pay is set) and "+ Jar". 12 below.
+    private func listHeader(_ L: Ledger) -> some View {
+        let n: Int = L.daysLeft
+        let cap: String = "\(L.monthName) · \(n) day" + (n == 1 ? "" : "s") + " left"
+        return HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Cap(cap).lineLimit(1).minimumScaleFactor(0.8)
+                Text("Budget").font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
+                    .foregroundStyle(Tok.text).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                SyncIssueLine()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if Payday.hasPay(L.household) { BudgetPaydayChip(L: L) }
+            addJarButton
+        }
+        .frame(minHeight: 50)
+        .padding(.horizontal, 4).padding(.bottom, 12)
+    }
+
+    /// Fix28Jar and change 34 (the owner's pick): the month card, the jars (the weekly jar, the
+    /// rent jar, the grid; 12pt apart) and the legend, then "BILLS THIS MONTH" and the checklist
+    /// under them.
     private func list(_ L: Ledger, _ B: Blend) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Open Duo: no title here, so a sync issue (only when there is one) sits over the card.
-            VStack(alignment: .leading, spacing: 8) {
-                if wide {
-                    // Payday (Pay26): open Duo has no title, so its way in sits over the card.
-                    HStack(alignment: .center, spacing: 8) {
-                        SyncIssueLine()
-                        Spacer(minLength: 0)
-                        if Payday.hasPay(L.household) { BudgetPaydayChip(L: L) }
-                        addJarButton
-                    }
-                }
-                headCard(L, B)
-            }
-            .padding(.bottom, 12).rise(0)
+            headCard(L, B).padding(.bottom, 12).rise(0)
+            jarList(L, B).rise(1)
+            if weeklyShown(B) { legend(L).rise(2) }
             BlendLay(text: "Bills this month", trailing: billsHead(L, B)) { router.openBills() }
-            checklist(L, B).padding(.bottom, 12).rise(1)
-            BlendLay(text: "Spending jars", trailing: B.jars.isEmpty ? nil : L.money.f(B.allAvail))
-            jarList(L, B).rise(2)
-            if weeklyShown(B) { legend(L).rise(3) }
+            checklist(L, B).padding(.bottom, 12).rise(3)
         }
     }
 
-    /// Fix28Jar: "+ Jar" (".gg" 44pt, 14pt, 16pt sides) at the top right: a new budget item (the
-    /// same sheet as "+ New category" under the jars: its own jar, part of the weekly jar, or a bill).
+    /// Fix28Jar: "+ Jar" (".gg" 44pt, 14pt, 16pt sides) at the top right: a new budget item (its
+    /// own jar, part of the weekly jar, or a bill; also "New category" on the month's page).
     private var addJarButton: some View {
         GlowButton("+ Jar", compact: true, height: 44, fontSize: 14, hPad: 16) { router.form = .newCategory }
             .fixedSize()
@@ -1017,46 +1029,46 @@ struct BudgetView: View {
         return "\(B.paidCount) of \(n) paid · " + L.money.f(B.toGo) + " to go"
     }
 
-    /// The month (".card" 16 × 18): the caption, what's left (34pt) and "left to spend" (15pt
-    /// medium, soft), the bar with today's line and what's spent (13pt). Fix28: no daily amount
-    /// here; Safe today is the one daily amount in the app.
+    /// Fix28Jar: the month (".card" 16 / 20 / 18): "LEFT TO SPEND" with "of 7,000" on the right
+    /// (12pt, soft), what's left (40pt semibold, −0.03em, no AED; 10 above, 14 below), the 12pt
+    /// bar with today's line. Over: "OVER BUDGET" and what's over, in red. What's spent is on the
+    /// card's own page (the month's `spentCard`). No daily amount here (Fix28: Safe today is the
+    /// month's one daily amount; each jar keeps its own).
     private func headCard(_ L: Ledger, _ B: Blend) -> some View {
         let m = L.money
-        let g = B.total
-        let over = g.left < -0.5
-        let big: String = over ? m.f(-g.left) : m.f(g.left)
-        let word: String = over ? " over" : " left to spend"
-        let spentOf: String = m.f(g.spent) + " spent of " + m.num(g.limit)
-        let sub: String = over ? spentOf + " · move money in to cover it" : spentOf
-        let cap: String = wide ? "Budget · \(L.monthName) · day \(L.dayIndex) of \(L.periodDays)" : "This month"
-        let aria: String = m.f(g.spent) + " spent of " + m.f(g.limit) + ". By today you would expect about " + m.f(g.line) + "."
+        let g = B.total(L)
+        let over: Bool = g.left < -0.5
+        let big: String = over ? m.num(-g.left) : m.num(g.left)
+        let cap: String = over ? "Over budget" : "Left to spend"
+        let ofText: String = "of " + m.num(g.limit)
+        let leftAria: String = over ? m.f(-g.left) + " over budget" : m.f(g.left) + " left to spend"
+        let spentAria: String = m.f(g.spent) + " spent. By today you would expect about " + m.f(g.line) + "."
+        let aria: String = "\(L.monthName): " + leftAria + " of " + m.f(g.limit) + ". " + spentAria
         return Button { pick(.month) } label: {
             VStack(alignment: .leading, spacing: 0) {
-                Cap(cap)
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(big).font(.geist(34, .semibold)).tracking(em: -0.02, size: 34)
-                        .foregroundStyle(over ? Tok.hot : Tok.text)
-                        .contentTransition(.numericText())
-                    Text(word).font(.geist(15, .medium)).foregroundStyle(Tok.sub)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Cap(cap, color: over ? Tok.hot : Tok.cap)
+                    Spacer(minLength: 8)
+                    Text(ofText).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
                 }
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .padding(.top, 4)
-                BudBar(ratio: g.ratio, mark: g.frac, tone: g.pace.tone)
+                Text(big).font(.geist(40, .semibold)).tracking(em: -0.03, size: 40)
+                    .foregroundStyle(over ? Tok.hot : Tok.text)
+                    .lineLimit(1).minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+                    .lineBox(1, size: 40)
                     .padding(.top, 10)
-                    .accessibilityLabel(aria)
-                Text(sub).font(.geist(13)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
+                BudBar(ratio: g.ratio, mark: g.frac, tone: g.pace.tone, big: true)
+                    .padding(.top, 14)
             }
-            .padding(.vertical, 17).padding(.horizontal, 19)
+            .padding(.top, 16).padding(.horizontal, 20).padding(.bottom, 18)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background { BlendCardBackground(on: on(.month, B)) }
             .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
         }
         .buttonStyle(.press)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(L.monthName): \(big)\(word). \(sub)")
-        .accessibilityHint("Shows the month: pay, limits, month end")
+        .accessibilityLabel(aria)
+        .accessibilityHint("Shows the month: what's spent, pay, limits, month end")
         .accessibilityAddTraits(on(.month, B) ? [.isButton, .isSelected] : .isButton)
     }
 
@@ -1090,13 +1102,6 @@ struct BudgetView: View {
             }
             .glassCard(vertical: 3, horizontal: 17)
         }
-    }
-
-    /// The details: "Paid Dec 1", "Paid today", "Due Dec 18 · in 6 days", "Due today",
-    /// "Overdue since Dec 3".
-    private func billWhen(_ L: Ledger, _ b: BudBill) -> String {
-        if b.row.isPaid { return paidText(L, b) }
-        return dueText(L, b.row.due)
     }
 
     /// The checklist: "Paid Dec 1" once paid, else "AED 350 · due Dec 18 · in 6 days" (the
@@ -1153,7 +1158,6 @@ struct BudgetView: View {
         if b.row.isPaid {
             BillPayKit.unpay(b.row, payment: b.payment, L, store, router)
         } else {
-            if typingBill == b.id { typingBill = nil }
             BillPayKit.pay(b.row, L, store, router)
         }
     }
@@ -1302,7 +1306,7 @@ struct BudgetView: View {
             VStack(spacing: 12) {
                 if many { jarFinder(B) }
                 if !looking, let w = B.weekly { jarRow(L, B, w) }
-                if !looking { rentRow(L) }
+                if !looking { rentCards(L) }
                 // Fix28Jar: the jars as a grid of glass jars.
                 if !shown.isEmpty { jarGrid(L, B, shown) }
                 if shown.isEmpty {
@@ -1310,75 +1314,181 @@ struct BudgetView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 6)
                 }
-                // A new budget item: its own jar, part of the weekly jar, or a bill (the sheet
-                // asks for its name, a monthly or weekly amount and where it goes).
-                GlowButton("+ New category", height: 44, fontSize: 14, hPad: 18) { router.form = .newCategory }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityHint("Adds a budget item: its own jar, part of the weekly jar, or a bill")
+                // Fix28Jar: a new budget item is "+ Jar" in the header (no second button here).
             }
             .padding(.bottom, 12)
         }
     }
 
-    /// The rent jar (Rent25), a jar of its own: the little jar, "Rent jar" and On track (or months
-    /// behind); what's in it for the next cheque; the next cheque and what's still to put in, and
-    /// the parents' cheques. Not set up: a line that opens the page to set it up.
-    private func rentRow(_ L: Ledger) -> some View {
-        let m = L.money
-        let jar: RentJarState? = RentJar.state(L.household, today: L.todayIso)
-        let book: ParentsBook? = RentJar.parents(L.household, bills: L.bills, today: L.todayIso)
-        let behind: Int = jar?.behind ?? 0
-        let pill: String = jar?.status ?? "On track"
-        let onTrack: Bool = behind == 0 && jar?.dueToday == nil
-        let big: String = jar.map { m.f($0.inJar) } ?? (book.map { "\($0.count) of 12" } ?? "")
-        let word: String = jar.map { "in of \(m.num($0.amt))" } ?? (book == nil ? "" : "parents' cheques paid")
-        let parents: String = book.map { " · parents' cheque \($0.count) of 12" } ?? ""
-        let sub: String
-        if let j = jar {
-            sub = "\(RentJar.shortDay(j.next)) cheque · \(m.f(j.toGo)) still to put in\(parents)"
-        } else {
-            sub = book == nil ? "Rent paid by cheque every few months? Set it up" : "Your own rent isn't set up yet"
-        }
-        let isSet: Bool = jar != nil || book != nil
-        let pillPart: String = jar == nil ? "" : ", \(pill)"
-        let aria: String = isSet ? "Rent jar, \(big) \(word)\(pillPart). \(sub)" : "Rent jar. \(sub)"
-        let tone: BudTone = behind > 0 ? .warm : .ok
-        return Button { router.open(.rentJar) } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    BlendJarView(level: jar?.level ?? 0, tone: tone, width: 28, height: 36, top: 9, bottom: 12, planned: !isSet)
-                    Text("Rent jar").font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if jar != nil {
-                        BudWordPill(text: pill, color: onTrack ? BudTok.lime : BudTok.amber)
-                    } else if !isSet {
-                        LineGlyph(name: "chevron.right", size: 16, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
-                    }
-                }
-                if isSet {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(big).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
-                            .foregroundStyle(Tok.text)
-                            .contentTransition(.numericText())
-                            .lineBox(1.1, size: 26)
-                        Text(word).font(.geist(14, .medium)).foregroundStyle(Tok.sub)
-                    }
-                    .lineLimit(1).minimumScaleFactor(0.7)
-                    .padding(.top, 8)
-                }
-                Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
+    /// Fix e6: the Rent jar card (your own rent only) and, while a parents' bill is picked, the
+    /// Parents' rent card beside it, the two the same height.
+    @ViewBuilder
+    private func rentCards(_ L: Ledger) -> some View {
+        let c: RentCards = RentJar.cards(L)
+        if let b = c.parents {
+            HStack(alignment: .top, spacing: 12) {
+                rentCard(L, c.own)
+                parentsCard(L, c, b)
             }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            rentCard(L, c.own)
+        }
+    }
+
+    @ViewBuilder
+    private func rentCard(_ L: Ledger, _ jar: RentJarState?) -> some View {
+        if let j = jar {
+            rentJarCard(L, j)
+        } else {
+            rentSetUpCard()
+        }
+    }
+
+    /// The card's frame (".jrow" padding, 34 corners), filling its half when there are two.
+    private func rentFrame<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
             .padding(.top, 15).padding(.horizontal, 17).padding(.bottom, 13)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background { BlendCardBackground(on: false) }
             .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
+    }
+
+    /// The icon, the name (15pt medium) and the pill on one line; when there's no room (half a
+    /// card), the pill goes under them.
+    private func rentHead<Icon: View>(_ name: String, pill: String?, pillColor: Color,
+                                      @ViewBuilder icon: () -> Icon) -> some View {
+        let mark = icon()
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                mark
+                Text(name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let p = pill { BudWordPill(text: p, color: pillColor) }
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    mark
+                    Text(name).font(.geist(15, .medium)).foregroundStyle(Tok.text)
+                        .lineLimit(2).minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let p = pill { BudWordPill(text: p, color: pillColor) }
+            }
+        }
+    }
+
+    /// The big figure (26pt semibold) with its word (14pt medium, soft) beside it, or under it
+    /// when there's no room.
+    private func rentFigure(_ big: String, _ word: String) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                rentBig(big)
+                Text(word).font(.geist(14, .medium)).foregroundStyle(Tok.sub).lineLimit(1)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                rentBig(big)
+                Text(word).font(.geist(14, .medium)).foregroundStyle(Tok.sub)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }
+        }
+        .padding(.top, 8)
+    }
+
+    private func rentBig(_ text: String) -> some View {
+        Text(text).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
+            .foregroundStyle(Tok.text)
+            .lineLimit(1).minimumScaleFactor(0.6)
+            .contentTransition(.numericText())
+            .lineBox(1.1, size: 26)
+    }
+
+    private func rentSub(_ text: String) -> some View {
+        Text(text).font(.geist(12)).foregroundStyle(Tok.sub)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 8)
+    }
+
+    /// The rent jar (Rent25), your own rent only: the little jar, "Rent jar" and On track (or
+    /// months behind); what's in it for the next cheque; the next cheque and what's still to put
+    /// in. It opens Budget › Rent jar.
+    private func rentJarCard(_ L: Ledger, _ j: RentJarState) -> some View {
+        let m = L.money
+        let pill: String = j.status
+        let onTrack: Bool = j.behind == 0 && j.dueToday == nil
+        let big: String = m.f(j.inJar)
+        let word: String = "of \(m.num(j.amt))"
+        let sub: String = "\(RentJar.shortDay(j.next)) cheque · \(m.f(j.toGo)) still to put in"
+        let aria: String = "Rent jar, \(big) \(word), \(pill). \(sub)"
+        let tone: BudTone = j.behind > 0 ? .warm : .ok
+        return Button { router.open(.rentJar) } label: {
+            rentFrame {
+                rentHead("Rent jar", pill: pill, pillColor: onTrack ? BudTok.lime : BudTok.amber) {
+                    BlendJarView(level: j.level, tone: tone, width: 28, height: 36, top: 9, bottom: 12)
+                }
+                rentFigure(big, word)
+                rentSub(sub)
+            }
         }
         .buttonStyle(.press)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(aria)
-        .accessibilityHint(isSet ? "Opens the rent jar" : "Opens the rent jar to set it up")
+        .accessibilityHint("Opens the rent jar")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// Your own rent isn't set up: the empty jar, "Rent jar", "Not set up" and Set it up, which
+    /// opens the set-up sheet (your rent cheque, how often, the next date, your parents' bill).
+    private func rentSetUpCard() -> some View {
+        rentFrame {
+            rentHead("Rent jar", pill: nil, pillColor: Tok.sub) {
+                BlendJarView(level: 0, width: 28, height: 36, top: 9, bottom: 12, planned: true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Rent jar, not set up")
+            Text("Not set up").font(.geist(20, .semibold)).tracking(em: -0.02, size: 20)
+                .foregroundStyle(Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.top, 10)
+                .accessibilityHidden(true)
+            rentSub("Your own rent, paid by cheque every few months: a share goes in each 1st.")
+            Spacer(minLength: 10)
+            GlowButton("Set it up", kind: .outline, compact: true, height: 44) { rentSetup = true }
+                .accessibilityLabel("Set up the rent jar")
+                .accessibilityHint("Your rent cheque, how often and the next date")
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Parents' rent (fix e6), beside the rent jar while a parents' bill is picked: 🏡, "Parents'
+    /// rent" and this month's cheque (paid, or to pay); how many of the 12 are paid; the monthly
+    /// amount. It opens the Rent jar page at your parents' cheques.
+    private func parentsCard(_ L: Ledger, _ c: RentCards, _ b: ParentsBook) -> some View {
+        let m = L.money
+        let short: String = DateKit.monthName(c.month, short: true)
+        let full: String = DateKit.monthName(c.month)
+        let paid: Bool = c.parentsPaid
+        let pill: String = paid ? "✓ \(short) paid" : "\(short) to pay"
+        let amount: String = m.f(b.bill.amt)
+        let number: String = c.parentsNumber.map { " (cheque \($0))" } ?? ""
+        let sub: String = "\(amount) a month"
+        let state: String = paid ? "paid" : "still to pay"
+        let aria: String = "Parents' rent, \(b.count) of 12 cheques paid, \(amount) a month. \(full)'s cheque\(number) \(state)"
+        return Button { router.open(.rentParents) } label: {
+            rentFrame {
+                rentHead("Parents' rent", pill: pill, pillColor: paid ? BudTok.lime : Tok.sub) {
+                    Text("🏡").font(.system(size: 24))
+                        .frame(width: 28, height: 36)
+                }
+                rentFigure("\(b.count) of 12", "paid")
+                rentSub(sub)
+            }
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint("Opens your parents' cheques on the rent jar page")
         .accessibilityAddTraits(.isButton)
     }
 
@@ -1769,17 +1879,21 @@ struct BudgetView: View {
         } else {
             recentCard(L, j).rise(weekly ? 4 : 2)
         }
-        FlowRow(spacing: 8) {
-            pill("Edit limit") {
+        // Fix28Jar: full-width glass buttons (48pt, 15pt), two side by side.
+        HStack(spacing: 8) {
+            GlowButton("✎ Edit limit", full: true, height: 48, fontSize: 15, hPad: 12) {
                 withAnimation(Motion.quick) {
                     editing.toggle()
                     cat = (editing && j.cats.count == 1) ? j.cats[0].id : nil
                 }
             }
+            .accessibilityLabel("Edit limit")
             .accessibilityHint(editing ? "Hides the limits" : "Shows the limits")
-            pill("See all spending") { router.open(.activity(account: nil)) }
+            GlowButton("See all spending", full: true, height: 48, fontSize: 15, hPad: 12) {
+                router.open(.activity(account: nil))
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
         if editing {
             if j.cats.count > 1 {
                 catsCard(L, title: weekly ? "In the weekly jar" : "In this jar", rows: j.cats)
@@ -1791,60 +1905,93 @@ struct BudgetView: View {
         if weekly { howCard(L, B).rise(5) }
     }
 
-    /// The jar's card: the big jar (70 × 90) beside "Left in the jar" (13pt) and the pace
-    /// word over what's left (34pt); the 12pt bar with today's line; "Spent …" and "Today's
-    /// line … · limit …" (12pt); what that means (15pt, line height 1.45).
+    /// Fix28Jar (".card.jp", 18 × 20 inside, 20 apart): the glass jar (112 × 138; 158 tall
+    /// upright and on an ordinary iPhone) with its lid, filled to what's left in the jar's own
+    /// colour, its emoji (46pt) and today's line dashed across it (where what's left would be if
+    /// the money went evenly over its days); beside it "LEFT", what's left (52pt semibold,
+    /// −0.045em, no AED), "of 900" (14pt, soft) and a filled pill (On track, Going fast, Over).
+    /// Under them one short line keeps the daily amount. The Subscriptions jar: its slices large
+    /// between the two. Over: "OVER BY" and what's over, in red.
     private func jarCard(_ L: Ledger, _ B: Blend, _ j: BlendJar) -> some View {
         let m = L.money
         let g = B.gauge(j)
-        let p = g.pace
-        let over = p == .over
-        let weekly = j.weekly
-        let bigCap: String = over ? "Over by" : (weekly ? "Left this week" : "Left in the jar")
-        let bigNum: String = over ? m.f(g.spent - g.limit) : m.f(g.left)
-        let limL: String = "Today’s line " + m.f(g.line) + (weekly ? " · this week " : " · limit ") + m.num(g.limit)
-        let aria: String = m.f(g.spent) + " spent of " + m.f(g.limit) + ", today’s line at " + m.f(g.line)
+        let over: Bool = g.pace == .over
+        let weekly: Bool = j.weekly
         let subs: BudSubs? = j.subs ? B.subs : nil
-        let tone: BudTone = subs == nil ? p.tone : (over ? .hot : .ok)
-        return card {
-            HStack(alignment: .center, spacing: 16) {
-                BlendJarView(level: g.level, tone: tone, edgeHot: over, width: 70, height: 90, top: 16, bottom: 22)
+        let jarH: CGFloat = (!wide && !railShown) ? 158 : 138
+        let capText: String = over ? "Over by" : (weekly ? "Left this week" : "Left")
+        let big: String = over ? m.num(g.spent - g.limit) : m.num(g.left)
+        let ofText: String = "of " + m.num(g.limit)
+        let word: (text: String, tone: BudTone) = jarWord(g, subs: subs)
+        // Today's line: what's left by today if the money went evenly (none without a limit, nor
+        // on the Subscriptions jar, which sets its yearly twelfths aside on the first day).
+        let line: Double? = (subs == nil && g.limit > 0) ? 1 - g.frac : nil
+        let overAria: String = m.f(g.spent - g.limit) + " over its limit of " + m.f(g.limit)
+        let leftOfAria: String = m.f(g.left) + " left of " + m.f(g.limit)
+        let leftAria: String = over ? overAria : leftOfAria
+        let todayLeft: String = m.f(g.limit - g.line)
+        let lineAria: String = line == nil ? "" : ". The dashed line is where it should be today, " + todayLeft + " left"
+        let jarAria: String = j.name + " jar, " + leftAria + ", " + m.f(g.spent) + " spent" + lineAria
+        let bigAria: String = over ? m.f(g.spent - g.limit) : m.f(g.left)
+        let figureAria: String = capText + " " + bigAria + " " + ofText + ". " + word.text
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 20) {
+                ZStack {
+                    BudGlassJar(level: g.level, hue: BudHue.of(j.id), emoji: jarEmoji(j), over: over,
+                                size: CGSize(width: 112, height: jarH), line: line)
+                }
+                .padding(.top, 9)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(jarAria)
+                .accessibilityAddTraits(.isImage)
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .center, spacing: 10) {
-                        Text(bigCap).font(.geist(13)).foregroundStyle(Tok.sub2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if let x = subs {
-                            BudWordPill(text: x.word.text, color: x.word.color)
-                        } else {
-                            BudPacePill(pace: p)
-                        }
-                    }
-                    bigFigure(bigNum, color: over ? Tok.hot : Tok.text)
+                    Cap(capText, color: over ? Tok.hot : Tok.cap)
+                    Text(big).font(.geist(52, .semibold)).tracking(em: -0.045, size: 52)
+                        .foregroundStyle(over ? Tok.hot : Tok.text)
+                        .lineLimit(1).minimumScaleFactor(0.5)
+                        .contentTransition(.numericText())
+                        .lineBox(1, size: 52)
+                        .padding(.vertical, 8)
+                    Text(ofText).font(.geist(14)).foregroundStyle(Tok.sub)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    BudFillPill(text: word.text, tone: word.tone)
+                        .padding(.top, 12)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(figureAria)
             }
             if let x = subs {
                 subsSlices(L, x)
-            } else {
-                BudBar(ratio: g.ratio, mark: g.frac, tone: p.tone, big: true)
-                    .padding(.top, 14)
-                    .accessibilityLabel(aria)
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("Spent " + m.f(g.spent))
-                    Spacer(minLength: 8)
-                    Text(limL)
-                }
-                .font(.geist(12)).foregroundStyle(Tok.sub)
-                .lineLimit(1).minimumScaleFactor(0.75)
-                .padding(.top, 8)
             }
-            Text(say(L, B, j, g)).font(.geist(15)).foregroundStyle(Tok.text)
-                .lineSpacing(2.25)
+            Text(jarLine(L, B, j, g)).font(.geist(14)).foregroundStyle(Tok.sub)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 14)
                 .contentTransition(.opacity)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(vertical: 19, horizontal: 21)
+    }
+
+    /// The jar page's pill: On track (the jar is at or above today's line, or near it), Going
+    /// fast (past today's line, `BudPace.fast`), Over; the Subscriptions jar keeps its own words
+    /// (All covered, Short, Over).
+    private func jarWord(_ g: BudGauge, subs: BudSubs?) -> (text: String, tone: BudTone) {
+        if let x = subs {
+            let w: String = x.word.text
+            let tone: BudTone = w == "Over" ? .hot : (w == "Short" ? .warm : .ok)
+            return (w, tone)
+        }
+        switch g.pace {
+        case .over: return ("Over", .hot)
+        case .fast: return ("Going fast", .warm)
+        case .room, .track: return ("On track", .ok)
+        }
+    }
+
+    /// A jar's emoji: the category's (Fix28Jar); the weekly jar a calendar.
+    private func jarEmoji(_ j: BlendJar) -> String {
+        j.weekly ? "🗓️" : Catalog.emoji(j.id)
     }
 
     /// The Subscriptions jar's slices large (64pt, 12 below the figure; tap one to open it on
@@ -1883,58 +2030,54 @@ struct BudgetView: View {
             .accessibilityHint("Opens Subscriptions")
     }
 
-    /// The Subscriptions jar in a sentence: it all fits, it's short by what's still coming, or
-    /// it's over; and what the yearly ones put aside.
-    private func subsSay(_ L: Ledger, _ j: BlendJar, _ x: BudSubs) -> String {
+    /// The jar page's one short line, keeping the daily amount: "About AED 11 a day for the 20
+    /// days left" ("About AED 40 for today" on the last day); over: how it's covered; no limit:
+    /// "No limit yet · Edit limit gives it one". The weekly jar adds when it refills (or that
+    /// it's the month's last week); the Subscriptions jar says what's still coming.
+    private func jarLine(_ L: Ledger, _ B: Blend, _ j: BlendJar, _ g: BudGauge) -> String {
         let m = L.money
-        let jar = x.jar
+        let weekly: Bool = j.weekly
+        if g.limit <= 0 && g.spent <= 0 { return "No limit yet · Edit limit gives it one" }
+        if j.subs, let x = B.subs { return subsShort(L, x) }
         var s: String
-        if jar.left < -0.5 {
-            s = "\(j.name) is \(m.f(-jar.left)) over its \(m.f(jar.limit)). Moving money in from a jar with room covers it, and the month total stays the same."
-        } else if jar.coming > jar.left + 0.5 {
-            s = "\(m.f(jar.coming - jar.left)) more is still coming in \(L.monthName) than the jar has left. Move money in, or fund it below."
+        if g.pace == .over {
+            if weekly {
+                s = B.mode == .spread ? "It evens out over the weeks left, so the month still balances"
+                                      : "Next week starts that much lower, so the month still balances"
+            } else {
+                s = "Move money in to cover it; the month total stays the same"
+            }
         } else {
-            s = "Every subscription still coming in \(L.monthName) fits in the jar."
+            let n: Int = g.daysLeft
+            s = n == 1 ? "About " + m.f(g.perDay) + " for today"
+                       : "About " + m.f(g.perDay) + " a day for the \(n) days left"
         }
-        let n = jar.yearlyCount
-        if jar.setAside >= 0.5 {
-            s += " \(m.f(jar.setAside)) of what's gone is set aside for \(n) yearly " + (n == 1 ? "one." : "ones.")
+        if weekly {
+            if B.now + 1 < B.weeks.count {
+                s += " · refills Monday with " + m.f(B.weeks[B.now + 1].allot)
+            } else {
+                s += " · last week of " + L.monthName
+            }
         }
         return s
     }
 
-    /// What the jar's pace means, in a sentence (the board's words).
-    private func say(_ L: Ledger, _ B: Blend, _ j: BlendJar, _ g: BudGauge) -> String {
+    /// The Subscriptions jar's short line: over, short by what's still coming, or it all fits;
+    /// and what the yearly ones have set aside.
+    private func subsShort(_ L: Ledger, _ x: BudSubs) -> String {
         let m = L.money
-        let weekly = j.weekly
-        if g.limit <= 0 && g.spent <= 0 {
-            return "Give \(j.name) a limit with Edit limit, and the bar shows where spending should be each day."
-        }
-        if j.subs, let x = B.subs { return subsSay(L, j, x) }
-        let diff = (g.spent - g.line).rounded()
+        let jar = x.jar
         var s: String
-        switch g.pace {
-        case .over:
-            if weekly {
-                s = "\(j.name) is \(m.f(g.spent - g.limit)) over this week’s \(m.f(g.limit)). "
-                s += B.mode == .spread ? "It evens out over the weeks left, so the month still balances."
-                                       : "Next week starts that much lower, so the month still balances."
-            } else {
-                s = "\(j.name) is \(m.f(g.spent - g.limit)) over its \(m.f(g.limit)). Moving \(m.f(BudgetView.step)) in from a jar with room covers it, and the month total stays the same."
-            }
-        case .fast:
-            s = "You are \(m.f(diff)) past today’s line. About \(m.f(g.perDay)) a day from here keeps \(j.name) inside \(m.f(g.limit))."
-        case .room:
-            s = "\(m.f(-diff)) under today’s line, so there is room. Up to \(m.f(g.perDay)) a day is fine."
-        case .track:
-            s = "Close to today’s line. About \(m.f(g.perDay)) a day keeps it there."
+        if jar.left < -0.5 {
+            s = "Move money in to cover it; the month total stays the same"
+        } else if jar.coming > jar.left + 0.5 {
+            s = m.f(jar.coming - jar.left) + " more still coming than it has left"
+        } else {
+            s = "Every subscription still coming in \(L.monthName) fits"
         }
-        if weekly {
-            if B.now + 1 < B.weeks.count {
-                s += " Refills Monday with \(m.f(B.weeks[B.now + 1].allot))."
-            } else {
-                s += " Last week of \(L.monthName)."
-            }
+        let n: Int = jar.yearlyCount
+        if jar.setAside >= 0.5 {
+            s += " · " + m.f(jar.setAside) + " set aside for \(n) yearly " + (n == 1 ? "one" : "ones")
         }
         return s
     }
@@ -1970,7 +2113,7 @@ struct BudgetView: View {
               let f = o.cats.filter({ $0.limit >= step }).max(by: { $0.left < $1.left })?.id else { return }
         store.moveBudget(from: f, to: t, amount: step)
         withAnimation(Motion.quick) {
-            moveNote = "Moved \(L.money.f(step)) from \(o.name) to \(j.name). The month total stays \(L.money.f(B.allAvail))."
+            moveNote = "Moved \(L.money.f(step)) from \(o.name) to \(j.name). The month total stays \(L.money.f(SpendingJars.total(L)))."
         }
     }
 
@@ -1983,37 +2126,72 @@ struct BudgetView: View {
         }
     }
 
-    /// "MOVE MONEY IN · AED 100 A TAP" ("COVER IT" when over): a chip per jar with room
-    /// (".chip" 38pt), and the bill buffer when it has 100 to give.
+    /// Fix28Jar: "MOVE 100 IN FROM" ("COVER IT · MOVE 100 IN FROM" when over; ".card" 16 × 18):
+    /// a tile per jar with room to spare, roomiest first (at most three), and the bill buffer
+    /// while it has 100 to give. Equal tiles: three across (two by two when there are four),
+    /// 64pt high, 20 round, the emoji (20pt) over the name (14pt semibold). After a tap the
+    /// "Moved AED 100 from …" line shows under them; with nothing to offer, why.
     private func moveCard(_ L: Ledger, _ B: Blend, _ j: BlendJar) -> some View {
         let m = L.money
         let step = BudgetView.step
-        let over = B.gauge(j).pace == .over
+        let over: Bool = B.gauge(j).pace == .over
         let from: [BlendJar] = donors(B, for: j)
-        let buffer = B.buffer >= step
-        let fallback: String = from.isEmpty && !buffer ? "No jar has room to spare right now." : "Only jars with room to spare are offered."
-        let note: String = target(j) == nil ? "Add a category to this jar first." : (moveNote ?? fallback)
-        let capText: String = (over ? "Cover it" : "Move money in") + " · \(m.f(step)) a tap"
-        return card {
+        let buffer: Bool = B.buffer >= step
+        let count: Int = from.count + (buffer ? 1 : 0)
+        let noTarget: Bool = target(j) == nil
+        let capText: String = (over ? "Cover it · move " : "Move ") + m.num(step) + " in from"
+        let fallback: String? = count == 0 ? "No jar has room to spare right now." : nil
+        let note: String? = noTarget ? "Add a category to this jar first." : (moveNote ?? fallback)
+        let perRow: Int = count == 4 ? 2 : max(1, min(3, count))
+        let cols: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 8), count: perRow)
+        return VStack(alignment: .leading, spacing: 0) {
             Cap(capText)
-            if !from.isEmpty || buffer {
-                FlowRow(spacing: 8) {
-                    ForEach(from) { o in
-                        Chip("From \(o.name)", on: false, compact: true) { moveIn(L, B, from: o, to: j) }
-                            .accessibilityLabel("Move \(m.f(step)) from \(o.name)")
+            if count > 0 && !noTarget {
+                LazyVGrid(columns: cols, spacing: 8) {
+                    ForEach(from) { (o: BlendJar) in
+                        moveTile(jarEmoji(o), o.name, aria: "Move \(m.f(step)) from \(o.name)") {
+                            moveIn(L, B, from: o, to: j)
+                        }
                     }
                     if buffer {
-                        Chip("From Bill buffer", on: false, compact: true) { moveFromBuffer(L, to: j) }
-                            .accessibilityLabel("Move \(m.f(step)) from the bill buffer")
+                        moveTile("🛟", "Bill buffer", aria: "Move \(m.f(step)) from the bill buffer") {
+                            moveFromBuffer(L, to: j)
+                        }
                     }
                 }
                 .padding(.top, 12)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(capText)
             }
-            soft(note, top: 10)
-                .contentTransition(.opacity)
+            if let note {
+                soft(note, top: 10)
+                    .contentTransition(.opacity)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(vertical: 17, horizontal: 19)
+    }
+
+    /// A ".mv" tile: 64pt high, 20 round, the faint fill and edge (`--zw`, `--zl`); the emoji
+    /// (20pt) over the name (14pt semibold), 6 apart.
+    private func moveTile(_ emoji: String, _ name: String, aria: String, _ action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return Button(action: action) {
+            VStack(spacing: 6) {
+                Text(emoji).font(.system(size: 20))
+                Text(name).font(.geist(14, .semibold)).foregroundStyle(Tok.text)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .background { shape.fill(BudTok.tile) }
+            .overlay { shape.strokeBorder(BudTok.tileEdge, lineWidth: 1) }
+            .contentShape(shape)
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityAddTraits(.isButton)
     }
 
     /// Newest first (by date, then when it was logged).
@@ -2022,23 +2200,56 @@ struct BudgetView: View {
         return (a.createdAt ?? .distantPast) > (b.createdAt ?? .distantPast)
     }
 
-    /// "RECENT IN LULU": the jar's last three entries this month (tap one to edit it).
+    /// Fix28Jar: the jar's last three entries this month in one card (6 × 18 inside, no
+    /// caption): rows at least 50pt, a hairline between, the name (15pt medium) over "Dec 11 ·
+    /// Bashar" (12pt, soft), the amount (15pt medium, no AED) on the right. Tap one to edit it.
     private func recentCard(_ L: Ledger, _ j: BlendJar) -> some View {
         let ids = Set(j.cats.map(\.id))
-        let mine: [Tx] = L.monthExpenses.filter { ids.contains($0.cat) }.sorted(by: BudgetView.newer)
+        // Your parents' cheques are the bill's, not the jar's.
+        let mine: [Tx] = L.jarExpenses.filter { ids.contains($0.cat) }.sorted(by: BudgetView.newer)
         let list: [Tx] = Array(mine.prefix(3))
-        return listCard("Recent in \(j.name)") {
+        return VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, t in
-                let who: String = t.who == .joint ? "both" : L.name(t.who)
-                let name: String = t.name.isEmpty ? L.categoryName(t.cat) : t.name
-                fact(name, sub: Blend.day(t.date) + " · " + who, value: L.money.f(t.amt), first: i == 0,
-                     hint: "Opens the entry") { router.edit(t) }
+                recentRow(L, t, first: i == 0)
             }
             if list.isEmpty {
                 Text("Nothing spent here yet this month.").font(.geist(14)).foregroundStyle(Tok.sub)
-                    .padding(.vertical, 10)
+                    .frame(minHeight: 50)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glassCard(vertical: 7, horizontal: 19)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Recent in \(j.name)")
+    }
+
+    /// One of the jar's recent entries (".er").
+    private func recentRow(_ L: Ledger, _ t: Tx, first: Bool) -> some View {
+        let who: String = t.who == .joint ? "Joint" : L.name(t.who)
+        let name: String = t.name.isEmpty ? L.categoryName(t.cat) : t.name
+        let sub: String = Blend.day(t.date) + " · " + who
+        let amount: String = L.money.num(t.amt)
+        let aria: String = name + ", " + L.money.f(t.amt) + ", " + sub
+        return Button { router.edit(t) } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                    Text(sub).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(amount).font(.geist(15, .medium)).foregroundStyle(Tok.text)
+                    .lineLimit(1).fixedSize()
+            }
+            .padding(.vertical, 6)
+            .frame(minHeight: 50)
+            .overlay(alignment: .top) { if !first { BudRule() } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint("Opens the entry")
+        .accessibilityAddTraits(.isButton)
     }
 
     // MARK: Subscriptions jar
@@ -2057,7 +2268,7 @@ struct BudgetView: View {
             let short: Bool = covered + 0.5 < need
             let note: String = short
                 ? "The other jars have \(m.f(covered)) to spare right now. Edit limit can add the rest."
-                : "It moves limits only, once. The month total stays \(m.f(B.allAvail))."
+                : "It moves limits only, once. The month total stays \(m.f(SpendingJars.total(L)))."
             card {
                 Cap("Fund the jar")
                 Text("Your subscriptions take \(m.f(s.target)) a month. The jar holds \(m.f(j.limit)), so it's \(m.f(need)) short.")
@@ -2120,7 +2331,7 @@ struct BudgetView: View {
         for p in plan { store.moveBudget(from: p.id, to: Blend.subsId, amount: p.amount) }
         let parts: [String] = plan.map { L.money.f($0.amount) + " from " + $0.name }
         withAnimation(Motion.quick) {
-            moveNote = "Moved " + BudgetView.words(parts) + " into Subscriptions. The month total stays " + L.money.f(B.allAvail) + "."
+            moveNote = "Moved " + BudgetView.words(parts) + " into Subscriptions. The month total stays " + L.money.f(SpendingJars.total(L)) + "."
         }
     }
 
@@ -2295,24 +2506,26 @@ struct BudgetView: View {
 
     private func count(_ f: BudgetFilter, _ L: Ledger) -> Int {
         switch f {
-        case .all: return L.rows.count
-        case .over: return L.rows.filter { isOver($0) }.count
-        case .near: return L.rows.filter { isNear($0) }.count
+        // As the jars count them (`Ledger.jarRows`): your parents' cheques are their bill's.
+        case .all: return L.jarRows.count
+        case .over: return L.jarRows.filter { isOver($0) }.count
+        case .near: return L.jarRows.filter { isNear($0) }.count
         }
     }
 
     /// Categories (a jar's, or every one): each with what's spent of its limit; tap one for its
     /// limit card. With many categories, search and filters look through all of them. New
-    /// category at the end.
+    /// category at the end. Spending as the jars count it (`Ledger.jarRows`), so your parents'
+    /// cheques never make a category look over.
     private func catsCard(_ L: Ledger, title: String, rows: [BudgetRow]) -> some View {
-        let many = L.rows.count > BudgetView.manyAt
+        let many = L.jarRows.count > BudgetView.manyAt
         let looking = many && (!search.trimmingCharacters(in: .whitespaces).isEmpty || filter != .all)
-        let shown: [BudgetRow] = looking ? L.rows.filter { keep($0) && matches($0) } : rows
+        let shown: [BudgetRow] = looking ? L.jarRows.filter { keep($0) && matches($0) } : rows
         return card {
             Cap(looking ? "Every category" : title)
             if many {
                 VStack(alignment: .leading, spacing: 10) {
-                    SearchField(text: $search, prompt: "Search \(L.rows.count) categories")
+                    SearchField(text: $search, prompt: "Search \(L.jarRows.count) categories")
                         .accessibilityLabel("Search categories")
                     FlowRow(spacing: 6) {
                         ForEach(BudgetFilter.allCases, id: \.self) { f in
@@ -2360,7 +2573,7 @@ struct BudgetView: View {
 
     /// The picked category's limit card.
     @ViewBuilder private func limitCard(_ L: Ledger) -> some View {
-        if let id = cat, let row = L.rows.first(where: { $0.id == id }) {
+        if let id = cat, let row = L.jarRows.first(where: { $0.id == id }) {
             VStack(spacing: 0) {
                 BlendLimitCard(L: L, row: row).id(row.id)
             }
@@ -2371,81 +2584,46 @@ struct BudgetView: View {
 
     // MARK: A bill
 
+    /// Fix 7: Budget opens the same page as Bills (`BillsView` with `embedded`: the coin, the
+    /// amount with ✎ for the real amount, the four bars, Hold to pay, Edit bill, Delete), under
+    /// Budget's own title; then, for a bill that changes each month, what the bill buffer does;
+    /// the bill's payments (tap one to edit it) and All bills.
     @ViewBuilder private func billDetails(_ L: Ledger, _ B: Blend, _ b: BudBill) -> some View {
-        if typingBill == b.id && !b.row.isPaid {
-            billPad(L, b).rise(0)
-        } else {
-            billCards(L, B, b)
-        }
-    }
-
-    /// Fix28Real (in place of the steps of 50): the bill's real amount on the keypad, Just
-    /// December or Every month, and Hold to pay it, dated today.
-    private func billPad(_ L: Ledger, _ b: BudBill) -> some View {
-        let r: BillRow = b.row
-        return BillAmountPad(name: r.bill.name, planned: b.amount, monthName: DateKit.monthName(r.paidKey), money: L.money,
-                             onCancel: { withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = nil } },
-                             onPay: { v, every in
-                                 let change: Bill? = BillPayKit.change(r.bill, due: r.due, weekly: false, amount: v, everyMonth: every)
-                                 BillPayKit.pay(r, amount: v, change: change, L, store, router)
-                                 withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = nil }
-                             })
-            .id("pad-" + b.id)
-    }
-
-    /// Still to pay: the figure is a button (✎) that opens the keypad.
-    @ViewBuilder private func billFigure(_ L: Ledger, _ b: BudBill) -> some View {
-        let text: String = L.money.f(b.amount)
-        if b.row.isPaid {
-            bigFigure(text)
-        } else {
-            Button {
-                withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = b.id }
-            } label: {
-                HStack(spacing: 10) {
-                    bigFigure(text)
-                    Text("✎").font(.geist(14)).foregroundStyle(Tok.text)
-                        .frame(width: 30, height: 30)
-                        .background(Circle().fill(BillAmountPad.wash))
-                        .overlay(Circle().strokeBorder(BillAmountPad.line, lineWidth: 1))
-                }
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle(scale: 0.97))
-            .accessibilityLabel("\(text). Change the amount")
-            .accessibilityHint("Type what it really is this month")
-        }
-    }
-
-    @ViewBuilder private func billCards(_ L: Ledger, _ B: Blend, _ b: BudBill) -> some View {
-        let m = L.money
-        let paid = b.row.isPaid
-        card {
-            Text(paid ? "Paid this month" : "To pay this month").font(.geist(13)).foregroundStyle(Tok.sub2)
-            billFigure(L, b)
-            Text(billWhen(L, b)).font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
-            if let tag = b.tag {
-                BudTag(text: tag).padding(.top, 8)
-            }
-            // Hold to pay (as Bills and Buttons): the fill and sparkle while holding, the burst
-            // when it's full; tap the paid state to undo. The checklist's circle stays one tap.
-            HoldButton("Hold to pay \(m.f(b.amount))", doneTitle: "Paid \(m.f(b.amount)) · tap to undo", done: paid,
-                       holdingTitle: "Keep holding", full: true, voiceLabel: "Pay \(b.row.bill.name)",
-                       height: 48, fontSize: 16,
-                       onConfirm: { toggle(L, b) }, onUndo: { toggle(L, b) })
-                .padding(.top, 14)
-                .accessibilityHint(paid ? "Deletes this month's payment, with Undo" : "Logs the payment from your main account")
-        }
-        .rise(0)
+        BillsView(item: b.id, embedded: true)
+            .id("bill-page-" + b.id)
         if b.varies {
-            varyCard(L, b).rise(1)
+            bufferCard(L, b).rise(1)
         }
         paymentsCard(L, b).rise(2)
         HStack(spacing: 8) {
-            pill("Edit bill") { router.form = .bill(b.row.bill) }
             pill("All bills") { router.openBills() }
         }
+    }
+
+    /// A bill that changes each month (Budget only): "Phone bills is due · changes each month"
+    /// and how this month's amount (its payment once paid, else what it's planned at) compares
+    /// with last month's, and so what the bill buffer does. The amount itself is typed on the
+    /// page above (✎).
+    private func bufferCard(_ L: Ledger, _ b: BudBill) -> some View {
+        let m = L.money
+        let r: BillRow = b.row
+        let amt: Double = Blend.billAmount(L, r)
+        let prev: String = DateKit.monthName(DateKit.addMonths(r.paidKey, -1))
+        let note: String
+        if let last = Blend.lastAmount(L, r) {
+            let d: Double = amt - last
+            if abs(d) < 0.5 { note = "Same as \(prev). The buffer is untouched." }
+            else if d > 0 { note = "\(m.f(d)) more than \(prev), taken from the bill buffer. Your jars stay the same." }
+            else { note = "\(m.f(-d)) less than \(prev), added to the bill buffer." }
+        } else {
+            note = "Whatever it comes to, the difference comes from the bill buffer, so your jars stay the same."
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            Cap("\(r.bill.name) \(r.isPaid ? "came in" : "is due") · changes each month")
+            soft(note, top: 8)
+        }
+        .glassCard(vertical: 14, horizontal: 18)
+        .accessibilityElement(children: .combine)
     }
 
     /// The bill's last payments (tap one to edit it).
@@ -2463,66 +2641,6 @@ struct BudgetView: View {
                     .padding(.vertical, 10)
             }
         }
-    }
-
-    /// A bill that changes each month: this month's amount (a paid bill's payment, else what
-    /// it's planned at), and how it compares with last month. Fix28Real: still to pay, the amount
-    /// opens the keypad to type it (in place of the old steps of 50); a paid one's payment is
-    /// changed from Payments below.
-    private func varyCard(_ L: Ledger, _ b: BudBill) -> some View {
-        let m = L.money
-        let r: BillRow = b.row
-        let amt = Blend.billAmount(L, r)
-        let name = r.bill.name
-        let prev = DateKit.monthName(DateKit.addMonths(r.paidKey, -1))
-        let note: String
-        if let last = Blend.lastAmount(L, r) {
-            let d = amt - last
-            if abs(d) < 0.5 { note = "Same as \(prev). The buffer is untouched." }
-            else if d > 0 { note = "\(m.f(d)) more than \(prev), taken from the bill buffer. Your jars stay the same." }
-            else { note = "\(m.f(-d)) less than \(prev), added to the bill buffer." }
-        } else {
-            note = "Whatever it comes to, the difference comes from the bill buffer, so your jars stay the same."
-        }
-        return card {
-            Cap("\(name) \(r.isPaid ? "came in" : "is due") · changes each month")
-            amountRow(L, b, value: m.f(amt))
-            soft(note, top: 8)
-        }
-    }
-
-    /// "This month   AED 820 ✎": 15pt label, the value 16pt semibold; still to pay, a 44pt
-    /// button that opens the keypad (`BillAmountPad`).
-    @ViewBuilder
-    private func amountRow(_ L: Ledger, _ b: BudBill, value: String) -> some View {
-        HStack(spacing: 10) {
-            Text("This month").font(.geist(15)).foregroundStyle(Tok.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if b.row.isPaid {
-                Text(value).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                    .lineLimit(1).minimumScaleFactor(0.7)
-            } else {
-                Button {
-                    withAnimation(Motion.pick(reduce, Motion.quick)) { typingBill = b.id }
-                } label: {
-                    HStack(spacing: 8) {
-                        Text(value).font(.geist(16, .semibold))
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                        Text("✎").font(.geist(13))
-                            .frame(width: 28, height: 28)
-                            .background(Circle().fill(BillAmountPad.wash))
-                            .overlay(Circle().strokeBorder(BillAmountPad.line, lineWidth: 1))
-                    }
-                    .foregroundStyle(Tok.text)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle(scale: 0.97))
-                .accessibilityLabel("This month, \(value). Change the amount")
-                .accessibilityHint("Type what it really is this month")
-            }
-        }
-        .padding(.top, 14)
     }
 
     // MARK: Debt payments
@@ -2673,18 +2791,42 @@ struct BudgetView: View {
     // MARK: The month
 
     @ViewBuilder private func monthDetails(_ L: Ledger, _ B: Blend) -> some View {
-        monthCard(L, B).rise(0)
-        assignCard(L).rise(1)
-        endsCard(L).rise(2)
+        spentCard(L, B).rise(0)
+        monthCard(L, B).rise(1)
+        assignCard(L).rise(2)
+        endsCard(L).rise(3)
         if !B.pocketRows.isEmpty {
-            pocketCard(L, B).rise(3)
+            pocketCard(L, B).rise(4)
         }
-        savingsCard(L, B).rise(4)
-        catsCard(L, title: "Every category · limits", rows: L.rows.filter { $0.group != .personal })
-            .rise(5)
+        savingsCard(L, B).rise(5)
+        catsCard(L, title: "Every category · limits", rows: L.jarRows.filter { $0.group != .personal })
+            .rise(6)
         limitCard(L)
         HStack(spacing: 8) {
             pill("Reports") { router.open(.reports) }
+        }
+    }
+
+    /// Fix28Jar: what's spent, moved here from Budget's top card: "SPENT IN DECEMBER", what's
+    /// spent from the jars (34pt), "of AED 7,000 in the jars · AED 3,732 left" (or over, and how
+    /// it's covered), the 12pt bar with today's line, and where today's line is ("Today's line
+    /// AED 2,709 · day 12 of 31").
+    private func spentCard(_ L: Ledger, _ B: Blend) -> some View {
+        let m = L.money
+        let g = B.total(L)
+        let over: Bool = g.left < -0.5
+        let leftPart: String = over ? m.f(-g.left) + " over · move money in to cover it" : m.f(g.left) + " left"
+        let sub: String = "of " + m.f(g.limit) + " in the jars · " + leftPart
+        let lineText: String = "Today’s line " + m.f(g.line) + " · day \(L.dayIndex) of \(L.periodDays)"
+        let aria: String = m.f(g.spent) + " spent of " + m.f(g.limit) + ", today’s line at " + m.f(g.line)
+        return card {
+            Cap("Spent in \(L.monthName)")
+            bigFigure(m.f(g.spent)).padding(.top, 6)
+            soft(sub, top: 2)
+            BudBar(ratio: g.ratio, mark: g.frac, tone: g.pace.tone, big: true)
+                .padding(.top, 14)
+                .accessibilityLabel(aria)
+            soft(lineText, top: 10)
         }
     }
 
@@ -2966,6 +3108,9 @@ private enum BudTok {
     static let lime = Color.dyn(0xD8F59A, 0x4E6B12)
     /// An over jar's edge.
     static let overEdge = Color(hex: 0xF5A0A4)
+    /// Move money's tiles (Fix28Jar ".mv": `--zw` fill, `--zl` edge).
+    static let tile = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06)
+    static let tileEdge = Color.dyn(0xFFFFFF, 0x16201B, night: 0.12, paper: 0.13)
 }
 
 /// The list's captions (".lay"): 11pt medium, tracked .08em, uppercase, soft; 16pt above,
@@ -3033,6 +3178,41 @@ private struct BudWordPill: View {
             .lineLimit(1).fixedSize()
             .padding(.horizontal, 10).padding(.vertical, 5)
             .overlay(Capsule().strokeBorder(color, lineWidth: 1))
+            .animation(.easeOut(duration: 0.25), value: text)
+    }
+}
+
+/// The jar page's filled pill (Fix28Jar ".zok" / ".zwarn"): 30pt high, 12pt sides, 13pt
+/// semibold; lime to cyan with dark ink (on track), warm yellow to orange (going fast), soft
+/// red (over). The same in Night and Paper; the word always says it, not only the colour.
+private struct BudFillPill: View {
+    var text: String
+    var tone: BudTone
+
+    private var fill: LinearGradient {
+        let c: [Color]
+        switch tone {
+        case .ok: c = [Color(hex: 0xD8F59A), Color(hex: 0x8FE3F0)]
+        case .warm: c = [Color(hex: 0xFFE2A6), Color(hex: 0xF5A76B)]
+        case .hot: c = [Color(hex: 0xFFC2C5), Color(hex: 0xEE7F86)]
+        }
+        return LinearGradient(colors: c, startPoint: .leading, endPoint: .trailing)
+    }
+
+    private var ink: Color {
+        switch tone {
+        case .ok: return Color(hex: 0x08110D)
+        case .warm: return Color(hex: 0x2A1206)
+        case .hot: return Color(hex: 0x2A0A0C)
+        }
+    }
+
+    var body: some View {
+        Text(text).font(.geist(13, .semibold)).foregroundStyle(ink)
+            .lineLimit(1).fixedSize()
+            .padding(.horizontal, 12)
+            .frame(height: 30)
+            .background { Capsule().fill(fill) }
             .animation(.easeOut(duration: 0.25), value: text)
     }
 }
@@ -3291,12 +3471,19 @@ private struct BudHue {
 /// (cubic-bezier(.2,.8,.2,1); Reduce Motion: straight to the new level); the category's emoji
 /// in the middle (28pt in proportion). Picked (open Duo): a 2.5pt ring outside the edge, lime
 /// with a soft glow (Paper: ink green, no glow).
+/// With `size` it's the jar page's big jar (".jp .gj", 112 × 138 or 158): rounded 32 (28
+/// inside), the emoji 46pt, and with `line` today's line (2pt dashed in the ink colour at 70%,
+/// 3pt past each side) at that height from the bottom (0…1).
 private struct BudGlassJar: View {
     var level: Double
     var hue: BudHue
     var emoji: String
     var over = false
     var picked = false
+    /// The jar page's fixed size (nil: the grid's, from the column's width).
+    var size: CGSize? = nil
+    /// Today's line on the jar page: how high from the bottom (0…1); nil: none.
+    var line: Double? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -3304,17 +3491,27 @@ private struct BudGlassJar: View {
     private static let glow = Color(hex: 0xD8F59A, opacity: 0.35)
 
     var body: some View {
+        if let size {
+            glassJar.frame(width: size.width, height: size.height)
+        } else {
+            glassJar.aspectRatio(76.0 / 88.0, contentMode: .fit)
+        }
+    }
+
+    private var glassJar: some View {
         let paper: Bool = scheme == .light
         let lvl: Double = Money.pct(level)
         let shown: CGFloat = lvl > 0.001 ? CGFloat(max(0.06, lvl)) : 0
-        GeometryReader { (g: GeometryProxy) in
+        let big: Bool = size != nil
+        return GeometryReader { (g: GeometryProxy) in
             let w: CGFloat = g.size.width
             let h: CGFloat = g.size.height
             let k: CGFloat = w / 76
-            let r: CGFloat = 22 * k
-            let inner: CGFloat = max(0, r - 3)
+            let r: CGFloat = big ? 32 : 22 * k
+            let inner: CGFloat = big ? 28 : max(0, r - 3)
             let liquidH: CGFloat = max(0, h - 6) * shown
-            let top: CGFloat = 10 * k
+            let top: CGFloat = big ? 10 : 10 * k
+            let emojiSize: CGFloat = big ? 46 : 28 * k
             ZStack {
                 RoundedRectangle(cornerRadius: r, style: .continuous).fill(glass(paper))
                 ZStack(alignment: .bottom) {
@@ -3326,10 +3523,19 @@ private struct BudGlassJar: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: inner, style: .continuous))
                 .padding(3)
-                Text(emoji).font(.system(size: 28 * k))
+                Text(emoji).font(.system(size: emojiSize))
                     .shadow(color: Color.black.opacity(0.35), radius: 2, x: 0, y: 2)
                 RoundedRectangle(cornerRadius: r, style: .continuous)
                     .strokeBorder(edge(paper), lineWidth: 1.5)
+                if let line {
+                    // ".tl": bottom at the line's height, 3pt past each side.
+                    let y: CGFloat = h * (1 - CGFloat(Money.pct(line)))
+                    Path { (p: inout Path) in
+                        p.move(to: CGPoint(x: -3, y: y))
+                        p.addLine(to: CGPoint(x: w + 3, y: y))
+                    }
+                    .stroke(Tok.text.opacity(0.7), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                }
                 if picked {
                     RoundedRectangle(cornerRadius: r + 2.5, style: .continuous)
                         .strokeBorder(BudGlassJar.ring, lineWidth: 2.5)
@@ -3343,7 +3549,6 @@ private struct BudGlassJar: View {
                     .position(x: w / 2, y: -5.5)
             }
         }
-        .aspectRatio(76.0 / 88.0, contentMode: .fit)
         .animation(reduce ? nil : Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.7), value: lvl)
         .animation(.easeOut(duration: 0.2), value: picked)
         .accessibilityHidden(true)
@@ -3499,7 +3704,7 @@ private struct BlendLimitCard: View {
     }
 
     private var averageLine: some View {
-        let avg = L.average(of: row.id)
+        let avg = L.jarAverage(of: row.id)
         return Button {
             withAnimation(Motion.quick) { limit = avg }
             saved = false

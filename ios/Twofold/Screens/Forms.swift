@@ -321,6 +321,12 @@ struct BudgetSheet: View {
                         Chip("The weekly jar", on: placeKind(L) == .weekly) { jar = "wk"; error = "" }
                         Chip("A bill", on: placeKind(L) == .bill) { jar = "bill"; error = "" }
                     }
+                    // Fix e6: your parents' rent's own category counts with the bills, once.
+                    if let c = cat, c == L.parentsBillCat {
+                        Text("Only your parents' rent uses it, so Budget counts it with the bills.")
+                            .font(.geist(12)).foregroundStyle(Tok.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Text("Amount").font(.geist(13, .medium)).foregroundStyle(Tok.sub).padding(.top, 6)
                     HStack(spacing: 8) {
                         Chip("Each month", on: !weekly) { per(false, L) }
@@ -366,7 +372,7 @@ struct BudgetSheet: View {
     }
 
     private func formButtons(_ L: Ledger, id: String, isNew: Bool) -> some View {
-        let avg = isNew ? 0 : L.average(of: id)
+        let avg = isNew ? 0 : L.jarAverage(of: id)
         return HStack(spacing: 8) {
             GlowButton("3-month avg · \(L.money.num(avg))", kind: .outline, full: true) { set(weekly ? avg * 7 / days(L) : avg) }
             GlowButton("Save", kind: .primary, full: true) { save(L) }
@@ -377,8 +383,9 @@ struct BudgetSheet: View {
     /// Existing categories: move money in from one with room, and the latest entries
     /// (as the Mac's category panel).
     private func extras(_ L: Ledger, _ id: String) -> some View {
-        let from = Array(L.rows.filter { $0.id != id && $0.left > 0 }.sorted { $0.left > $1.left }.prefix(6))
-        let latest = Array(L.monthExpenses.filter { $0.cat == id }.prefix(4))
+        // As the jars count it: your parents' cheques are their bill's (`Ledger.jarRows`).
+        let from = Array(L.jarRows.filter { $0.id != id && $0.left > 0 }.sorted { $0.left > $1.left }.prefix(6))
+        let latest = Array(L.jarExpenses.filter { $0.cat == id }.prefix(4))
         return VStack(alignment: .leading, spacing: 0) {
             if !from.isEmpty {
                 sheetLabel("Or move money in from")
@@ -506,7 +513,8 @@ struct BudgetSheet: View {
     private func stepperNote(_ L: Ledger, id: String, isNew: Bool) -> String {
         if weekly { return "About \(L.money.f(monthly(L))) a month" }
         if isNew { return "What you plan to spend on it each month" }
-        return "Spent \(L.money.f(L.spentByCat[id] ?? 0)) so far this month"
+        let spent: Double = L.jarRows.first { $0.id == id }?.spent ?? 0
+        return "Spent \(L.money.f(spent)) so far this month"
     }
 
     private func groupChip(_ label: String, _ value: String) -> some View {

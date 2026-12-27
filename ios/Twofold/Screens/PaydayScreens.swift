@@ -24,9 +24,10 @@ import SwiftUI
 //
 // Short (Fix28Pay): what came in is compared with the jars' total before anything splits. When
 // the jars take more, the pill says "Short by 320", the coin frowns in a card over "In … / Jars …"
-// and a striped bar, the jars sit in a "Tap a jar to trim it" card (− on the ones that can be
-// trimmed, 🔒 on bills, rents and debts) and "Take 320 from Other" stands where the hold button
-// goes: nothing pours until it fits. A trim is for that payday only (`PaydayRecord.trim`); while
+// and a striped bar (no payday and "in the jars" row then), the jars sit nearly full (88%) in
+// their own colours in a "Tap a jar to trim it" card, the liquid dropping with each trim (− on
+// the ones that can be trimmed, 🔒 on bills, rents and debts), and "Take 320 from Other", the glow
+// button, stands where the hold button goes: nothing pours until it fits. A trim is for that payday only (`PaydayRecord.trim`); while
 // nothing is poured yet, "Put it back" under the jars undoes it (not on the board). "All set"
 // only once every jar is full and the pay covers them.
 
@@ -45,6 +46,20 @@ enum PayInk {
         case .pocket: return Color(hex: 0xDDB0F5)
         case .weekly: return Color(hex: 0xD8F59A)
         case .jars: return Color(hex: 0xF3E56B)
+        }
+    }
+
+    /// The bottom of each jar's liquid while the pay is short (Fix28Pay's second stops).
+    static func deep(_ k: PaydayJarKind) -> Color {
+        switch k {
+        case .bills: return Color(hex: 0x8C6BD8)
+        case .rent: return Color(hex: 0x4FBF9A)
+        case .parents: return Color(hex: 0xF08C68)
+        case .debts: return Color(hex: 0xD8616B)
+        case .savings: return Color(hex: 0x3FA5C4)
+        case .pocket: return Color(hex: 0xC873B4)
+        case .weekly: return Color(hex: 0x76B53F)
+        case .jars: return Color(hex: 0xE0B63C)
         }
     }
 
@@ -334,14 +349,28 @@ struct PayJarGlyph: View {
     var over: Bool
     var sizes: PaySizes
     var mark: PayTrimMark? = nil
+    /// While the pay is short (Fix28Pay): how full the jar shows (0…1), nearly full (0.88) and
+    /// lower with each trim, in its own colours. Nil: empty glass, or full once poured.
+    var level: Double? = nil
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
+
+    /// The liquid's height in a body `h` tall.
+    private func liquid(_ h: CGFloat) -> CGFloat {
+        if let level { return h * CGFloat(max(0, min(1, level))) }
+        return filled ? h * 0.84 : 0
+    }
+
+    private var liquidFill: LinearGradient {
+        let c = PayInk.jar(kind)
+        let bottom: Color = level == nil ? c.opacity(0.69) : PayInk.deep(kind)
+        return LinearGradient(colors: [c, bottom], startPoint: .top, endPoint: .bottom)
+    }
 
     var body: some View {
         let paper = scheme == .light
         let glass = UnevenRoundedRectangle(topLeadingRadius: 18, bottomLeadingRadius: 26, bottomTrailingRadius: 26,
                                            topTrailingRadius: 18, style: .continuous)
-        let c = PayInk.jar(kind)
         let edge: Color = over ? PayInk.lime : (filled ? PayInk.fullEdge : Way25Ink.edge)
         let bodyH: CGFloat = sizes.jarH - 7
         ZStack(alignment: .top) {
@@ -352,8 +381,8 @@ struct PayJarGlyph: View {
                                      startPoint: .leading, endPoint: .trailing))
                 .overlay(alignment: .bottom) {
                     Rectangle()
-                        .fill(LinearGradient(colors: [c, c.opacity(0.69)], startPoint: .top, endPoint: .bottom))
-                        .frame(height: filled ? bodyH * 0.84 : 0)
+                        .fill(liquidFill)
+                        .frame(height: liquid(bodyH))
                 }
                 .clipShape(glass)
                 .overlay { glass.stroke(edge, lineWidth: 2) }
@@ -384,6 +413,7 @@ struct PayJarGlyph: View {
             }
         }
         .animation(reduce ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.9), value: filled)
+        .animation(reduce ? nil : .timingCurve(0.2, 0.8, 0.2, 1, duration: 0.7), value: level)
         .accessibilityHidden(true)
     }
 
@@ -496,11 +526,12 @@ struct PaydayView: View {
         } left: {
             if hasPay {
                 if n.short {
+                    // No payday and "0 in the jars" row while short, so the button fits folded.
                     shortCard(L, n).rise(0)
                 } else {
                     coinBlock(L, n).rise(0)
+                    under(L, n).rise(1)
                 }
-                under(L, n).rise(1)
             } else {
                 setupCard.rise(0)
             }
@@ -820,6 +851,9 @@ struct PaydayView: View {
         // Short: a tap takes up to 100 off (bills, rents and debts are locked).
         let step: Double = n.plan.trimStep(j.kind)
         let mark: PayTrimMark? = n.short ? (j.kind.locked ? .lock : (step > 0 ? .minus : nil)) : nil
+        // Short: nearly full (88%), lower by what was trimmed off this month.
+        let whole: Double = j.amount + n.plan.cut(j.kind)
+        let level: Double? = n.short ? (whole >= 0.5 ? 0.88 * j.amount / whole : 0) : nil
         return Button {
             if n.short {
                 if step > 0 { trim(j.kind, step, n) }
@@ -830,7 +864,7 @@ struct PaydayView: View {
             }
         } label: {
             VStack(spacing: 0) {
-                PayJarGlyph(kind: j.kind, filled: filled, over: isOver, sizes: sizes, mark: mark)
+                PayJarGlyph(kind: j.kind, filled: filled, over: isOver, sizes: sizes, mark: mark, level: level)
                 Text(m.num(j.amount)).font(.geist(16, .semibold)).tracking(em: -0.02, size: 16)
                     .monospacedDigit()
                     .foregroundStyle(Tok.text)
@@ -916,7 +950,7 @@ struct PaydayView: View {
         } else {
             let line: String = Payday.takeLine(takes) { (v: Double) -> String in m.num(v) }
             VStack(spacing: 6) {
-                GlowButton(line, kind: .glass, full: true, height: 56, fontSize: 16) { take(takes, n) }
+                GlowButton(line, kind: .primary, full: true, height: 56, fontSize: 16) { take(takes, n) }
                     .accessibilityHint("For this month only. Budget's limits stay as they are.")
                 Text("Bills, rents and debts stay whole").font(.geist(14)).foregroundStyle(PayInk.sub)
                     .frame(maxWidth: .infinity)

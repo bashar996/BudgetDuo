@@ -995,7 +995,7 @@ struct MacBudgetPage: View {
     /// "RECENT IN LULU": the jar's last three entries this month.
     private func recentCard(_ L: Ledger, _ j: MacBlendJar) -> some View {
         let ids = Set(j.cats.map(\.id))
-        let mine: [Tx] = L.monthExpenses.filter { ids.contains($0.cat) }.sorted(by: MacBudgetPage.newer)
+        let mine: [Tx] = L.jarExpenses.filter { ids.contains($0.cat) }.sorted(by: MacBudgetPage.newer)
         let list: [Tx] = Array(mine.prefix(3))
         return listCard("Recent in \(j.name)") {
             ForEach(Array(list.enumerated()), id: \.element.id) { i, t in
@@ -1146,24 +1146,25 @@ struct MacBudgetPage: View {
 
     private func count(_ f: MacBudFilter, _ L: Ledger) -> Int {
         switch f {
-        case .all: return L.rows.count
-        case .over: return L.rows.filter { isOver($0) }.count
-        case .near: return L.rows.filter { isNear($0) }.count
+        // As the jars count them (`Ledger.jarRows`): your parents' cheques are their bill's.
+        case .all: return L.jarRows.count
+        case .over: return L.jarRows.filter { isOver($0) }.count
+        case .near: return L.jarRows.filter { isNear($0) }.count
         }
     }
 
     /// Categories (a jar's, or every one), each with what's spent of its limit; click one for
     /// its limit card. With many, search and filters look through all of them.
     private func catsCard(_ L: Ledger, title: String, rows: [BudgetRow]) -> some View {
-        let many = L.rows.count > MacBudgetPage.manyAt
+        let many = L.jarRows.count > MacBudgetPage.manyAt
         let typed = !search.trimmingCharacters(in: .whitespaces).isEmpty
         let look = many && (typed || filter != .all)
-        let shown: [BudgetRow] = look ? L.rows.filter { keepRow($0) && matches($0) } : rows
+        let shown: [BudgetRow] = look ? L.jarRows.filter { keepRow($0) && matches($0) } : rows
         return card {
             Cap(look ? "Every category" : title)
             if many {
                 VStack(alignment: .leading, spacing: 10) {
-                    SearchField(text: $search, prompt: "Search \(L.rows.count) categories")
+                    SearchField(text: $search, prompt: "Search \(L.jarRows.count) categories")
                         .accessibilityLabel("Search categories")
                     FlowRow(spacing: 6) {
                         ForEach(MacBudFilter.allCases, id: \.self) { f in
@@ -1470,7 +1471,7 @@ struct MacBudgetPage: View {
             pocketCard(L, B).rise(3)
         }
         savingsCard(L, B).rise(4)
-        catsCard(L, title: "Every category · limits", rows: L.rows.filter { $0.group != .personal })
+        catsCard(L, title: "Every category · limits", rows: L.jarRows.filter { $0.group != .personal })
             .rise(5)
         limitCard(L)
         HStack(spacing: 8) {

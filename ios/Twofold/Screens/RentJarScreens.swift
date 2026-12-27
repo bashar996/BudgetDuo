@@ -13,6 +13,11 @@ import SwiftUI
 // Next 1st (what goes in the jar and which parents' cheque), then Hold to add (when a month was
 // missed) or Studio cheques. Folded (rail) and upright (bottom bar): one column in the same order;
 // upright shows Back beside the title and the 12 cheques 6 across.
+// Fix e6: your own rent and your parents' cheques are kept apart, your own rent first. The right
+// pane starts with your own rent's Next 1st and Hold to add, then "Your parents' cheques" over
+// their card, which also shows this month's cheque (paid, or hold to Pay as on Budget's checklist)
+// and the next one. Not set up, your rent's set-up card comes first. Opened from Budget's Parents'
+// rent card (`Route.rentParents`), the page starts at your parents' cheques.
 // Behind: the jar is warm, an orange dashed "Should be here" line shows where it would be, the
 // missed month shows "!", and Hold to add puts the oldest missed month in.
 // Not on the boards: Change rent cheques (the set-up sheet: cheque, how often, the next date, the
@@ -88,6 +93,9 @@ enum Way25Ink {
 struct Way25Panes<Trailing: View, Left: View, Right: View>: View {
     var title: String
     var cap: String
+    /// A view id (`.id`) to start scrolled to (fix e6: the Rent jar opened at your parents'
+    /// cheques); nil starts at the top.
+    var scrollTo: String? = nil
     @ViewBuilder var trailing: Trailing
     @ViewBuilder var left: Left
     @ViewBuilder var right: Right
@@ -95,6 +103,20 @@ struct Way25Panes<Trailing: View, Left: View, Right: View>: View {
     @Environment(\.halfPane) private var halfPane
     @Environment(\.railShown) private var railShown
     @Environment(\.barInset) private var barInset
+    /// The first scroll to `scrollTo` happened: coming back from a page opened over this one, or
+    /// folding and unfolding, keeps where you are.
+    @State private var started = false
+
+    // Spelled out so the private state above doesn't make the initializer private.
+    init(title: String, cap: String, scrollTo: String? = nil, @ViewBuilder trailing: () -> Trailing,
+         @ViewBuilder left: () -> Left, @ViewBuilder right: () -> Right) {
+        self.title = title
+        self.cap = cap
+        self.scrollTo = scrollTo
+        self.trailing = trailing()
+        self.left = left()
+        self.right = right()
+    }
 
     private var wide: Bool { router.isWide && !halfPane }
     private var showsBack: Bool { !router.isWide && !railShown && router.canGoBack }
@@ -126,12 +148,15 @@ struct Way25Panes<Trailing: View, Left: View, Right: View>: View {
                 .frame(width: leftWidth)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(title)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) { right }
-                        .padding(.top, 18).padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 24)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) { right }
+                            .padding(.top, 18).padding(.leading, 14).padding(.trailing, 12).padding(.bottom, 24)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .scrollIndicators(.hidden)
+                    .onAppear { start(proxy) }
                 }
-                .scrollIndicators(.hidden)
                 .frame(maxWidth: .infinity)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Details")
@@ -140,20 +165,31 @@ struct Way25Panes<Trailing: View, Left: View, Right: View>: View {
     }
 
     private var narrowBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                left
-                VStack(alignment: .leading, spacing: 12) { right }
-                    .padding(.top, 12)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    left
+                    VStack(alignment: .leading, spacing: 12) { right }
+                        .padding(.top, 12)
+                }
+                .padding(.top, 18)
+                .padding(.leading, railShown ? 16 : 18)
+                .padding(.trailing, railShown ? 8 : 18)
+                .padding(.bottom, (railShown ? 24 : 20) + barInset)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.top, 18)
-            .padding(.leading, railShown ? 16 : 18)
-            .padding(.trailing, railShown ? 8 : 18)
-            .padding(.bottom, (railShown ? 24 : 20) + barInset)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .scrollIndicators(.hidden)
+            .onAppear { start(proxy) }
         }
-        .scrollIndicators(.hidden)
+    }
+
+    /// Starts at `scrollTo` once laid out, the first time only (a jump, no animation, so Reduce
+    /// Motion needs nothing).
+    private func start(_ proxy: ScrollViewProxy) {
+        guard let id = scrollTo, !started else { return }
+        started = true
+        DispatchQueue.main.async { proxy.scrollTo(id, anchor: .top) }
     }
 
     private var header: some View {
@@ -321,6 +357,15 @@ struct RentJarView: View {
     @Environment(\.railShown) private var railShown
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var setup = false
+    /// Opened at your parents' cheques (Budget's Parents' rent card).
+    var focusParents: Bool
+
+    init(focusParents: Bool = false) {
+        self.focusParents = focusParents
+    }
+
+    /// The parents' section's scroll id.
+    private static let parentsAnchor = "rent-parents"
 
     private var wide: Bool { router.isWide && !halfPane }
     /// Upright (bottom bar): the parents' 12 cheques go 6 across.
@@ -340,9 +385,11 @@ struct RentJarView: View {
     }
 
     private func page(_ L: Ledger) -> some View {
-        let jar: RentJarState? = RentJar.state(L.household, today: L.todayIso)
-        let book: ParentsBook? = RentJar.parents(L.household, bills: L.bills, today: L.todayIso)
-        return Way25Panes(title: "Rent jar", cap: "Budget") {
+        let cards: RentCards = RentJar.cards(L)
+        let jar: RentJarState? = cards.own
+        let book: ParentsBook? = cards.parents
+        let anchor: String? = focusParents ? RentJarView.parentsAnchor : nil
+        return Way25Panes(title: "Rent jar", cap: "Budget", scrollTo: anchor) {
             if let j = jar { statusPill(j) }
         } left: {
             if let j = jar {
@@ -353,14 +400,17 @@ struct RentJarView: View {
                 setupCard(L).rise(0)
             }
         } right: {
-            parentsCard(L, book).rise(2)
-            if jar != nil || book != nil {
-                nextFirstCard(L, jar, book).rise(3)
+            // Your own rent first: what goes in on the next 1st, and Hold to add when behind.
+            if let j = jar {
+                nextFirstCard(L, j).rise(2)
+                if let miss = j.toPut {
+                    holdToAdd(L, miss).rise(3)
+                }
             }
-            if let j = jar, let miss = j.toPut {
-                holdToAdd(L, miss).rise(4)
-            } else {
-                studioLink.rise(4)
+            // Then your parents' cheques, under their own title.
+            parentsSection(L, cards).rise(4)
+            if jar?.toPut == nil {
+                studioLink.rise(5)
             }
             if jar != nil || book != nil {
                 GlowButton("Change rent cheques", kind: .outline, compact: true) { setup = true }
@@ -525,11 +575,23 @@ struct RentJarView: View {
 
     // MARK: Right pane
 
+    /// "Your parents' cheques" over their card, apart from your own rent (fix e6).
+    private func parentsSection(_ L: Ledger, _ cards: RentCards) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Cap("Your parents' cheques")
+                .padding(.horizontal, 4)
+                .accessibilityAddTraits(.isHeader)
+            parentsCard(L, cards)
+        }
+        .padding(.top, 6)
+        .id(RentJarView.parentsAnchor)
+    }
+
     /// Parents' rent (".card" 18 × 16): 🏡, the name (17pt semibold) over "2,000 every 1st",
-    /// "4 of 12"; the 12 cheques (4 across, 6 upright, 8 apart, 64 tall).
+    /// "4 of 12"; the 12 cheques (4 across, 6 upright, 8 apart, 64 tall); this month's cheque.
     @ViewBuilder
-    private func parentsCard(_ L: Ledger, _ book: ParentsBook?) -> some View {
-        if let b = book {
+    private func parentsCard(_ L: Ledger, _ cards: RentCards) -> some View {
+        if let b = cards.parents {
             let m = L.money
             let cols = upright ? 6 : 4
             let grid: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 8), count: cols)
@@ -557,6 +619,8 @@ struct RentJarView: View {
                 .padding(.top, 14)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Parents' rent, 12 monthly cheques")
+                parentsNow(L, cards, b)
+                    .padding(.top, 16)
             }
             .padding(.vertical, 18).padding(.horizontal, 16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -596,23 +660,72 @@ struct RentJarView: View {
             .accessibilityLabel("Cheque \(k + 1) of 12, \(DateKit.monthName(ym)), \(L.money.f(b.bill.amt)), \(word)")
     }
 
-    /// "Next 1st · Jan": what goes into the jar and which parents' cheque.
-    private func nextFirstCard(_ L: Ledger, _ jar: RentJarState?, _ book: ParentsBook?) -> some View {
+    /// This month's cheque (fix e6, with your parents' cheques now): "December's cheque" over
+    /// "Cheque 4 of 12 · AED 2,000 due Dec 1" (or paid, and the next one), with ✓ Paid, or Pay
+    /// (hold, as on Budget's checklist, with its Undo) while it isn't.
+    private func parentsNow(_ L: Ledger, _ cards: RentCards, _ b: ParentsBook) -> some View {
+        let m = L.money
+        let row: BillRow? = L.billRows.first { $0.bill.id == b.bill.id }
+        let n: Int = cards.parentsNumber ?? 1
+        let name: String = DateKit.monthName(cards.month)
+        let paid: Bool = cards.parentsPaid
+        let amount: Double = row?.planned ?? b.bill.amt
+        // The next one is the first unpaid at or after this month; one missed before this month
+        // is said plainly, never called "next".
+        let cur: Int? = b.months.firstIndex(of: cards.month)
+        let after: Int? = b.months.indices.first { (i: Int) -> Bool in !b.paid[i] && i > (cur ?? -1) }
+        let nextLine: String = after.map { (i: Int) -> String in
+            " · next, cheque \(i + 1) in \(DateKit.monthName(b.months[i]))"
+        } ?? ""
+        let missed: [Int] = cur.map { (c: Int) -> [Int] in (0..<c).filter { !b.paid[$0] } } ?? []
+        var missedLine: String = ""
+        if let first = missed.first {
+            let firstName: String = DateKit.monthName(b.months[first])
+            let more: Int = missed.count - 1
+            missedLine = more == 0 ? ". \(firstName)'s cheque not paid"
+                : ". \(firstName)'s and \(more) more " + (more == 1 ? "cheque" : "cheques") + " not paid"
+        }
+        let due: String = row.map { " due \(day($0.due))" } ?? ""
+        let paidSub: String = "Cheque \(n) of 12 paid" + nextLine + missedLine
+        let dueSub: String = "Cheque \(n) of 12 · \(m.f(amount))" + due + missedLine
+        let sub: String = paid ? paidSub : dueSub
+        let spoken: String = "\(name)'s cheque to your parents, " + sub
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(name)'s cheque").font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
+            if paid {
+                Way25Pill(text: "Paid", ok: true)
+            } else if let r = row {
+                HoldButton("Pay", doneTitle: "Paid", done: false, holdingTitle: "Keep holding", full: true,
+                           voiceLabel: "Pay \(name)'s cheque to your parents, \(m.f(amount))", height: 44, fontSize: 14, hPad: 14,
+                           onConfirm: { BillPayKit.pay(r, L, store, router) })
+                    .frame(minWidth: 96)
+                    .fixedSize()
+                    .accessibilityHint("Logs the payment from your main account")
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// "Next 1st · Jan": what goes into your rent jar (your parents' next cheque is on their
+    /// card, fix e6).
+    private func nextFirstCard(_ L: Ledger, _ j: RentJarState) -> some View {
         let m = L.money
         let nextYm = DateKit.addMonths(L.calendarYm, 1)
-        let number: Int? = book.map { b in b.number(of: nextYm) ?? (Ledger.monthsBetween(b.months[0], nextYm) % 12 + 1) }
         return VStack(alignment: .leading, spacing: 0) {
             Cap("Next 1st · \(month(nextYm))")
             HStack(spacing: 8) {
-                if let j = jar {
-                    flow("🫙", m.num(j.share), "Rent jar")
-                        .accessibilityLabel("\(m.f(j.share)) into the rent jar")
-                }
-                if let b = book {
-                    let n = number ?? 1
-                    flow("🏡", m.num(b.bill.amt), "Cheque \(n)")
-                        .accessibilityLabel("\(m.f(b.bill.amt)), parents' cheque \(n)")
-                }
+                flow("🫙", m.num(j.share), "Rent jar")
+                    .accessibilityLabel("\(m.f(j.share)) into the rent jar")
+                flow("🧾", day(j.next), "Next cheque")
+                    .accessibilityLabel("Next cheque \(day(j.next)), \(m.f(j.amt))")
             }
             .padding(.top, 12)
         }
@@ -762,19 +875,35 @@ private struct RentBigJar: View {
                 shouldBe(height: h, at: CGFloat(e))
             }
             shine(width: w, height: h)
-            VStack(spacing: 2) {
-                Text(amount).font(.geist(15, .semibold)).tracking(em: -0.03, size: 15)
-                    .contentTransition(.numericText())
-                Text(of).font(.geist(13, .medium))
-            }
-            .foregroundStyle(Way25Ink.ink)
-            .padding(.bottom, 26)
+            // The page's text colour where the glass is empty, the dark ink where the liquid is
+            // behind the words (to the middle of the wave), so an empty jar reads in Night too.
+            let wet: CGFloat = max(0, h * lvl + 4 - 26)
+            words(width: w)
+                .foregroundStyle(Tok.text)
+                .overlay {
+                    words(width: w)
+                        .foregroundStyle(Way25Ink.ink)
+                        .mask(alignment: .bottom) { Rectangle().frame(height: wet) }
+                }
+                .padding(.bottom, 26)
         }
         .frame(width: w, height: h)
         .clipShape(shape)
         .overlay(shape.stroke(Way25Ink.edge, lineWidth: 2.5))
         .shadow(color: Way25Ink.jarShadow, radius: 18, x: 0, y: 18)
         .animation(Motion.pick(reduce, Motion.grow), value: level)
+    }
+
+    /// The amount (38/600, -0.03em) over "of 19,500" (13/500), 2 apart (".rjar .amt").
+    private func words(width w: CGFloat) -> some View {
+        VStack(spacing: 2) {
+            Text(amount).font(.geist(38, .semibold)).tracking(em: -0.03, size: 38)
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .contentTransition(.numericText())
+            Text(of).font(.geist(13, .medium)).lineLimit(1)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: w)
     }
 
     private var liquidFill: LinearGradient {
