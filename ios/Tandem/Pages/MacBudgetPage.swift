@@ -1,20 +1,24 @@
 import SwiftUI
 
-/// Budget (the iPhone's Bud6, laid out wide): the list on the left, the details on the right,
-/// each scrolling on its own.
-/// - The list: the month card (what's left to spend, with today's line), the bills this month
-///   as a checklist (hold to Pay; the tick marks one not paid, with Undo; the paid count; the
-///   📅 button opens Bills), the spending jars (the weekly jar first, then one per budget item,
-///   the Subscriptions jar with its slices, then pocket money; search and filters when there
-///   are many) and the today line's legend. ↑ and ↓ move through them.
-/// - The details: the picked jar (what's left and its pace, move money in, recent spending,
-///   Edit limit with the full limit card, See all spending; the weekly jar's weeks and how a
-///   week that went over or under carries on), a bill (hold to pay, its amount when it changes
-///   each month, its payments, Edit bill, All bills), the debt payments (loans hold to pay,
-///   cards pay on the keypad, the extra to debt) or the month (where the money goes, income,
-///   left to assign with the 50/30/20 check, month end and rollover, pocket money, savings
-///   pots, every category with its limit).
-/// - Two edits to one limit: the pick-one cards top the details.
+/// Budget (board MacBudget, Round 29): every jar as glass, the picked jar on the right, both
+/// rents as their own cards and the bills on a line by date.
+/// - The main column: left to spend this month (the bar with today's mark; click it for the
+///   month); the jars, 4 across (more when there are many, with search and filters): the weekly
+///   jar first, one per budget item, the Subscriptions jar (it opens Subscriptions), then pocket
+///   money, each filled to what's left with its daily amount under it; the Rent jar (your own
+///   rent only) and Parents' rent (counted with the bills, never a jar), each opening its page;
+///   the bills this month on a line by date (click one for it; List shows the checklist with
+///   hold to Pay, the tick that marks one not paid with Undo, and the debt payments).
+/// - Jar to jar: drag one jar onto another to move 100 (the same move as "Move 100 in from"),
+///   or click a tile under "Move 100 in from", or right-click a jar › Move 100 to.
+/// - The right column: the picked jar (the big jar with today's line dashed across it, what's
+///   left of its limit and a day, the pace), Move 100 in from, its recent spending (click one to
+///   edit it), Edit jar (the limit panel); the weekly jar's weeks and how a week that went over
+///   or under carries on; a bill (hold to pay, its amount when it changes, its payments); the
+///   debt payments and Extra to debt; or the month (where the money goes, left to assign with
+///   the 50/30/20 check, month end, pocket money, savings pots, every category with search and
+///   filters and New category). Two edits to one limit: the pick-one cards top it.
+/// - ← → ↑ ↓ move through the jars and bills once the jars have focus.
 @MainActor
 struct MacBudgetPage: View {
     @Environment(HouseholdStore.self) private var store
@@ -22,11 +26,11 @@ struct MacBudgetPage: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("tandem.budget.weekMode") private var modeRaw = MacBlendMode.spread.rawValue
+    /// The bills as a checklist under the line.
+    @AppStorage("tandem.budget.billList") private var billList = false
     /// nil: the jar that most needs a look.
     @State private var sel: MacBlendSel?
-    /// The category whose limit card shows.
-    @State private var cat: String?
-    /// Edit limit is open under the picked jar.
+    /// The weekly jar's categories show (Edit jar on the weekly jar).
     @State private var editing = false
     /// Search and filter in the details' category cards.
     @State private var search = ""
@@ -38,17 +42,38 @@ struct MacBudgetPage: View {
     @State private var showStyle: Bool?
     @State private var kept: [MacBudKept] = []
     @State private var moveNote: String?
-    @FocusState private var listFocus: Bool
+    /// The jar a dragged jar is over.
+    @State private var dropOn: String?
+    @FocusState private var gridFocus: Bool
 
     /// Above this many jars search and filters show.
     private static let manyAt = 12
+    /// What a dragged jar carries: "jar:" and its id.
+    private static let dragTag = "jar:"
 
     private var mode: MacBlendMode { MacBlendMode(rawValue: modeRaw) ?? .spread }
 
     var body: some View {
         if let L = store.ledger() {
             let B = MacBlend(L, mode: mode, subsSpent: subsJar(L).gone)
-            page(L, B)
+            let many: Bool = tiles(B).count > 8
+            MacScreen(title: "Budget", cap: L.monthName, glow: PageGlow.green, minHeight: minHeight(B), fill: !many) {
+                HStack(spacing: 8) {
+                    MacSubChip(.payday, text: MacBKPayday.chip(L))
+                    GlowButton("+ Jar", compact: true, height: 38, fontSize: 14, hPad: 16) { router.open(.category) }
+                        .help("New category: its own jar, the weekly jar or a bill")
+                        .accessibilityLabel("New category")
+                }
+            } content: {
+                MacBKNarrow { narrow in
+                    MacColumns([.flex(1, min: 460), .fixed(narrow ? 272 : 316)], spacing: MacScreenMetrics.gap) {
+                        mainColumn(L, B, narrow: narrow)
+                        MacBKFitScroll(alignment: .top) {
+                            sideColumn(L, B, narrow: narrow)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -57,30 +82,12 @@ struct MacBudgetPage: View {
         MacSubPlan.jarMonth(L, rows: MacSubPlan.rows(L))
     }
 
-    private func page(_ L: Ledger, _ B: MacBlend) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header(L).padding(.top, 8)
-            GeometryReader { g in
-                let listW: CGFloat = max(380, min(560, (g.size.width * 0.47).rounded()))
-                HStack(alignment: .top, spacing: 0) {
-                    listPane(L, B).frame(width: listW)
-                    detailPane(L, B).frame(maxWidth: .infinity)
-                }
-            }
-        }
-        .foregroundStyle(Tok.text)
-    }
-
-    /// The caption and title, Payday and New category: in the window's toolbar.
-    private func header(_ L: Ledger) -> some View {
-        Color.clear.frame(height: 0)
-            .macToolbar(cap: L.budgetStyle + " budget", title: "Budget") {
-                HStack(spacing: 8) {
-                    MacSubChip(.payday)
-                    GlowButton("New category", icon: "plus", compact: true, height: 38, fontSize: 14) { router.open(.category) }
-                        .help("New category: its own jar, the weekly jar or a bill")
-                }
-            }
+    /// Tall enough for two rows of jars, the rent cards and the bills (with the checklist when
+    /// it's open); below it the page scrolls.
+    private func minHeight(_ B: MacBlend) -> CGFloat {
+        let rows: CGFloat = CGFloat(max(1, (tiles(B).count + 3) / 4))
+        let list: CGFloat = billList ? CGFloat(max(1, B.items.count)) * 66 : 0
+        return 96 + 14 + 24 + rows * 172 + 14 + 84 + 14 + 150 + list
     }
 
     // MARK: Picking
@@ -97,34 +104,32 @@ struct MacBudgetPage: View {
     }
 
     private func pick(_ s: MacBlendSel) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
+        MacMotion.run(reduce, Motion.quick) {
             sel = s
-            cat = nil
             editing = false
             search = ""
             filter = .all
             moveNote = nil
         }
-        listFocus = true
-    }
-
-    private func pickCat(_ id: String) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) { cat = cat == id ? nil : id }
     }
 
     private func conflicted(_ id: String) -> Bool { store.limitConflicts.contains { $0.cat == id } }
 
-    /// The list in order, for ↑ and ↓.
+    /// Everything in order, for the arrow keys: the month, the jars, then the bills.
     private func order(_ B: MacBlend) -> [MacBlendSel] {
         var out: [MacBlendSel] = [.month]
+        for t in tiles(B) {
+            switch t {
+            case .jar(let j): out.append(j.weekly ? .week : .jar(j.id))
+            case .subs: break
+            }
+        }
         for item in B.items {
             switch item {
             case .bill(let b): out.append(.bill(b.id))
             case .debt: out.append(.debt)
             }
         }
-        if B.weekly != nil && !looking(B) { out.append(.week) }
-        for j in shownJars(B) { out.append(.jar(j.id)) }
         return out
     }
 
@@ -136,95 +141,16 @@ struct MacBudgetPage: View {
         if next != i { pick(all[next]) }
     }
 
-    // MARK: Panes
+    // MARK: The main column
 
-    private func listPane(_ L: Ledger, _ B: MacBlend) -> some View {
-        ScrollView {
-            list(L, B)
-                .padding(.leading, 32).padding(.trailing, 10).padding(.bottom, 40)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .scrollIndicators(.automatic)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($listFocus)
-        .onKeyPress(.downArrow) { step(1, B); return .handled }
-        .onKeyPress(.upArrow) { step(-1, B); return .handled }
-        .onAppear { listFocus = true }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Bills and jars")
-    }
-
-    private func detailPane(_ L: Ledger, _ B: MacBlend) -> some View {
-        let cur = current(B)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    detailHeader(L, B).padding(.horizontal, 4).padding(.top, 2)
-                    conflicts(L)
-                    VStack(alignment: .leading, spacing: 12) { details(L, B) }.id(cur)
-                }
-                .padding(.leading, 10).padding(.trailing, 32).padding(.bottom, 40)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .id("blend-top")
-            }
-            .scrollIndicators(.automatic)
-            .onChange(of: sel) { _, _ in proxy.scrollTo("blend-top", anchor: .top) }
-            .onChange(of: cat) { _, c in
-                if c != nil { withAnimation(Motion.pick(reduce, Motion.spring)) { proxy.scrollTo("blend-limit", anchor: .top) } }
-            }
-            .onChange(of: editing) { _, e in
-                if e && cat == nil { withAnimation(Motion.pick(reduce, Motion.spring)) { proxy.scrollTo("blend-edit", anchor: .top) } }
-            }
-            .onChange(of: store.limitConflicts.map(\.cat)) { _, _ in
-                withAnimation(Motion.pick(reduce, Motion.spring)) { proxy.scrollTo("blend-top", anchor: .top) }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Details")
-    }
-
-    /// "JAR" over "Lulu" (22pt).
-    private func detailHeader(_ L: Ledger, _ B: MacBlend) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Cap(detailCap(B))
-            Text(detailTitle(L, B)).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
-                .foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityAddTraits(.isHeader)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func detailCap(_ B: MacBlend) -> String {
-        switch current(B) {
-        case .month: return "Month"
-        case .week, .jar: return "Jar"
-        case .bill, .debt: return "Bill"
-        }
-    }
-
-    private func detailTitle(_ L: Ledger, _ B: MacBlend) -> String {
-        switch current(B) {
-        case .month: return L.monthName
-        case .week: return B.weekly?.name ?? "Weekly spending"
-        case .jar(let id): return B.jars.first { $0.id == id }?.name ?? "Budget"
-        case .bill(let id): return B.bills.first { $0.id == id }?.row.bill.name ?? "Bill"
-        case .debt: return "Debt payments"
-        }
-    }
-
-    // MARK: The list
-
-    private func list(_ L: Ledger, _ B: MacBlend) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            headCard(L, B).padding(.bottom, 12).rise(0)
-            MacBlendLay(text: "Bills this month", trailing: billsHead(L, B)) { router.go(.bills) }
-            checklist(L, B).padding(.bottom, 12).rise(1)
-            HStack(spacing: 12) { MacSubCard(.rentJar); MacSubCard(.parentsRent) }.padding(.bottom, 12).rise(1)
-            MacBlendLay(text: "Spending jars", trailing: B.jars.isEmpty ? nil : L.money.f(B.allAvail))
-            jarList(L, B).rise(2)
-            if !B.jars.isEmpty { legend(L).rise(3) }
+    private func mainColumn(_ L: Ledger, _ B: MacBlend, narrow: Bool) -> some View {
+        VStack(spacing: 14) {
+            headCard(L, B).rise(0)
+            jarsCard(L, B, narrow: narrow)
+                .frame(maxHeight: .infinity)
+                .rise(1)
+            rentCards(L).rise(2)
+            billsCard(L, B).rise(3)
         }
     }
 
@@ -236,71 +162,727 @@ struct MacBudgetPage: View {
         return "\(B.paidCount) of \(n) paid · " + L.money.f(B.toGo) + " to go"
     }
 
-    /// The month: the caption, what's left (34pt) and "left to spend", the bar with today's
-    /// line, what's spent and what that leaves a day.
+    /// "LEFT TO SPEND", what's left (46pt), the bar with today's mark, what's spent "of" what the
+    /// jars hold. Click it for the month.
     private func headCard(_ L: Ledger, _ B: MacBlend) -> some View {
         let m = L.money
         let g = B.total
         let over = g.left < -0.5
-        let big: String = over ? m.f(-g.left) : m.f(g.left)
-        let word: String = over ? " over" : " left to spend"
+        let big: String = over ? m.num(-g.left) : m.num(g.left)
+        let cap: String = over ? "Over this month" : "Left to spend"
         let days = B.monthDaysLeft
         let daysText: String = "\(days) day" + (days == 1 ? "" : "s")
-        let lead: String = m.f(g.spent) + " spent of " + m.num(g.limit)
-        let tail: String = over ? " · move money in to cover it" : " · about " + m.f(g.perDay) + " a day for " + daysText
-        let sub: String = lead + tail
-        let cap: String = "\(L.monthName) · day \(L.dayIndex) of \(L.periodDays)"
+        let perDay: String = over ? "Move money in to cover it" : "About " + m.f(g.perDay) + " a day for " + daysText
         let on = current(B) == .month
-        return MacBudCardButton(on: on, action: { pick(.month) }) {
-            VStack(alignment: .leading, spacing: 0) {
-                Cap(cap)
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(big).font(.geist(34, .semibold)).tracking(em: -0.02, size: 34)
+        let say: String = "\(L.monthName): \(m.f(abs(g.left))) \(over ? "over" : "left to spend"). \(m.f(g.spent)) spent of \(m.f(g.limit)). Today's mark is at \(Int((g.frac * 100).rounded())) percent. \(perDay)."
+        return MacBudCardButton(on: on, action: { pick(.month) }, radius: 24) {
+            HStack(alignment: .center, spacing: 24) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Cap(cap)
+                    Text(big).font(.geist(46, .semibold)).tracking(em: -0.04, size: 46).monospacedDigit()
                         .foregroundStyle(over ? Tok.hot : Tok.text)
+                        .lineLimit(1).minimumScaleFactor(0.6)
                         .contentTransition(.numericText())
-                    Text(word).font(.geist(15, .medium)).foregroundStyle(Tok.sub)
                 }
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .padding(.top, 4)
-                MacBudBar(ratio: g.ratio, mark: g.frac, tone: g.pace.tone)
-                    .padding(.top, 10)
-                Text(sub).font(.geist(13)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
+                .fixedSize(horizontal: true, vertical: false)
+                VStack(alignment: .leading, spacing: 11) {
+                    MacBudBar(ratio: g.ratio, mark: g.frac, tone: g.pace.tone, big: true)
+                    HStack {
+                        Text(m.num(g.spent) + " spent")
+                        Spacer(minLength: 8)
+                        Text("of " + m.num(g.limit))
+                    }
+                    .font(.geist(12)).foregroundStyle(Tok.sub)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                }
+                .padding(.top, 18)
             }
-            .padding(.vertical, 17).padding(.horizontal, 19)
+            .padding(.vertical, 16).padding(.horizontal, 20)
         }
-        .help("The month: pay, limits and month end")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(L.monthName): \(big)\(word). \(sub)")
-        .accessibilityHint("Shows the month: pay, limits, month end")
+        .help("The month: pay, limits and month end. " + perDay)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(say)
+        .accessibilityHint("Shows the month on the right: pay, limits, month end")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    // MARK: Jars
+
+    /// One tile on the grid: a jar (the weekly jar, a budget item, pocket money) or the
+    /// Subscriptions jar.
+    private enum Tile: Identifiable {
+        case jar(MacBlendJar)
+        case subs(BudgetRow)
+        var id: String {
+            switch self {
+            case .jar(let j): return j.id
+            case .subs(let r): return "subs-" + r.id
+            }
+        }
+    }
+
+    /// The weekly jar first, then one jar per budget item, the Subscriptions jar, pocket money.
+    /// While searching or filtering, only the matching jars.
+    private func tiles(_ B: MacBlend) -> [Tile] {
+        let look = looking(B)
+        let shown: [MacBlendJar] = shownJars(B)
+        var out: [Tile] = []
+        if !look, let w = B.weekly { out.append(.jar(w)) }
+        out += shown.filter { !$0.personal }.map { Tile.jar($0) }
+        if !look, let r = B.subsRow { out.append(.subs(r)) }
+        out += shown.filter { $0.personal }.map { Tile.jar($0) }
+        return out
+    }
+
+    private func looking(_ B: MacBlend) -> Bool {
+        let many = B.jars.count > MacBudgetPage.manyAt
+        let typed = !jarSearch.trimmingCharacters(in: .whitespaces).isEmpty
+        return many && (typed || jarFilter != .all)
+    }
+
+    private func shownJars(_ B: MacBlend) -> [MacBlendJar] {
+        looking(B) ? B.jars.filter { jarKeep($0) } : B.jars
+    }
+
+    private func isOver(_ r: BudgetRow) -> Bool { r.left < 0 }
+    private func isNear(_ r: BudgetRow) -> Bool { r.left >= 0 && r.ratio > 0.85 }
+
+    private func jarKeep(_ j: MacBlendJar) -> Bool {
+        let q = jarSearch.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty && !j.name.localizedCaseInsensitiveContains(q) { return false }
+        switch jarFilter {
+        case .all: return true
+        case .over: return j.cats.contains { isOver($0) }
+        case .near: return j.cats.contains { isNear($0) }
+        }
+    }
+
+    private func jarCount(_ f: MacBudFilter, _ B: MacBlend) -> Int {
+        switch f {
+        case .all: return B.jars.count
+        case .over: return B.jars.filter { j in j.cats.contains { isOver($0) } }.count
+        case .near: return B.jars.filter { j in j.cats.contains { isNear($0) } }.count
+        }
+    }
+
+    /// The jars card: search and filters when there are many, then the grid (4 across, more
+    /// when the column is wide and there are many jars).
+    @ViewBuilder
+    private func jarsCard(_ L: Ledger, _ B: MacBlend, narrow: Bool) -> some View {
+        let all: [Tile] = tiles(B)
+        if B.jars.isEmpty && B.subsRow == nil && B.weekly == nil {
+            EmptyState(icon: "🏷️", title: "No categories yet",
+                       text: "Add what you spend on, like groceries or rent, and give each a monthly limit.",
+                       action: (label: "New category", run: { router.open(.category) }))
+                .glassCard(padding: 23, radius: 24)
+        } else {
+            VStack(spacing: 10) {
+                if B.jars.count > MacBudgetPage.manyAt { jarFinder(B) }
+                if all.count > 8 {
+                    // Many jars: as many across as fit, the card as tall as its rows.
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: narrow ? 112 : 124), spacing: 6)], spacing: 4) {
+                        ForEach(all) { t in
+                            tile(L, B, t, narrow: narrow).frame(height: narrow ? 150 : 168)
+                        }
+                    }
+                } else {
+                    // Up to two rows of four, sharing the card's height.
+                    VStack(spacing: 4) {
+                        ForEach(0..<max(1, (all.count + 3) / 4), id: \.self) { r in
+                            HStack(spacing: 6) {
+                                ForEach(0..<4, id: \.self) { c in
+                                    let i = r * 4 + c
+                                    if i < all.count {
+                                        tile(L, B, all[i], narrow: narrow)
+                                    } else {
+                                        Color.clear.frame(maxWidth: .infinity)
+                                    }
+                                }
+                            }
+                            .frame(minHeight: narrow ? 150 : 168, maxHeight: .infinity)
+                        }
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+                if all.isEmpty {
+                    Text("No jars match.").font(.geist(14)).foregroundStyle(Tok.sub)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .padding(.vertical, 12).padding(.horizontal, 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background { GlassCardBackground(radius: 24) }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($gridFocus)
+            .onKeyPress(.rightArrow) { step(1, B); return .handled }
+            .onKeyPress(.leftArrow) { step(-1, B); return .handled }
+            .onKeyPress(.downArrow) { step(1, B); return .handled }
+            .onKeyPress(.upArrow) { step(-1, B); return .handled }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Jars. Drag one onto another to move \(L.money.num(MacBlend.step))")
+        }
+    }
+
+    private func jarFinder(_ B: MacBlend) -> some View {
+        HStack(spacing: 10) {
+            SearchField(text: $jarSearch, prompt: "Search \(B.jars.count) jars")
+                .accessibilityLabel("Search jars")
+            ForEach(MacBudFilter.allCases, id: \.self) { f in
+                Chip("\(f.rawValue) · \(jarCount(f, B))", on: jarFilter == f, height: 34, fontSize: 13, hPad: 12) {
+                    MacMotion.run(reduce, Motion.quick) { jarFilter = f }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Find jars")
+    }
+
+    @ViewBuilder
+    private func tile(_ L: Ledger, _ B: MacBlend, _ t: Tile, narrow: Bool) -> some View {
+        switch t {
+        case .jar(let j): jarTile(L, B, j, narrow: narrow)
+        case .subs(let r): subsTile(L, B, r, narrow: narrow)
+        }
+    }
+
+    /// The jar's size on the grid (the board's 82 × 96; 66 × 77 in a small window).
+    private func jarSize(_ narrow: Bool) -> CGSize { narrow ? CGSize(width: 66, height: 77) : CGSize(width: 82, height: 96) }
+
+    /// A jar on the grid: the glass jar filled to what's left (red edge once over; the ring when
+    /// picked or when a dragged jar is over it), what's left (or "−120" and "over"), the name and
+    /// its daily amount. Click: the jar on the right. Drag onto another jar: move 100.
+    private func jarTile(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar, narrow: Bool) -> some View {
+        let m = L.money
+        let g = B.gauge(j)
+        let over: Bool = g.pace == .over
+        let s: MacBlendSel = j.weekly ? .week : .jar(j.id)
+        let on: Bool = current(B) == s
+        let conflict: Bool = j.cats.contains { conflicted($0.id) }
+        let big: String = over ? "−" + m.num(g.spent - g.limit) : m.num(g.left)
+        let line: String = jarLine(m, g, weekly: j.weekly, conflict: conflict)
+        let size = jarSize(narrow)
+        let emoji: String = j.weekly ? "🗓️" : Catalog.emoji(j.id)
+        let leftSay: String = over ? m.f(g.spent - g.limit) + " over its limit of " + m.f(g.limit)
+                                   : m.f(g.left) + " left of " + m.f(g.limit) + (j.weekly ? " this week" : "")
+        let daySay: String = (!over && g.limit > 0) ? ", about " + m.f(g.perDay) + " a day" : ""
+        let aria: String = j.name + ", " + leftSay + daySay + ". " + g.pace.word + (conflict ? ". Two edits to a limit, pick one" : "")
+        return Button { pick(s); gridFocus = true } label: {
+            VStack(spacing: 0) {
+                MacBKGlassJar(level: g.level, hue: MacBKHue.of(j.id), emoji: emoji, over: over, picked: on,
+                              targeted: dropOn == j.id)
+                    .frame(width: size.width, height: size.height)
+                Text(big).font(.geist(19, .semibold)).tracking(em: -0.02, size: 19).monospacedDigit()
+                    .foregroundStyle(over ? Tok.hot : Tok.text)
+                    .contentTransition(.numericText())
+                    .padding(.top, narrow ? 4 : 8)
+                Text(j.name).font(.geist(12.5)).foregroundStyle(Tok.text)
+                    .padding(.top, 3)
+                Text(line).font(.geist(12)).foregroundStyle(conflict || over ? Tok.hot : Tok.sub)
+                    .padding(.top, 2)
+            }
+            .lineLimit(1).minimumScaleFactor(0.75)
+            .padding(.vertical, 8).padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(.press)
+        .macHover(radius: 20, inset: 0)
+        .modifier(MacBKDrag(payload: canGive(j) ? MacBudgetPage.dragTag + j.id : nil))
+        .dropDestination(for: String.self) { (items: [String], _: CGPoint) -> Bool in
+            dropped(L, B, items, onto: j)
+        } isTargeted: { (inside: Bool) in
+            if inside { dropOn = j.id } else if dropOn == j.id { dropOn = nil }
+        }
+        .contextMenu { jarMenu(L, B, j) }
+        .help(j.name + ": " + leftSay)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityHint("Shows the jar on the right")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    /// "82 a day", "over", "● Two edits".
+    private func jarLine(_ m: Money, _ g: MacBudGauge, weekly: Bool, conflict: Bool) -> String {
+        if conflict { return "● Two edits, pick one" }
+        if g.limit <= 0 && g.spent <= 0 { return "No limit yet" }
+        if g.pace == .over { return "over" + (weekly ? " this week" : "") }
+        return m.num(g.perDay) + " a day"
+    }
+
+    /// The Subscriptions jar: glass in its colour, what's left of what it holds; it opens
+    /// Subscriptions (where a jar that holds less than the subscriptions take is funded).
+    private func subsTile(_ L: Ledger, _ B: MacBlend, _ r: BudgetRow, narrow: Bool) -> some View {
+        let m = L.money
+        let sj = subsJar(L)
+        let g = MacBudGauge(limit: sj.limit, spent: B.subsSpent, frac: B.monthFrac, daysLeft: B.monthDaysLeft)
+        let over: Bool = g.pace == .over
+        let big: String = over ? "−" + m.num(g.spent - g.limit) : m.num(g.left)
+        let conflict = conflicted(r.id)
+        let line: String = conflict ? "● Two edits, pick one" : (sj.short >= 1 ? "Holds too little" : "Subscriptions pay here")
+        let size = jarSize(narrow)
+        let state: String = over ? m.f(g.spent - g.limit) + " over" : m.f(g.left) + " left"
+        let shortSay: String = sj.short >= 1 ? ". Holds \(m.f(sj.limit)) of the \(m.f(sj.need)) a month your subscriptions take" : ""
+        let say: String = "\(r.name) jar, \(state) of \(m.f(g.limit))\(shortSay)"
+        return Button { router.go(.subs) } label: {
+            VStack(spacing: 0) {
+                MacBKGlassJar(level: g.level, hue: MacBKHue.of(MacBlend.subsId), emoji: Catalog.emoji(MacBlend.subsId), over: over)
+                    .frame(width: size.width, height: size.height)
+                Text(big).font(.geist(19, .semibold)).tracking(em: -0.02, size: 19).monospacedDigit()
+                    .foregroundStyle(over ? Tok.hot : Tok.text)
+                    .padding(.top, narrow ? 4 : 8)
+                Text(r.name).font(.geist(12.5)).foregroundStyle(Tok.text).padding(.top, 3)
+                Text(line).font(.geist(12)).foregroundStyle(conflict || sj.short >= 1 ? Tok.hot : Tok.sub).padding(.top, 2)
+            }
+            .lineLimit(1).minimumScaleFactor(0.75)
+            .padding(.vertical, 8).padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
+        .buttonStyle(.press)
+        .macHover(radius: 20, inset: 0)
+        .help("Open Subscriptions")
+        .contextMenu {
+            Button("Open Subscriptions") { router.go(.subs) }
+            Button("Edit limit") { router.open(.budget(r.id)) }
+            Button("Show its entries") {
+                MacActivityState.shared.reset()
+                MacActivityState.shared.cat = r.id
+                router.go(.activity)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(say)
+        .accessibilityHint("Opens Subscriptions")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    @ViewBuilder
+    private func jarMenu(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar) -> some View {
+        let m = L.money
+        Button("Show it") { pick(j.weekly ? .week : .jar(j.id)) }
+        Button(j.personal ? "Edit limit" : "Edit jar") { editJar(j) }
+        Button("Show its entries") { showEntries(j) }
+        if canGive(j) {
+            Menu("Move \(m.num(MacBlend.step)) to") {
+                ForEach(B.jars.filter { canTake($0) && $0.id != j.id }) { o in
+                    Button(o.name) { move(L, B, from: j, to: o) }
+                }
+            }
+        }
+        if canTake(j) {
+            Menu("Move \(m.num(MacBlend.step)) in from") {
+                ForEach(B.jars.filter { canGive($0) && $0.id != j.id }) { o in
+                    Button(o.name) { move(L, B, from: o, to: j) }
+                }
+                if B.buffer >= MacBlend.step {
+                    Button("Bill buffer") { moveFromBuffer(L, to: j) }
+                }
+            }
+        }
+    }
+
+    /// Edit jar: one category opens its limit panel; the weekly jar shows its categories.
+    private func editJar(_ j: MacBlendJar) {
+        if j.cats.count == 1 {
+            router.open(.budget(j.cats[0].id))
+        } else {
+            pick(j.weekly ? .week : .jar(j.id))
+            MacMotion.run(reduce, Motion.quick) { editing = true }
+        }
+    }
+
+    private func showEntries(_ j: MacBlendJar) {
+        MacActivityState.shared.reset()
+        if j.cats.count == 1 { MacActivityState.shared.cat = j.cats[0].id }
+        router.go(.activity)
+    }
+
+    // MARK: Jar to jar
+
+    /// A jar can give 100: not pocket money, and a category in it has 100 of limit.
+    private func canGive(_ j: MacBlendJar) -> Bool {
+        !j.personal && j.id != MacBlend.subsId && j.cats.contains { $0.limit >= MacBlend.step }
+    }
+
+    /// A jar can take money in: it has a category.
+    private func canTake(_ j: MacBlendJar) -> Bool { !j.cats.isEmpty && j.id != MacBlend.subsId }
+
+    private func dropped(_ L: Ledger, _ B: MacBlend, _ items: [String], onto j: MacBlendJar) -> Bool {
+        dropOn = nil
+        guard let raw = items.first, raw.hasPrefix(MacBudgetPage.dragTag) else { return false }
+        let id = String(raw.dropFirst(MacBudgetPage.dragTag.count))
+        guard id != j.id else { return false }
+        let from: MacBlendJar? = id == MacBlend.weekId ? B.weekly : B.jars.first { $0.id == id }
+        guard let o = from else { return false }
+        return move(L, B, from: o, to: j)
+    }
+
+    /// Moves 100 of limit from one jar to another (`HouseholdStore.moveBudget`, the same move as
+    /// Move money in); the month total stays the same.
+    @discardableResult
+    private func move(_ L: Ledger, _ B: MacBlend, from o: MacBlendJar, to j: MacBlendJar) -> Bool {
+        let m = L.money
+        guard canGive(o) else {
+            let why: String = o.personal ? "Pocket money stays yours to spend." : "\(o.name) has less than \(m.num(MacBlend.step)) to give."
+            MacMotion.run(reduce, Motion.quick) { moveNote = why }
+            return false
+        }
+        guard canTake(j) else { return false }
+        moveIn(L, B, from: o, to: j)
+        return true
+    }
+
+    // MARK: Rents
+
+    /// Both rents as their own cards: the Rent jar (your own rent only) and Parents' rent
+    /// (counted with the bills, never a jar). Each opens its page.
+    private func rentCards(_ L: Ledger) -> some View {
+        let c: RentCards = RentJar.cards(L)
+        return HStack(spacing: 14) {
+            rentCard(L, c.own)
+            parentsCard(L, c)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func rentCard(_ L: Ledger, _ jar: RentJarState?) -> some View {
+        let m = L.money
+        let line: String
+        let say: String
+        if let j = jar {
+            let lead: String = j.behind > 0 ? "! " + j.status + " · " : (j.dueToday != nil ? "Due today · " : "")
+            line = lead + "Next cheque " + RentJar.shortDay(j.next)
+            say = "Rent jar, \(m.f(j.inJar)) of \(m.f(j.amt)). \(j.status). Next cheque \(DateKit.dateLabel(j.next))"
+        } else {
+            line = "Not set up · set it up on its page"
+            say = "Rent jar, not set up"
+        }
+        return Button { router.open(.rentJar) } label: {
+            HStack(spacing: 12) {
+                Text("🏠").font(.system(size: 26)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("Rent jar").font(.geist(14, .semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let j = jar {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(m.num(j.inJar)).font(.geist(14, .semibold)).monospacedDigit()
+                                Text("of " + m.num(j.amt)).font(.geist(12)).foregroundStyle(Tok.sub)
+                            }
+                        }
+                    }
+                    MacBKBar(level: jar?.level ?? 0, warm: (jar?.behind ?? 0) > 0)
+                        .padding(.top, 8).padding(.bottom, 7)
+                    Text(line).font(.geist(12)).foregroundStyle((jar?.behind ?? 0) > 0 ? Tok.hot : Tok.sub)
+                }
+                .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(Tok.text)
+            .padding(.vertical, 12).padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background { GlassCardBackground(radius: 24) }
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(.press)
+        .help("Open the Rent jar")
+        .contextMenu {
+            Button("Open the Rent jar") { router.open(.rentJar) }
+            Button(jar == nil ? "Set up the rent jar…" : "Change rent cheques…") { router.open(.rentSetup) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(say)
+        .accessibilityHint("Opens the Rent jar")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func parentsCard(_ L: Ledger, _ c: RentCards) -> some View {
+        let m = L.money
+        let book: ParentsBook? = c.parents
+        let row: BillRow? = book.flatMap { b in L.billRows.first { $0.bill.id == b.bill.id } }
+        let amount: Double = row?.planned ?? book?.bill.amt ?? 0
+        let line: String = parentsLine(L, c)
+        let say: String = book.map { b in "Parents’ rent, \(m.f(amount)) a month, \(b.count) of 12 cheques paid. \(line)" } ?? "Parents’ rent, not set up"
+        return Button { router.open(.parentsRent) } label: {
+            HStack(spacing: 12) {
+                Text("🏡").font(.system(size: 26)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text("Parents’ rent").font(.geist(14, .semibold))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if book != nil {
+                            Text(m.num(amount)).font(.geist(14, .semibold)).monospacedDigit()
+                        }
+                    }
+                    HStack(spacing: 3) {
+                        ForEach(0..<12, id: \.self) { k in
+                            let paid: Bool = book?.paid[k] ?? false
+                            Capsule().fill(paid ? AnyShapeStyle(MacBKInk.okGradient) : AnyShapeStyle(MacBKInk.faint))
+                                .overlay(Capsule().strokeBorder(paid ? Color.clear : MacBKInk.line, lineWidth: 1))
+                                .frame(height: 8)
+                        }
+                    }
+                    .padding(.top, 8).padding(.bottom, 7)
+                    Text(line).font(.geist(12)).foregroundStyle(c.parentsLate ? Tok.hot : Tok.sub)
+                }
+                .lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(Tok.text)
+            .padding(.vertical, 12).padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background { GlassCardBackground(radius: 24) }
+            .contentShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        }
+        .buttonStyle(.press)
+        .help("Open Parents’ rent")
+        .contextMenu {
+            Button("Open Parents’ rent") { router.open(.parentsRent) }
+            Button(book == nil ? "Set up parents’ rent…" : "Change parents’ rent…") { router.open(.parentsSetup) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(say)
+        .accessibilityHint("Opens Parents’ rent")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    /// "Next, Jan 1 to 3 · with the bills", "Dec 1 to 3 · with the bills", "! December late ·
+    /// with the bills".
+    private func parentsLine(_ L: Ledger, _ c: RentCards) -> String {
+        guard let b = c.parents else { return "Not set up · with the bills, never a jar" }
+        let days: String = b.from == b.to ? "\(b.from)" : "\(b.from) to \(b.to)"
+        if c.parentsLate { return "! \(DateKit.monthName(c.month)) late · with the bills" }
+        if c.parentsPaid {
+            let next: String = DateKit.monthName(DateKit.addMonths(c.month, 1), short: true)
+            return "Next, \(next) \(days) · with the bills"
+        }
+        return "\(DateKit.monthName(c.month, short: true)) \(days) · with the bills"
+    }
+
+    // MARK: Bills on a line
+
+    /// "BILLS THIS MONTH", what's still to go, List; the bills on a line by date (the line fills
+    /// to today); with List, the checklist under it.
+    private func billsCard(_ L: Ledger, _ B: MacBlend) -> some View {
+        let m = L.money
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Button { router.go(.bills) } label: {
+                    Cap("Bills this month").contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+                .help("Open Bills")
+                .accessibilityHint("Opens Bills")
+                Spacer(minLength: 8)
+                if B.items.isEmpty {
+                    EmptyView()
+                } else if B.paidCount >= B.items.count {
+                    Text("All paid").font(.geist(12)).foregroundStyle(Tok.sub)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(m.num(B.toGo)).font(.geist(14, .semibold)).foregroundStyle(Tok.text).monospacedDigit()
+                            .contentTransition(.numericText())
+                        Text("to go").font(.geist(12)).foregroundStyle(Tok.sub)
+                    }
+                    .help(billsHead(L, B) ?? "")
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(billsHead(L, B) ?? "")
+                }
+                if !B.items.isEmpty {
+                    Chip(billList ? "Line" : "List", on: billList, height: 28, fontSize: 12, hPad: 10) {
+                        MacMotion.run(reduce, Motion.quick) { billList.toggle() }
+                    }
+                    .help(billList ? "Hide the checklist" : "Show the bills as a checklist, with hold to Pay")
+                    .accessibilityLabel("Checklist")
+                    .accessibilityValue(billList ? "Shown" : "Hidden")
+                }
+            }
+            if B.items.isEmpty {
+                HStack(spacing: 12) {
+                    Text("No bills yet.").font(.geist(14)).foregroundStyle(Tok.sub)
+                    GlowButton("Add a bill", compact: true, height: 36, fontSize: 13, hPad: 14) {
+                        router.open(.item(.bill, who: nil, id: nil))
+                    }
+                }
+                .padding(.vertical, 14)
+            } else {
+                billLine(L, B).padding(.top, 6)
+                if billList {
+                    checklist(L, B)
+                        .padding(.top, 4)
+                        .macTransition(.opacity)
+                }
+            }
+        }
+        .padding(.top, 12).padding(.horizontal, 20).padding(.bottom, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { GlassCardBackground(radius: 24) }
+    }
+
+    /// One bubble on the line: a bill or the debt payments.
+    private struct Dot: Identifiable {
+        let id: String
+        let sel: MacBlendSel
+        let day: Int
+        let amount: Double
+        let paid: Bool
+        let emoji: String
+        let hue: MacBKHue
+        let name: String
+        let date: String
+    }
+
+    private func dots(_ L: Ledger, _ B: MacBlend) -> [Dot] {
+        let parentsId: String? = L.household.parentsBill
+        var out: [Dot] = []
+        for item in B.items {
+            switch item {
+            case .bill(let b):
+                let isParents: Bool = b.row.bill.id == parentsId
+                out.append(Dot(id: b.id, sel: .bill(b.id), day: b.row.dueDay, amount: b.amount, paid: b.row.isPaid,
+                               emoji: isParents ? "🏡" : Catalog.emoji(b.row.bill.cat),
+                               hue: isParents ? MacBKHue(top: Color(hex: 0xFFE3D6), bottom: Color(hex: 0xEBA98B)) : MacBKHue.of(b.row.bill.cat),
+                               name: b.row.bill.name, date: b.row.due))
+            case .debt(let d):
+                let due: String = d.due ?? L.periodTo
+                out.append(Dot(id: "debt", sel: .debt, day: Int(due.suffix(2)) ?? L.periodDays, amount: d.amount, paid: d.paid,
+                               emoji: "💳", hue: MacBKHue(top: Color(hex: 0xFFD0D3), bottom: Color(hex: 0xE77F88)),
+                               name: "Debt payments", date: due))
+            }
+        }
+        return out
+    }
+
+    /// Where a date sits on the line (0…1): its place in the budget month.
+    private func spot(_ L: Ledger, _ date: String) -> CGFloat {
+        let days: Int = max(1, L.periodDays)
+        let i: Int = Period.daysBetween(L.periodFrom, date)
+        return CGFloat(max(0, min(days - 1, i))) / CGFloat(max(1, days - 1))
+    }
+
+    /// The line (104 tall): the axis filled to today, each bill a bubble sized by its amount at
+    /// its date (faded with a tick once paid), its date under it. Bubbles that would touch move
+    /// aside. Click one for it on the right.
+    private func billLine(_ L: Ledger, _ B: MacBlend) -> some View {
+        let all: [Dot] = dots(L, B)
+        return GeometryReader { g in
+            let w: CGFloat = g.size.width
+            let placed: [MacBKPlaced] = place(L, all, width: w)
+            ZStack(alignment: .topLeading) {
+                Capsule().fill(MacBKInk.faint)
+                    .overlay(Capsule().strokeBorder(MacBKInk.line, lineWidth: 1))
+                    .frame(width: w, height: 4)
+                    .offset(y: 74)
+                Capsule().fill(MacBKInk.okGradient)
+                    .frame(width: max(4, w * CGFloat(B.monthFrac)), height: 4)
+                    .offset(y: 74)
+                ForEach(placed) { p in
+                    if let d = all.first(where: { $0.id == p.id }) {
+                        bubble(L, B, d, size: p.size, label: p.label)
+                            .position(x: p.x, y: 70 - p.size / 2)
+                    }
+                }
+            }
+            .frame(width: w, height: 104, alignment: .topLeading)
+        }
+        .frame(height: 104)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Bills this month, by date")
+    }
+
+    private func bubbleSize(_ amount: Double) -> CGFloat {
+        CGFloat(min(58, max(30, 24 + (max(0, amount)).squareRoot() * 0.52)))
+    }
+
+    /// Each bubble's place: x by date, moved aside when it would touch its neighbour (to the
+    /// right, then back from the right edge); a date shows when there's room for it.
+    private func place(_ L: Ledger, _ all: [Dot], width w: CGFloat) -> [MacBKPlaced] {
+        let sorted: [Dot] = all.sorted { $0.date < $1.date }
+        let sizes: [CGFloat] = sorted.map { bubbleSize($0.amount) }
+        let want: [CGFloat] = sorted.indices.map { (i: Int) -> CGFloat in
+            let half: CGFloat = sizes[i] / 2
+            return half + 4 + (w - sizes[i] - 8) * spot(L, sorted[i].date)
+        }
+        var xs: [CGFloat] = want
+        for i in xs.indices where i > 0 {
+            xs[i] = max(xs[i], xs[i - 1] + (sizes[i] + sizes[i - 1]) / 2 + 3)
+        }
+        if let last = xs.indices.last {
+            xs[last] = min(xs[last], w - sizes[last] / 2)
+            var i = last - 1
+            while i >= 0 {
+                xs[i] = min(xs[i], xs[i + 1] - (sizes[i] + sizes[i + 1]) / 2 - 3)
+                i -= 1
+            }
+        }
+        var out: [MacBKPlaced] = []
+        var lastLabel: CGFloat = -1000
+        for i in sorted.indices {
+            let room: Bool = xs[i] - lastLabel > 48
+            if room { lastLabel = xs[i] }
+            out.append(MacBKPlaced(id: sorted[i].id, x: xs[i], size: sizes[i], label: room))
+        }
+        return out
+    }
+
+    private func bubble(_ L: Ledger, _ B: MacBlend, _ d: Dot, size: CGFloat, label: Bool) -> some View {
+        let m = L.money
+        let on: Bool = current(B) == d.sel
+        let state: String = d.paid ? "paid" : "to pay"
+        return Button { pick(d.sel) } label: {
+            ZStack {
+                Circle().fill(RadialGradient(colors: [d.hue.top, d.hue.bottom], center: UnitPoint(x: 0.4, y: 0.32),
+                                             startRadius: 0, endRadius: size * 0.7))
+                Circle().fill(RadialGradient(colors: [Color.white.opacity(0.95), Color.white.opacity(0)],
+                                             center: UnitPoint(x: 0.34, y: 0.26), startRadius: 0, endRadius: size * 0.3))
+                Text(d.emoji).font(.system(size: size * 0.48))
+            }
+            .frame(width: size, height: size)
+            .saturation(d.paid ? 0.6 : 1)
+            .opacity(d.paid ? 0.45 : 1)
+            .overlay(alignment: .topTrailing) {
+                if d.paid { MacBKTick(size: 18).offset(x: 5, y: -5) }
+            }
+            .overlay {
+                if on { Circle().strokeBorder(MacBKInk.ring, lineWidth: 2.5).padding(-4) }
+            }
+            .shadow(color: Color.black.opacity(0.35), radius: 9, y: 8)
+            .overlay(alignment: .bottom) {
+                if label {
+                    Text(MacBlend.day(d.date)).font(.geist(11.5, .medium))
+                        .foregroundStyle(d.paid ? Tok.sub : Tok.text)
+                        .fixedSize()
+                        .offset(y: 26)
+                }
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle(scale: 0.94))
+        .help("\(d.name), \(m.f(d.amount)), \(state) · \(MacBlend.day(d.date))")
+        .contextMenu {
+            Button("Show it") { pick(d.sel) }
+            if case .bill(let id) = d.sel {
+                Button("Edit bill") { router.open(.item(.bill, who: nil, id: id)) }
+            }
+            Button("All bills") { router.go(.bills) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(d.name), \(m.f(d.amount)), \(d.paid ? "paid" : "due") \(DateKit.dateLabel(d.date))")
+        .accessibilityHint("Shows it on the right, with hold to pay")
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 
     // MARK: Bills checklist
 
-    @ViewBuilder
     private func checklist(_ L: Ledger, _ B: MacBlend) -> some View {
-        if B.items.isEmpty {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("No bills yet.").font(.geist(14)).foregroundStyle(Tok.sub)
-                GlowButton("Add a bill", compact: true, height: 44, fontSize: 14, hPad: 18) {
-                    router.open(.item(.bill, who: nil, id: nil))
-                }
-                .padding(.top, 12)
-            }
-            .glassCard(padding: 23)
-        } else {
-            VStack(spacing: 0) {
-                ForEach(Array(B.items.enumerated()), id: \.element.id) { i, item in
-                    switch item {
-                    case .bill(let b): billRow(L, B, b, first: i == 0)
-                    case .debt(let d): debtRow(L, B, d, first: i == 0)
-                    }
+        VStack(spacing: 0) {
+            ForEach(Array(B.items.enumerated()), id: \.element.id) { i, item in
+                switch item {
+                case .bill(let b): billRow(L, B, b, first: i == 0)
+                case .debt(let d): debtRow(L, B, d, first: i == 0)
                 }
             }
-            .glassCard(vertical: 3, horizontal: 17)
         }
+        .overlay(alignment: .top) { MacBudRule() }
     }
 
     private func billWhen(_ L: Ledger, _ b: MacBudBill) -> String {
@@ -463,228 +1045,6 @@ struct MacBudgetPage: View {
         .overlay(alignment: .top) { if !first { MacBudRule() } }
     }
 
-    // MARK: Jars
-
-    private func looking(_ B: MacBlend) -> Bool {
-        let many = B.jars.count > MacBudgetPage.manyAt
-        let typed = !jarSearch.trimmingCharacters(in: .whitespaces).isEmpty
-        return many && (typed || jarFilter != .all)
-    }
-
-    private func shownJars(_ B: MacBlend) -> [MacBlendJar] {
-        looking(B) ? B.jars.filter { jarKeep($0) } : B.jars
-    }
-
-    private func isOver(_ r: BudgetRow) -> Bool { r.left < 0 }
-    private func isNear(_ r: BudgetRow) -> Bool { r.left >= 0 && r.ratio > 0.85 }
-
-    private func jarKeep(_ j: MacBlendJar) -> Bool {
-        let q = jarSearch.trimmingCharacters(in: .whitespaces)
-        if !q.isEmpty && !j.name.localizedCaseInsensitiveContains(q) { return false }
-        switch jarFilter {
-        case .all: return true
-        case .over: return j.cats.contains { isOver($0) }
-        case .near: return j.cats.contains { isNear($0) }
-        }
-    }
-
-    private func jarCount(_ f: MacBudFilter, _ B: MacBlend) -> Int {
-        switch f {
-        case .all: return B.jars.count
-        case .over: return B.jars.filter { j in j.cats.contains { isOver($0) } }.count
-        case .near: return B.jars.filter { j in j.cats.contains { isNear($0) } }.count
-        }
-    }
-
-    /// The weekly jar first, then one jar per budget item, the Subscriptions jar, pocket money.
-    @ViewBuilder
-    private func jarList(_ L: Ledger, _ B: MacBlend) -> some View {
-        if B.jars.isEmpty && B.subsRow == nil {
-            EmptyState(icon: "🏷️", title: "No categories yet",
-                       text: "Add what you spend on, like groceries or rent, and give each a monthly limit.",
-                       action: (label: "New category", run: { router.open(.category) }))
-                .glassCard(padding: 23)
-        } else {
-            let many = B.jars.count > MacBudgetPage.manyAt
-            let look = looking(B)
-            let shown: [MacBlendJar] = shownJars(B)
-            let items: [MacBlendJar] = shown.filter { !$0.personal }
-            let pocket: [MacBlendJar] = shown.filter { $0.personal }
-            VStack(spacing: 12) {
-                if many { jarFinder(B) }
-                if !look, let w = B.weekly { jarRow(L, B, w) }
-                ForEach(items) { j in jarRow(L, B, j) }
-                if !look, let r = B.subsRow { subsJarRow(L, B, r) }
-                ForEach(pocket) { j in jarRow(L, B, j) }
-                if shown.isEmpty {
-                    Text("No jars match.").font(.geist(14)).foregroundStyle(Tok.sub)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 6)
-                }
-            }
-            .padding(.bottom, 12)
-        }
-    }
-
-    private func jarFinder(_ B: MacBlend) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SearchField(text: $jarSearch, prompt: "Search \(B.jars.count) jars")
-                .accessibilityLabel("Search jars")
-            FlowRow(spacing: 6) {
-                ForEach(MacBudFilter.allCases, id: \.self) { f in
-                    Chip("\(f.rawValue) · \(jarCount(f, B))", on: jarFilter == f, height: 34, fontSize: 13, hPad: 12) {
-                        withAnimation(Motion.pick(reduce, Motion.quick)) { jarFilter = f }
-                    }
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Show jars")
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// "AED 1,240 spent of 2,800 · about AED 82 a day"
-    private func jarSub(_ m: Money, _ g: MacBudGauge, weekly: Bool) -> String {
-        if g.limit <= 0 && g.spent <= 0 { return "No limit yet · Edit limit to give it one" }
-        let lead: String = m.f(g.spent) + " spent of " + m.num(g.limit) + (weekly ? " this week" : "")
-        if g.pace == .over { return lead + " · move money in to cover it" }
-        return lead + " · about " + m.f(g.perDay) + " a day"
-    }
-
-    /// A jar: the jar, name and pace word; what's left (26pt) with "left"; the bar with today's
-    /// line; what's spent.
-    private func jarRow(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar) -> some View {
-        let m = L.money
-        let g = B.gauge(j)
-        let p = g.pace
-        let weekly = j.weekly
-        let s: MacBlendSel = weekly ? .week : .jar(j.id)
-        let over = p == .over
-        let conflict = j.cats.contains { conflicted($0.id) }
-        let big: String = over ? m.f(g.spent - g.limit) : m.f(g.left)
-        let word: String = (over ? "over" : "left") + (weekly ? " this week" : "")
-        let sub: String = conflict ? "● Two edits, pick one" : jarSub(m, g, weekly: weekly)
-        let aria: String = j.name + ", " + big + " " + word + " of " + m.f(g.limit) + ", " + p.word
-        let on = current(B) == s
-        return MacBudCardButton(on: on, action: { pick(s) }) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    MacBlendJarView(level: g.level, tone: p.tone, edgeHot: over, width: 28, height: 36, top: 9, bottom: 12)
-                    Text(j.name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    MacBudPacePill(pace: p)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(big).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
-                        .foregroundStyle(over ? Tok.hot : Tok.text)
-                        .contentTransition(.numericText())
-                    Text(word).font(.geist(14, .medium)).foregroundStyle(Tok.sub)
-                }
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.top, 8)
-                MacBudBar(ratio: g.ratio, mark: g.frac, tone: p.tone).padding(.top, 10)
-                Text(sub).font(.geist(12)).foregroundStyle(conflict ? Tok.hot : Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-            }
-            .padding(.top, 15).padding(.horizontal, 17).padding(.bottom, 13)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(aria + (conflict ? ", two edits to a limit, pick one" : ""))
-        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-        .contextMenu { jarMenu(j) }
-    }
-
-    @ViewBuilder
-    private func jarMenu(_ j: MacBlendJar) -> some View {
-        Button("Edit limit") {
-            pick(j.weekly ? .week : .jar(j.id))
-            withAnimation(Motion.pick(reduce, Motion.quick)) {
-                editing = true
-                cat = j.cats.count == 1 ? j.cats[0].id : nil
-            }
-        }
-        if j.cats.count == 1 {
-            Button("Open in a panel") { router.open(.budget(j.cats[0].id)) }
-        }
-        Button("Show its entries") { showEntries(j) }
-    }
-
-    private func showEntries(_ j: MacBlendJar) {
-        MacActivityState.shared.reset()
-        if j.cats.count == 1 { MacActivityState.shared.cat = j.cats[0].id }
-        router.go(.activity)
-    }
-
-    /// The Subscriptions jar: drawn with the Subscriptions page's slices; it opens that page
-    /// (where a jar that holds less than the subscriptions take is funded).
-    private func subsJarRow(_ L: Ledger, _ B: MacBlend, _ r: BudgetRow) -> some View {
-        let m = L.money
-        let sj = subsJar(L)
-        let g = MacBudGauge(limit: sj.limit, spent: B.subsSpent, frac: B.monthFrac, daysLeft: B.monthDaysLeft)
-        let p = g.pace
-        let over = p == .over
-        let big: String = over ? m.f(g.spent - g.limit) : m.f(g.left)
-        let word: String = over ? "over" : "left"
-        let conflict = conflicted(r.id)
-        let lead: String = m.f(g.spent) + " spent of " + m.num(g.limit)
-        let short: String = "Holds \(m.num(sj.limit)) of the \(m.f(sj.need)) a month your subscriptions take · open to fund it"
-        let normal: String = sj.short >= 1 ? short : lead + " · every subscription pays from here"
-        let sub: String = conflict ? "● Two edits, pick one" : normal
-        return MacBudCardButton(on: false, action: { router.go(.subs) }) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 10) {
-                    MacBlendJarView(level: g.level, tone: p.tone, edgeHot: over, width: 28, height: 36, top: 9, bottom: 12)
-                    Text(r.name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    MacBudPacePill(pace: p)
-                }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(big).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
-                        .foregroundStyle(over ? Tok.hot : Tok.text)
-                        .contentTransition(.numericText())
-                    Text(word).font(.geist(14, .medium)).foregroundStyle(Tok.sub)
-                }
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .padding(.top, 8)
-                MacSubJar(large: false)
-                    .padding(.top, 10)
-                Text(sub).font(.geist(12)).foregroundStyle(conflict ? Tok.hot : Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-            }
-            .padding(.top, 15).padding(.horizontal, 17).padding(.bottom, 13)
-        }
-        .help("Open Subscriptions")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(macSubsJarLabel(r.name, big, word, m.f(g.limit), p.word))
-        .accessibilityHint("Opens Subscriptions")
-        .accessibilityAddTraits(.isButton)
-        .contextMenu {
-            Button("Open Subscriptions") { router.go(.subs) }
-            Button("Edit limit") { router.open(.budget(r.id)) }
-            Button("Show its entries") {
-                MacActivityState.shared.reset()
-                MacActivityState.shared.cat = r.id
-                router.go(.activity)
-            }
-        }
-    }
-
-    /// "The white line on each bar is where spending would be by today, Dec 12."
-    private func legend(_ L: Ledger) -> some View {
-        let line: String = scheme == .light ? "The dark line" : "The white line"
-        return HStack(alignment: .center, spacing: 8) {
-            RoundedRectangle(cornerRadius: 2, style: .circular).fill(Tok.text)
-                .frame(width: 3, height: 14)
-                .accessibilityHidden(true)
-            Text(line + " on each bar is where spending would be by today, " + MacBlend.day(L.todayIso) + ".")
-                .font(.geist(12)).foregroundStyle(Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.top, 2).padding(.horizontal, 6).padding(.bottom, 4)
-    }
-
     // MARK: Two edits to one limit
 
     @ViewBuilder private func conflicts(_ L: Ledger) -> some View {
@@ -709,23 +1069,33 @@ struct MacBudgetPage: View {
     }
 
     private func keep(_ c: LimitConflict, _ mine: Bool) {
-        withAnimation(Motion.pick(reduce, Motion.spring)) {
+        MacMotion.run(reduce, Motion.spring) {
             kept.removeAll { $0.id == c.cat }
             kept.append(MacBudKept(conflict: c, mine: mine))
             store.resolveLimit(c, keepMine: mine)
         }
     }
 
-    // MARK: Details
+    // MARK: The right column
 
-    @ViewBuilder private func details(_ L: Ledger, _ B: MacBlend) -> some View {
+    @ViewBuilder
+    private func sideColumn(_ L: Ledger, _ B: MacBlend, narrow: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            conflicts(L)
+            VStack(alignment: .leading, spacing: 14) { details(L, B, narrow: narrow) }
+                .id(current(B))
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder private func details(_ L: Ledger, _ B: MacBlend, narrow: Bool) -> some View {
         switch current(B) {
         case .month:
             monthDetails(L, B)
         case .week:
-            if let w = B.weekly { jarDetails(L, B, w) } else { monthDetails(L, B) }
+            if let w = B.weekly { jarDetails(L, B, w, narrow: narrow) } else { monthDetails(L, B) }
         case .jar(let id):
-            if let j = B.jars.first(where: { $0.id == id }) { jarDetails(L, B, j) } else { monthDetails(L, B) }
+            if let j = B.jars.first(where: { $0.id == id }) { jarDetails(L, B, j, narrow: narrow) } else { monthDetails(L, B) }
         case .bill(let id):
             if let b = B.bills.first(where: { $0.id == id }) { billDetails(L, B, b) } else { monthDetails(L, B) }
         case .debt:
@@ -733,9 +1103,266 @@ struct MacBudgetPage: View {
         }
     }
 
+    // MARK: A jar
+
+    @ViewBuilder private func jarDetails(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar, narrow: Bool) -> some View {
+        let weekly = j.weekly
+        pickedCard(L, B, j, narrow: narrow).rise(0)
+        moveCard(L, B, j).rise(1)
+        recentCard(L, j).rise(2)
+        GlowButton(editing && weekly ? "Hide categories" : (j.personal ? "Edit limit" : "Edit jar"), full: true, height: 42, fontSize: 15) {
+            if weekly {
+                MacMotion.run(reduce, Motion.quick) { editing.toggle() }
+            } else {
+                editJar(j)
+            }
+        }
+        .help(weekly ? "The categories in the weekly jar, each with its limit" : "Limit, move money in, rename, where it goes, delete")
+        if weekly {
+            if editing {
+                catsCard(L, title: "In the weekly jar", rows: j.cats)
+                    .macTransition(.opacity)
+            }
+            weeksCard(L, B).rise(3)
+            modeCard(B).rise(4)
+            howCard(L, B).rise(5)
+        }
+    }
+
+    /// The board's pace words: Going fast (warm), Over (warm), Room to spare, On track.
+    private func paceWord(_ p: MacBudPace) -> (text: String, kind: MacBKPill.Kind) {
+        switch p {
+        case .over: return (text: "Over", kind: .warn)
+        case .fast: return (text: "Going fast", kind: .warn)
+        case .room: return (text: "Room to spare", kind: .ok)
+        case .track: return (text: "On track", kind: .ok)
+        }
+    }
+
+    /// The picked jar: its name and pace, the big jar with today's line dashed across it, what's
+    /// left (46pt) and "left of 900 · 12 a day", and what that means.
+    private func pickedCard(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar, narrow: Bool) -> some View {
+        let m = L.money
+        let g = B.gauge(j)
+        let over: Bool = g.pace == .over
+        let word = paceWord(g.pace)
+        let big: String = over ? m.num(g.spent - g.limit) : m.num(g.left)
+        let week: String = j.weekly ? " this week" : ""
+        let sub: String = over ? "over its \(m.num(g.limit))\(week)" : "left of \(m.num(g.limit))\(week) · \(m.num(g.perDay)) a day"
+        let emoji: String = j.weekly ? "🗓️" : Catalog.emoji(j.id)
+        let aria: String = "\(j.name), \(over ? m.f(g.spent - g.limit) + " over its limit of " + m.f(g.limit) : m.f(g.left) + " left of " + m.f(g.limit))\(week), about \(m.f(g.perDay)) a day. \(word.text)."
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(j.name).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                MacBKPill(text: word.text, kind: word.kind)
+            }
+            MacBKGlassJar(level: g.level, hue: MacBKHue.of(j.id), emoji: emoji, over: over, line: 1 - g.frac)
+                .frame(width: narrow ? 116 : 138, height: narrow ? 134 : 160)
+                .padding(.top, 16).padding(.bottom, 14)
+            Text(big).font(.geist(46, .semibold)).tracking(em: -0.04, size: 46).monospacedDigit()
+                .foregroundStyle(over ? Tok.hot : Tok.text)
+                .lineLimit(1).minimumScaleFactor(0.6)
+                .contentTransition(.numericText())
+            Text(sub).font(.geist(13)).foregroundStyle(Tok.sub)
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .padding(.top, 7)
+            Text(say(L, B, j, g) + " The dashed line is where it should be by today, " + MacBlend.day(L.todayIso) + ".")
+                .font(.geist(12)).foregroundStyle(Tok.sub)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+                .contentTransition(.opacity)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity)
+        .background { GlassCardBackground(radius: 24) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(aria)
+    }
+
+    /// "MOVE 100 IN FROM" ("COVER IT" when over): a tile per jar with room (and the bill buffer
+    /// when it has 100 to give), then "or drag one jar onto another" or what just moved.
+    private func moveCard(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar) -> some View {
+        let m = L.money
+        let step = MacBlend.step
+        let over = B.gauge(j).pace == .over
+        let from: [MacBlendJar] = donors(B, for: j)
+        let buffer = B.buffer >= step
+        let capText: String = (over ? "Cover it · " : "Move ") + m.num(step) + " in from"
+        let fallback: String = from.isEmpty && !buffer ? "No jar has room to spare right now. Or drag one jar onto another." : "or drag one jar onto another"
+        let note: String = target(j) == nil ? "Add a category to this jar first." : (moveNote ?? fallback)
+        let cols: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+        return VStack(alignment: .leading, spacing: 0) {
+            Cap(capText)
+            if !from.isEmpty || buffer {
+                LazyVGrid(columns: cols, spacing: 8) {
+                    ForEach(from) { o in
+                        moveTile(Catalog.emoji(o.id), o.name, say: "Move \(m.f(step)) from \(o.name)") { moveIn(L, B, from: o, to: j) }
+                    }
+                    if buffer {
+                        moveTile("🧾", "Bill buffer", say: "Move \(m.f(step)) from the bill buffer") { moveFromBuffer(L, to: j) }
+                    }
+                }
+                .padding(.top, 10)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(capText)
+            }
+            Text(note).font(.geist(12)).foregroundStyle(Tok.sub)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 10)
+                .contentTransition(.opacity)
+                .accessibilityAddTraits(.updatesFrequently)
+        }
+        .padding(.vertical, 16).padding(.horizontal, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { GlassCardBackground(radius: 24) }
+    }
+
+    /// ".mv button": 64 tall, the emoji over the name.
+    private func moveTile(_ emoji: String, _ name: String, say: String, _ action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return Button(action: action) {
+            VStack(spacing: 5) {
+                Text(emoji).font(.system(size: 21)).accessibilityHidden(true)
+                Text(name).font(.geist(12.5, .semibold)).foregroundStyle(Tok.text)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: 64)
+            .background(shape.fill(MacBKInk.faint))
+            .overlay(shape.strokeBorder(MacBKInk.line, lineWidth: 1))
+            .contentShape(shape)
+        }
+        .buttonStyle(PressStyle(scale: 0.95))
+        .macHover(radius: 18, inset: 0)
+        .help(say)
+        .accessibilityLabel(say)
+    }
+
+    /// The jar's last three entries this month (click one to edit it), and See all spending.
+    private func recentCard(_ L: Ledger, _ j: MacBlendJar) -> some View {
+        let ids = Set(j.cats.map(\.id))
+        let mine: [Tx] = L.jarExpenses.filter { ids.contains($0.cat) }.sorted(by: MacBudgetPage.newer)
+        let list: [Tx] = Array(mine.prefix(3))
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(list.enumerated()), id: \.element.id) { i, t in
+                let who: String = t.who == .joint ? "Joint" : L.name(t.who)
+                entryFact(L, t, sub: MacBlend.day(t.date) + " · " + who, first: i == 0)
+            }
+            if list.isEmpty {
+                Text("Nothing spent here yet this month.").font(.geist(13)).foregroundStyle(Tok.sub)
+                    .padding(.vertical, 12)
+            }
+            Button { showEntries(j) } label: {
+                Text("See all spending").font(.geist(13, .medium)).foregroundStyle(Tok.cap)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.press)
+            .overlay(alignment: .top) { MacBudRule() }
+            .help("Every entry in \(j.name), in Activity")
+            .accessibilityHint("Opens Activity")
+        }
+        .padding(.vertical, 6).padding(.horizontal, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { GlassCardBackground(radius: 24) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Recent in \(j.name)")
+    }
+
+    /// What the jar's pace means, in a sentence.
+    private func say(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar, _ g: MacBudGauge) -> String {
+        let m = L.money
+        if g.limit <= 0 && g.spent <= 0 {
+            return "Give \(j.name) a limit with Edit jar."
+        }
+        let diff = (g.spent - g.line).rounded()
+        var s: String
+        switch g.pace {
+        case .over:
+            let by = m.f(g.spent - g.limit)
+            if j.weekly {
+                s = "\(by) over this week. "
+                s += B.mode == .spread ? "It evens out over the weeks left." : "Next week starts that much lower."
+            } else {
+                s = "Moving \(m.f(MacBlend.step)) in from a jar with room covers it; the month total stays the same."
+            }
+        case .fast:
+            s = "\(m.f(diff)) past today's line."
+        case .room:
+            s = "\(m.f(-diff)) under today's line, so there's room."
+        case .track:
+            s = "Close to today's line."
+        }
+        if j.weekly {
+            if B.now + 1 < B.weeks.count {
+                s += " Refills Monday with \(m.f(B.weeks[B.now + 1].allot))."
+            } else {
+                s += " Last week of \(L.monthName)."
+            }
+        }
+        return s
+    }
+
+    /// The category the money goes into: the jar's biggest.
+    private func target(_ j: MacBlendJar) -> String? {
+        j.cats.max(by: { $0.limit < $1.limit })?.id
+    }
+
+    /// Other jars with room to spare: after the move at least half of what their remaining days
+    /// need stays; roomiest first, at most three. Not pocket money, not the Subscriptions jar,
+    /// not one of this jar's categories, and the category needs 100 of limit to give.
+    private func donors(_ B: MacBlend, for j: MacBlendJar) -> [MacBlendJar] {
+        let rest = 1 - B.monthFrac
+        let step = MacBlend.step
+        let ok: [MacBlendJar] = B.jars.filter { (o: MacBlendJar) -> Bool in
+            guard o.id != j.id, !o.personal, o.id != MacBlend.subsId else { return false }
+            guard !j.cats.contains(where: { $0.id == o.id }) else { return false }
+            guard o.cats.contains(where: { $0.limit >= step }) else { return false }
+            return o.left - step >= o.avail * rest * 0.5
+        }
+        let sorted: [MacBlendJar] = ok.sorted { (a: MacBlendJar, b: MacBlendJar) -> Bool in
+            (a.left - a.avail * rest) > (b.left - b.avail * rest)
+        }
+        return Array(sorted.prefix(3))
+    }
+
+    private func moveIn(_ L: Ledger, _ B: MacBlend, from o: MacBlendJar, to j: MacBlendJar) {
+        let step = MacBlend.step
+        guard let t = target(j) else { return }
+        let givers: [BudgetRow] = o.cats.filter { $0.limit >= step && $0.id != t }
+        guard let f = givers.max(by: { $0.left < $1.left })?.id else {
+            MacMotion.run(reduce, Motion.quick) { moveNote = "\(o.name) has nothing else to give." }
+            return
+        }
+        store.moveBudget(from: f, to: t, amount: step)
+        let note: String = "Moved \(L.money.f(step)) from \(o.name) to \(j.name). The month total stays \(L.money.f(B.allAvail))."
+        MacMotion.run(reduce, Motion.quick) { moveNote = note }
+    }
+
+    private func moveFromBuffer(_ L: Ledger, to j: MacBlendJar) {
+        let step = MacBlend.step
+        guard let t = target(j) else { return }
+        store.setBudget(t, (L.household.budgets[t] ?? 0) + step)
+        let note: String = "Moved \(L.money.f(step)) from the bill buffer into \(j.name)."
+        MacMotion.run(reduce, Motion.quick) { moveNote = note }
+    }
+
+    nonisolated static func newer(_ a: Tx, _ b: Tx) -> Bool {
+        if a.date != b.date { return a.date > b.date }
+        return (a.createdAt ?? .distantPast) > (b.createdAt ?? .distantPast)
+    }
+
+
+    // MARK: Pieces
+
     private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 0) { content() }
-            .glassCard(padding: 23)
+            .glassCard(padding: 18, radius: 24)
     }
 
     private func listCard<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
@@ -743,7 +1370,7 @@ struct MacBudgetPage: View {
             Cap(title).padding(.top, 4).padding(.bottom, 6)
             content()
         }
-        .glassCard(vertical: 13, horizontal: 19)
+        .glassCard(vertical: 12, horizontal: 18, radius: 24)
     }
 
     private func bigFigure(_ text: String, color: Color = Tok.text) -> some View {
@@ -803,218 +1430,6 @@ struct MacBudgetPage: View {
             }
     }
 
-    // MARK: A jar
-
-    @ViewBuilder private func jarDetails(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar) -> some View {
-        let weekly = j.weekly
-        jarCard(L, B, j).rise(0)
-        if weekly {
-            weeksCard(L, B).rise(1)
-            modeCard(B).rise(2)
-        }
-        moveCard(L, B, j).rise(weekly ? 3 : 1)
-        recentCard(L, j).rise(weekly ? 4 : 2)
-        FlowRow(spacing: 8) {
-            pill(editing ? "Hide limit" : "Edit limit") {
-                withAnimation(Motion.pick(reduce, Motion.quick)) {
-                    editing.toggle()
-                    cat = (editing && j.cats.count == 1) ? j.cats[0].id : nil
-                }
-            }
-            .help("Limit, move money in, rename, where it goes, delete")
-            pill("See all spending") { showEntries(j) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        if editing {
-            if j.cats.count > 1 {
-                catsCard(L, title: weekly ? "In the weekly jar" : "In this jar", rows: j.cats)
-                    .id("blend-edit")
-                    .transition(.opacity)
-            }
-            limitCard(L)
-        }
-        if weekly { howCard(L, B).rise(5) }
-    }
-
-    /// The big jar beside "Left in the jar" and the pace word over what's left; the 12pt bar with
-    /// today's line; "Spent …" and "Today's line … · limit …"; what that means.
-    private func jarCard(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar) -> some View {
-        let m = L.money
-        let g = B.gauge(j)
-        let p = g.pace
-        let over = p == .over
-        let weekly = j.weekly
-        let bigCap: String = over ? "Over by" : (weekly ? "Left this week" : "Left in the jar")
-        let bigNum: String = over ? m.f(g.spent - g.limit) : m.f(g.left)
-        let limL: String = "Today’s line " + m.f(g.line) + (weekly ? " · this week " : " · limit ") + m.num(g.limit)
-        let aria: String = m.f(g.spent) + " spent of " + m.f(g.limit) + ", today’s line at " + m.f(g.line)
-        return card {
-            HStack(alignment: .center, spacing: 16) {
-                MacBlendJarView(level: g.level, tone: p.tone, edgeHot: over, width: 70, height: 90, top: 16, bottom: 22)
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .center, spacing: 10) {
-                        Text(bigCap).font(.geist(13)).foregroundStyle(Tok.sub2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        MacBudPacePill(pace: p)
-                    }
-                    bigFigure(bigNum, color: over ? Tok.hot : Tok.text)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-            }
-            MacBudBar(ratio: g.ratio, mark: g.frac, tone: p.tone, big: true)
-                .padding(.top, 14)
-                .accessibilityLabel(aria)
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Spent " + m.f(g.spent))
-                Spacer(minLength: 8)
-                Text(limL)
-            }
-            .font(.geist(12)).foregroundStyle(Tok.sub)
-            .lineLimit(1).minimumScaleFactor(0.75)
-            .padding(.top, 8)
-            Text(say(L, B, j, g)).font(.geist(15)).foregroundStyle(Tok.text)
-                .lineSpacing(2.25)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 14)
-                .contentTransition(.opacity)
-        }
-    }
-
-    /// What the jar's pace means, in a sentence.
-    private func say(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar, _ g: MacBudGauge) -> String {
-        let m = L.money
-        if g.limit <= 0 && g.spent <= 0 {
-            return "Give \(j.name) a limit with Edit limit, and the bar shows where spending should be each day."
-        }
-        let diff = (g.spent - g.line).rounded()
-        var s: String
-        switch g.pace {
-        case .over:
-            let by = m.f(g.spent - g.limit)
-            if j.weekly {
-                s = "\(j.name) is \(by) over this week’s \(m.f(g.limit)). "
-                s += B.mode == .spread ? "It evens out over the weeks left, so the month still balances."
-                                       : "Next week starts that much lower, so the month still balances."
-            } else {
-                s = "\(j.name) is \(by) over its \(m.f(g.limit)). Moving \(m.f(MacBlend.step)) in from a jar with room covers it, and the month total stays the same."
-            }
-        case .fast:
-            s = "You are \(m.f(diff)) past today’s line. About \(m.f(g.perDay)) a day from here keeps \(j.name) inside \(m.f(g.limit))."
-        case .room:
-            s = "\(m.f(-diff)) under today’s line, so there is room. Up to \(m.f(g.perDay)) a day is fine."
-        case .track:
-            s = "Close to today’s line. About \(m.f(g.perDay)) a day keeps it there."
-        }
-        if j.weekly {
-            if B.now + 1 < B.weeks.count {
-                s += " Refills Monday with \(m.f(B.weeks[B.now + 1].allot))."
-            } else {
-                s += " Last week of \(L.monthName)."
-            }
-        }
-        return s
-    }
-
-    /// The category the money goes into: the one picked under Edit limit, else the jar's biggest.
-    private func target(_ j: MacBlendJar) -> String? {
-        if let c = j.cats.first(where: { $0.id == cat }) { return c.id }
-        return j.cats.max(by: { $0.limit < $1.limit })?.id
-    }
-
-    /// Other jars with room to spare: after the move at least half of what their remaining days
-    /// need stays; roomiest first, at most three. Not pocket money, not the Subscriptions jar,
-    /// not one of this jar's categories, and the category needs 100 of limit to give.
-    private func donors(_ B: MacBlend, for j: MacBlendJar) -> [MacBlendJar] {
-        let rest = 1 - B.monthFrac
-        let step = MacBlend.step
-        let ok: [MacBlendJar] = B.jars.filter { (o: MacBlendJar) -> Bool in
-            guard o.id != j.id, !o.personal, o.id != MacBlend.subsId else { return false }
-            guard !j.cats.contains(where: { $0.id == o.id }) else { return false }
-            guard o.cats.contains(where: { $0.limit >= step }) else { return false }
-            return o.left - step >= o.avail * rest * 0.5
-        }
-        let sorted: [MacBlendJar] = ok.sorted { (a: MacBlendJar, b: MacBlendJar) -> Bool in
-            (a.left - a.avail * rest) > (b.left - b.avail * rest)
-        }
-        return Array(sorted.prefix(3))
-    }
-
-    private func moveIn(_ L: Ledger, _ B: MacBlend, from o: MacBlendJar, to j: MacBlendJar) {
-        let step = MacBlend.step
-        guard let t = target(j) else { return }
-        let givers: [BudgetRow] = o.cats.filter { $0.limit >= step }
-        guard let f = givers.max(by: { $0.left < $1.left })?.id else { return }
-        store.moveBudget(from: f, to: t, amount: step)
-        let note: String = "Moved \(L.money.f(step)) from \(o.name) to \(j.name). The month total stays \(L.money.f(B.allAvail))."
-        withAnimation(Motion.pick(reduce, Motion.quick)) { moveNote = note }
-    }
-
-    private func moveFromBuffer(_ L: Ledger, to j: MacBlendJar) {
-        let step = MacBlend.step
-        guard let t = target(j) else { return }
-        store.setBudget(t, (L.household.budgets[t] ?? 0) + step)
-        let note: String = "Moved \(L.money.f(step)) from the bill buffer into \(j.name)."
-        withAnimation(Motion.pick(reduce, Motion.quick)) { moveNote = note }
-    }
-
-    /// "MOVE MONEY IN · AED 100 A TAP" ("COVER IT" when over): a chip per jar with room, and the
-    /// bill buffer when it has 100 to give. Any amount: Edit limit.
-    private func moveCard(_ L: Ledger, _ B: MacBlend, _ j: MacBlendJar) -> some View {
-        let m = L.money
-        let step = MacBlend.step
-        let over = B.gauge(j).pace == .over
-        let from: [MacBlendJar] = donors(B, for: j)
-        let buffer = B.buffer >= step
-        let fallback: String = from.isEmpty && !buffer ? "No jar has room to spare right now." : "Only jars with room to spare are offered."
-        let note: String = target(j) == nil ? "Add a category to this jar first." : (moveNote ?? fallback)
-        let capText: String = (over ? "Cover it" : "Move money in") + " · \(m.f(step)) a click"
-        return card {
-            Cap(capText)
-            if !from.isEmpty || buffer {
-                FlowRow(spacing: 8) {
-                    ForEach(from) { o in
-                        Chip("From \(o.name)", on: false, compact: true) { moveIn(L, B, from: o, to: j) }
-                            .help("Move \(m.f(step)) from \(o.name)")
-                            .accessibilityLabel("Move \(m.f(step)) from \(o.name)")
-                    }
-                    if buffer {
-                        Chip("From Bill buffer", on: false, compact: true) { moveFromBuffer(L, to: j) }
-                            .help("Move \(m.f(step)) from the bill buffer")
-                            .accessibilityLabel("Move \(m.f(step)) from the bill buffer")
-                    }
-                }
-                .padding(.top, 12)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(capText)
-            }
-            soft(note, top: 10)
-                .contentTransition(.opacity)
-        }
-    }
-
-    nonisolated static func newer(_ a: Tx, _ b: Tx) -> Bool {
-        if a.date != b.date { return a.date > b.date }
-        return (a.createdAt ?? .distantPast) > (b.createdAt ?? .distantPast)
-    }
-
-    /// "RECENT IN LULU": the jar's last three entries this month.
-    private func recentCard(_ L: Ledger, _ j: MacBlendJar) -> some View {
-        let ids = Set(j.cats.map(\.id))
-        let mine: [Tx] = L.jarExpenses.filter { ids.contains($0.cat) }.sorted(by: MacBudgetPage.newer)
-        let list: [Tx] = Array(mine.prefix(3))
-        return listCard("Recent in \(j.name)") {
-            ForEach(Array(list.enumerated()), id: \.element.id) { i, t in
-                let who: String = t.who == .joint ? "both" : L.name(t.who)
-                entryFact(L, t, sub: MacBlend.day(t.date) + " · " + who, first: i == 0)
-            }
-            if list.isEmpty {
-                Text("Nothing spent here yet this month.").font(.geist(14)).foregroundStyle(Tok.sub)
-                    .padding(.vertical, 10)
-            }
-        }
-    }
-
     // MARK: Weekly jar
 
     private func weeksCard(_ L: Ledger, _ B: MacBlend) -> some View {
@@ -1041,7 +1456,7 @@ struct MacBudgetPage: View {
             FlowRow(spacing: 8) {
                 ForEach([MacBlendMode.spread, .next], id: \.self) { md in
                     Chip(md == .spread ? "Spread over the month" : "Take it from next week", on: B.mode == md, compact: true) {
-                        withAnimation(Motion.pick(reduce, Motion.quick)) { modeRaw = md.rawValue }
+                        MacMotion.run(reduce, Motion.quick) { modeRaw = md.rawValue }
                     }
                 }
             }
@@ -1175,7 +1590,7 @@ struct MacBudgetPage: View {
                     FlowRow(spacing: 6) {
                         ForEach(MacBudFilter.allCases, id: \.self) { f in
                             Chip("\(f.rawValue) · \(count(f, L))", on: filter == f, height: 34, fontSize: 13, hPad: 12) {
-                                withAnimation(Motion.pick(reduce, Motion.quick)) { filter = f }
+                                MacMotion.run(reduce, Motion.quick) { filter = f }
                             }
                         }
                     }
@@ -1208,8 +1623,8 @@ struct MacBudgetPage: View {
         var sub: String = "\(m.f(r.spent)) of \(m.num(r.avail)) · " + state
         if abs(r.carry) >= 1 { sub += " · rolled \(r.carry > 0 ? "+" : "")\(m.num(r.carry))" }
         if conflict { sub = "● Two edits, pick one" }
-        return Button { pickCat(r.id) } label: {
-            ListRow(title: r.name, sub: sub, first: first, selected: cat == r.id) {
+        return Button { router.open(.budget(r.id)) } label: {
+            ListRow(title: r.name, sub: sub, first: first) {
                 IconTile(icon: Catalog.emoji(r.id))
             } trailing: {
                 Text(conflict ? "—" : m.num(r.limit)).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(1).fixedSize()
@@ -1217,7 +1632,8 @@ struct MacBudgetPage: View {
         }
         .buttonStyle(.press)
         .macHover(radius: 14, inset: 6)
-        .accessibilityHint("Shows its limit")
+        .help("Open its limit panel")
+        .accessibilityHint("Opens its limit in the side panel")
         .contextMenu {
             Button("Open in a panel") { router.open(.budget(r.id)) }
             Button("Show its entries") {
@@ -1229,18 +1645,6 @@ struct MacBudgetPage: View {
     }
 
     /// The picked category's limit card: limit ± 50, the 3-month average, move money in, rename,
-    /// Needs or Wants, where it goes, the latest entries, delete.
-    @ViewBuilder private func limitCard(_ L: Ledger) -> some View {
-        if let id = cat, L.rows.contains(where: { $0.id == id }) {
-            VStack(spacing: 0) {
-                MacLimitEditor(cat: id, ledger: L) { cat = nil; editing = false; sel = nil }
-                    .id(id + "#\(store.limitConflicts.count)")
-                    .glassCard(padding: 23)
-            }
-            .id("blend-limit")
-            .transition(AnyTransition.opacity.combined(with: .move(edge: .top)))
-        }
-    }
 
     // MARK: A bill
 
@@ -1479,7 +1883,6 @@ struct MacBudgetPage: View {
         savingsCard(L, B).rise(4)
         catsCard(L, title: "Every category · limits", rows: L.jarRows.filter { $0.group != .personal })
             .rise(5)
-        limitCard(L)
         HStack(spacing: 8) {
             pill("Reports") { router.go(.reports) }
         }
@@ -1563,8 +1966,8 @@ struct MacBudgetPage: View {
         let who: String = r.id == "allowA" ? L.household.nameA : L.household.nameB
         let state: String = r.left < 0 ? "\(m.f(-r.left)) over" : "\(m.f(r.left)) left"
         let sub: String = conflicted(r.id) ? "● Two edits, pick one" : state
-        return Button { pickCat(r.id) } label: {
-            ListRow(title: who, sub: sub, first: first, selected: cat == r.id) {
+        return Button { router.open(.budget(r.id)) } label: {
+            ListRow(title: who, sub: sub, first: first) {
                 MacBudLetterTile(name: who)
             } trailing: {
                 Text(m.num(r.limit)).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(1).fixedSize()
@@ -1572,7 +1975,8 @@ struct MacBudgetPage: View {
         }
         .buttonStyle(.press)
         .macHover(radius: 14, inset: 6)
-        .accessibilityHint("Shows the limit")
+        .help("Open the limit panel")
+        .accessibilityHint("Opens the limit in the side panel")
     }
 
     /// Where what's left goes at month end: Savings (the sweep), next month's jars (rollover) or
@@ -1642,7 +2046,7 @@ struct MacBudgetPage: View {
                 .accessibilityHint(hint)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 GlowButton("50/30/20", kind: .outline, compact: true) {
-                    withAnimation(Motion.pick(reduce, Motion.spring)) { showStyle = !shown }
+                    MacMotion.run(reduce, Motion.spring) { showStyle = !shown }
                 }
                 .help(shown ? "Hide the 50/30/20 check" : "Show the 50/30/20 check")
             }
@@ -1651,7 +2055,7 @@ struct MacBudgetPage: View {
             }
             if shown {
                 styleCheck(L).padding(.top, 18)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .macTransition(AnyTransition.opacity.combined(with: .move(edge: .top)))
             }
         }
     }
@@ -1692,12 +2096,4 @@ struct MacBudgetPage: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(b.name): \(L.money.f(b.amount)), \(pct)% of income. Guide \(guide)%")
     }
-}
-
-
-/// The Subscriptions jar row's VoiceOver label, built outside the view so the type checker
-/// sees plain Strings.
-private func macSubsJarLabel(_ name: String, _ big: String, _ word: String, _ limit: String, _ pace: String) -> String {
-    let head: String = name + " jar, " + big
-    return head + " " + word + " of " + limit + ", " + pace
 }

@@ -13,7 +13,8 @@ import SwiftUI
 //   slices (`MacSubJar`) and opens that page. It's never a donor for Move money in.
 // - Bills: this month's bills as a checklist (subscriptions pay from their jar, a loan's bill
 //   is in the one "Debt payments" line with the card minimums and the extra to debt).
-// - Bill buffer: income − bills & debt − pots − pocket money − the jars.
+// - Bill buffer: income − bills & debt − pots − pocket money − the jars − the rent jar's share
+//   each month (as the iPhone's Blend, so both show the same buffer and Payday's left over).
 //
 // The pace word (Bud6Duo's rule): today's line = limit × days gone (today included) ÷ days;
 // Over when spent > limit, else ratio = spent ÷ today's line: > 1.1 Spending fast, < 0.85 Room
@@ -197,6 +198,8 @@ struct MacBlend {
     let pocket: Double
     /// What the category jars hold (Subscriptions included, pocket money not).
     let jarLimit: Double
+    /// The rent jar's share each month (0 when it isn't set up): your own rent only.
+    let rent: Double
     let buffer: Double
     let weeks: [MacBlendWeek]
     let now: Int
@@ -383,7 +386,9 @@ struct MacBlend {
         self.savings = L.goalsMonthly
         self.pocket = pocket
         self.jarLimit = jarLimit
-        self.buffer = L.income - billsTotal - L.goalsMonthly - pocket - jarLimit
+        let rent: Double = RentJar.monthly(L.household)
+        self.rent = rent
+        self.buffer = L.income - billsTotal - L.goalsMonthly - pocket - jarLimit - rent
         self.weeks = p.weeks
         self.now = p.now
         self.base7 = MacBlend.r10(wkTotal * 7 / Double(days))
@@ -776,6 +781,8 @@ struct MacBlendJarView: View {
 struct MacBudCardButton<Content: View>: View {
     var on: Bool
     var action: () -> Void
+    /// The card's corners (the boards' 24 on the new Budget).
+    var radius: CGFloat = 34
     @ViewBuilder var content: Content
     @State private var hover = false
 
@@ -783,8 +790,8 @@ struct MacBudCardButton<Content: View>: View {
         Button(action: action) {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background { MacBlendCardBackground(on: on, hover: hover) }
-                .contentShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+                .background { MacBlendCardBackground(radius: radius, on: on, hover: hover) }
+                .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
         }
         .buttonStyle(.press)
         .onHover { h in hover = h }

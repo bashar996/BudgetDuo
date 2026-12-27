@@ -148,6 +148,10 @@ enum MacPanel: Identifiable, Equatable {
     case asset(String?)
     case settings
     case importStatement(acct: String?)
+    /// Budget › Rent jar's set-up: your rent cheque, how often, the next date, when the share goes in.
+    case rentSetup
+    /// Budget › Parents' rent's set-up: the bill, the first of its 12 cheques, the days, the category.
+    case parentsSetup
 
     var id: String {
         switch self {
@@ -164,6 +168,8 @@ enum MacPanel: Identifiable, Equatable {
         case .asset(let i): return "asset-\(i ?? "new")"
         case .settings: return "settings"
         case .importStatement(let a): return "import-\(a ?? "")"
+        case .rentSetup: return "rent-setup"
+        case .parentsSetup: return "parents-setup"
         }
     }
 }
@@ -329,6 +335,8 @@ struct MacPanelHost: View {
         case .asset(let i): AssetPanel(id: i)
         case .settings: SettingsPanel()
         case .importStatement(let a): ImportPanel(acct: a)
+        case .rentSetup: MacRentSetupPanel()
+        case .parentsSetup: MacParentsSetupPanel()
         }
     }
 }
