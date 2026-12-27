@@ -12,12 +12,16 @@ import Observation
 // (entry "bill-{id}-{yyyy-MM}"), weekly with its own entry "bill-{id}-{yyyy-MM-dd}". Undo
 // deletes the entry (with the Undo toast).
 //
-// The page: the Subscriptions jar on top ("AED 432 left of AED 560", one slice per charge this
-// budget month, click a slice to open it; "Fund it from …" while the jar is short), the next 30
-// days on one line, the yearly ones filling up, then the tiles (W / M / Y badge, next charge).
-// The details on the right: price and how often (Weekly / Monthly / Yearly), the next charge with
-// − / + for its price, Hold to mark paid, Pause / Resume, Stop after next / Keep it, Edit, Delete
-// and the last charges. A narrow window shows the list, then the details in its place.
+// The page (Round 29, board MacRenew): the next 30 days on one line (a coin per charge, bigger
+// when it costs more; click one to pick it), every subscription as a tile ("3 days" when it renews
+// within the week), then the Subscriptions jar ("AED 432 left of AED 560", one slice per charge
+// this budget month, click a slice to open it; "Fund it from …" while the jar is short), the
+// yearly ones filling up, and Add a subscription. On the right, the picked one (the next renewal
+// still to answer until you pick): its coin, price and when it renews; "Still using this?"
+// (Keep / Cancel in two steps / Ask me tomorrow, `MacRenewCheck`); what it comes to in a year;
+// then the next charge with − / + for its price, Hold to mark paid, Pause / Resume, Stop after
+// next / Keep it, Edit, Delete, how often (Weekly / Monthly / Yearly) and the last charges. The
+// toolbar has "🔁 1 renews soon" and + Subscription. The page scrolls below the first screen.
 
 // MARK: - Numbers
 
@@ -601,8 +605,6 @@ struct MacSubsPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     /// The subscription whose details show (nil: the first one).
     @State private var picked: String?
-    /// Narrow window: the details are open in place of the list.
-    @State private var open = false
     @State private var editing: MacSubEdit?
     @State private var deleting: Bill?
 
@@ -611,17 +613,18 @@ struct MacSubsPage: View {
     var body: some View {
         if let L = store.ledger() {
             let rows: [MacSubRow] = MacSubPlan.rows(L)
-            VStack(spacing: 0) {
-                header
-                GeometryReader { g in
-                    if g.size.width >= 860 {
-                        wideBody(L, rows, width: g.size.width)
-                    } else {
-                        narrowBody(L, rows)
+            let soon: [MacSubRow] = MacRenewPlan.soon(rows, L)
+            MacScreen(title: "Subscriptions", cap: "More", glow: .renewal, minHeight: 600, fill: false) {
+                toolbarItems(soon)
+            } content: {
+                MKScreenReader { size, narrow in
+                    let short: Bool = size.height > 0 && size.height < 700
+                    MacColumns([.flex(1, min: 420), .fixed(narrow ? 286 : 348)], spacing: narrow ? 12 : MacScreenMetrics.gap) {
+                        listColumn(L, rows, height: size.height, narrow: narrow)
+                        sideColumn(L, rows, narrow: narrow, short: short)
                     }
                 }
             }
-            .foregroundStyle(Tok.text)
             .sheet(item: $editing) { e in
                 MacSubEditor(editing: e.bill)
                     .environment(store)
@@ -639,137 +642,187 @@ struct MacSubsPage: View {
         }
     }
 
-    /// "MORE" over "Subscriptions", the 📅 Bills pill and Add a subscription.
-    private var header: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            PageTitle(cap: "More", title: "Subscriptions")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            MacSubPill(text: "📅 Bills", label: "Bills", help: "Open the bill calendar") { router.go(.bills) }
-            GlowButton("Add a subscription", icon: "plus", kind: .primary, compact: true) { editing = MacSubEdit(bill: nil) }
-                .help("Add a subscription")
+    /// In the toolbar: "🔁 1 renews soon" (picks it) and + Subscription.
+    private func toolbarItems(_ soon: [MacSubRow]) -> some View {
+        HStack(spacing: 10) {
+            if let first = soon.first {
+                let text: String = "🔁 \(soon.count) " + (soon.count == 1 ? "renews soon" : "renew soon")
+                Button { pick(first.id) } label: {
+                    Text(text).font(.geist(13, .semibold)).foregroundStyle(Color(hex: 0x2A1206))
+                        .lineLimit(1)
+                        .padding(.horizontal, 12).frame(height: 30)
+                        .background(Capsule().fill(LinearGradient(colors: [Color(hex: 0xFFE2A6), Color(hex: 0xF5A76B)],
+                                                                  startPoint: .leading, endPoint: .trailing)))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressStyle(scale: 0.96))
+                .help("Show " + first.bill.name + ": still using it?")
+                .accessibilityLabel(text.replacingOccurrences(of: "🔁 ", with: ""))
+                .accessibilityHint("Shows " + first.bill.name)
+            }
+            GlowButton("+ Subscription", compact: true, height: 38, fontSize: 14, hPad: 16) {
+                editing = MacSubEdit(bill: nil)
+            }
+            .help("Add a subscription")
+            .accessibilityLabel("Add a subscription")
         }
-        .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 16)
     }
 
     private func takeLink() {
         guard let id = MacSubsLink.shared.sub else { return }
         MacSubsLink.shared.sub = nil
         picked = id
-        open = true
     }
 
+    /// The one picked, else the next renewal still to answer, else the first.
     private func current(_ rows: [MacSubRow]) -> MacSubRow? {
         if let p = picked, let r = rows.first(where: { $0.id == p }) { return r }
+        if let L = store.ledger(), let s = MacRenewPlan.soon(rows, L).first { return s }
         return rows.first
     }
 
     private func pick(_ id: String) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
-            picked = id
-            open = true
-        }
+        MacMotion.run(reduce, Motion.quick) { picked = id }
     }
 
     private func remove(_ b: Bill) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) {
+        MacMotion.run(reduce, Motion.quick) {
             if picked == b.id { picked = nil }
-            open = false
         }
         store.deleteBill(b.id)
     }
 
-    // MARK: Layouts
+    // MARK: Layout
 
-    /// The list (flexible) beside the details (about 40%), each scrolling on its own.
-    private func wideBody(_ L: Ledger, _ rows: [MacSubRow], width: CGFloat) -> some View {
-        let detailW: CGFloat = min(460, max(380, width * 0.4))
-        return HStack(alignment: .top, spacing: 0) {
-            ScrollView {
-                list(L, rows, wide: true)
-                    .padding(.leading, 32).padding(.trailing, 10).padding(.bottom, 40)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Subscriptions")
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    detailHeader(current(rows))
-                    details(L, rows)
-                }
-                .padding(.leading, 10).padding(.trailing, 32).padding(.bottom, 40)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(width: detailW)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Details")
-        }
-    }
-
-    /// One column: the list; a tile opens its details in its place (Back, or Esc).
-    private func narrowBody(_ L: Ledger, _ rows: [MacSubRow]) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                if open, let r = current(rows) {
-                    HStack(spacing: 12) {
-                        RoundButton(icon: "chevron.left", label: "Back to Subscriptions", size: 40) { closeDetails() }
-                            .help("Back to Subscriptions (Esc)")
-                        detailHeader(r)
-                    }
-                    details(L, rows)
-                } else {
-                    list(L, rows, wide: false)
-                }
-            }
-            .padding(.horizontal, 32).padding(.bottom, 40)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .onExitCommand { closeDetails() }
-    }
-
-    private func closeDetails() {
-        withAnimation(Motion.pick(reduce, Motion.quick)) { open = false }
-    }
-
-    private func detailHeader(_ r: MacSubRow?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Cap(r == nil ? "Subscriptions" : "Subscription")
-            Text(r?.bill.name ?? "Pick one").font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityAddTraits(.isHeader)
-        }
-        .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    // MARK: The list
-
-    private func list(_ L: Ledger, _ rows: [MacSubRow], wide: Bool) -> some View {
+    /// Left: the next 30 days, every subscription as a tile (two rows fill the window), then
+    /// the Subscriptions jar, the yearly ones filling up and Add a subscription.
+    private func listColumn(_ L: Ledger, _ rows: [MacSubRow], height: CGFloat, narrow: Bool) -> some View {
         let on: [MacSubRow] = rows.filter(\.on)
-        let shown: String? = wide ? current(rows)?.id : nil
-        let cols: [GridItem] = [GridItem(.adaptive(minimum: 150), spacing: 10)]
-        return VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                jarCard(L, rows).rise(0)
-                if !on.isEmpty { timelineCard(L, on).rise(1) }
-                if on.contains(where: { $0.cycle == .year && $0.next != nil }) { fillCard(L, on).rise(2) }
-            }
-            MacSubLay(text: "Yours · \(on.count) on", trailing: "W · M · Y")
+        let gap: CGFloat = narrow ? 8 : 12
+        let tileH: CGFloat = max(128, (height - 200 - 14 - 26 - gap) / 2)
+        let shown: String? = current(rows)?.id
+        return VStack(alignment: .leading, spacing: 14) {
+            lineCard(L, rows, picked: shown)
             if rows.isEmpty {
                 EmptyState(icon: "🔁", title: "No subscriptions yet",
                            text: "Add streaming, music, apps or the gym once. See when each renews, paid from one Subscriptions jar in Budget.",
                            action: (label: "Add a subscription", run: { editing = MacSubEdit(bill: nil) }))
                     .glassCard(padding: 23)
             } else {
-                LazyVGrid(columns: cols, alignment: .leading, spacing: 10) {
-                    ForEach(rows) { r in tile(L, r, on: shown == r.id) }
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Yours · \(on.count) on".uppercased())
+                    Spacer(minLength: 8)
+                    Text("W · M · Y").help("Weekly, monthly, yearly").accessibilityHidden(true)
                 }
+                .font(.geist(11, .medium)).tracking(em: 0.08, size: 11)
+                .foregroundStyle(Tok.sub)
+                .lineLimit(1)
+                .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, -4)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: 4), spacing: gap) {
+                    ForEach(rows) { r in
+                        MacRenewTile(row: r, L: L, on: shown == r.id, height: tileH, narrow: narrow) { pick(r.id) }
+                            .contextMenu { menu(L, r) }
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Yours, \(on.count) on")
             }
+            jarCard(L, rows)
+            if on.contains(where: { $0.cycle == .year && $0.next != nil }) { fillCard(L, on) }
             GlowButton("Add a subscription", icon: "plus", full: true, height: 48, fontSize: 15) {
                 editing = MacSubEdit(bill: nil)
             }
-            .padding(.top, 12)
         }
+    }
+
+    /// "NEXT 30 DAYS", what the subscriptions take this month of the jar, and the line.
+    private func lineCard(_ L: Ledger, _ rows: [MacSubRow], picked: String?) -> some View {
+        let m = L.money
+        let jar: MacSubJarMonth = MacSubPlan.jarMonth(L, rows: rows)
+        let end: String = Period.addDays(L.todayIso, 30)
+        let stops: [MacRenewStop] = lineStops(L, rows.filter(\.on), end: end)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Cap("Next 30 days")
+                Spacer(minLength: 8)
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(m.num(jar.gone + jar.coming)).font(.geist(21, .semibold)).tracking(em: -0.02, size: 21)
+                    Text("of " + m.num(jar.limit) + " this month").font(.geist(13)).foregroundStyle(Tok.sub)
+                }
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(m.f(jar.gone + jar.coming) + " of the " + m.f(jar.limit) + " Subscriptions jar this month")
+            }
+            MacRenewLine(stops: stops, picked: picked) { id in pick(id) }
+                .frame(height: 148)
+        }
+        .padding(.top, 14).padding(.horizontal, 24).padding(.bottom, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { GlassCardBackground(radius: 24) }
+    }
+
+    /// Each charge still to pay from today to 30 days on (a weekly one's every week, small).
+    private func lineStops(_ L: Ledger, _ rows: [MacSubRow], end: String) -> [MacRenewStop] {
+        let m = L.money
+        var out: [MacRenewStop] = []
+        for r in rows {
+            let b: Bill = r.bill
+            let dates: [String] = MacSubPlan.charges(b, from: MacSubPlan.lookback(b, L), to: end, L)
+                .filter { !MacSubPlan.isPaid(b, $0, L) }
+            let shown: [String] = r.cycle == .week ? dates : Array(dates.prefix(1))
+            for d in shown {
+                let late: Bool = d < L.todayIso
+                let when: String = late ? "due since " + MacSubPlan.spoken(d) : MacSubPlan.spoken(d)
+                out.append(MacRenewStop(id: b.id + d, subId: b.id, icon: r.icon, color: MacSubTok.tint(r.slot), price: r.price,
+                                        date: d, days: max(0, L.daysUntil(d)), small: r.cycle == .week,
+                                        aria: b.name + ", " + m.f(r.price) + ", " + when))
+            }
+        }
+        return out
+    }
+
+    /// Right: the picked one, "Still using this?", in a year; then its next charge, Hold to mark
+    /// paid, Pause / Stop after next / Edit / Delete, how often, and its last charges.
+    @ViewBuilder
+    private func sideColumn(_ L: Ledger, _ rows: [MacSubRow], narrow: Bool, short: Bool) -> some View {
+        if let r = current(rows) {
+            VStack(spacing: 14) {
+                MacRenewPicked(row: r, L: L, narrow: narrow)
+                MacRenewCheck(row: r, L: L, short: short, pin: { picked = r.id })
+                    .id(r.id)
+                MacRenewYear(row: r, L: L)
+                nextCard(L, r)
+                payButton(L, r)
+                actions(r)
+                cycleCard(L, r)
+                historyCard(L, r)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("The subscription you picked")
+        } else {
+            EmptyState(icon: "🔁", title: "Nothing to show yet",
+                       text: "Add a subscription to see its price, how often it charges and its next charge here.",
+                       action: (label: "Add a subscription", run: { editing = MacSubEdit(bill: nil) }))
+                .glassCard(padding: 23)
+        }
+    }
+
+    /// How often (Weekly / Monthly / Yearly) and what a weekly or yearly one puts in the jar.
+    private func cycleCard(_ L: Ledger, _ r: MacSubRow) -> some View {
+        let m = L.money
+        let spread: String = r.cycle == .year ? m.f(r.price) + " ÷ 12" : m.f(r.price) + " × 52 ÷ 12"
+        return VStack(alignment: .leading, spacing: 10) {
+            Cap("How often")
+            MacSubCycleSwitch(cycle: r.cycle) { c in setCycle(L, r, c) }
+            if r.cycle != .month && r.on {
+                Text("🫙 " + m.f(r.monthly) + " a month into the jar · " + spread)
+                    .font(.geist(12)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .mkCard()
     }
 
     /// The jar: 🫙, what's left (30pt) "left of AED 560"; the slices (click one to open it);
@@ -803,53 +856,6 @@ struct MacSubsPage: View {
         .padding(.top, 15).padding(.horizontal, 15).padding(.bottom, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background { GlassCardBackground() }
-    }
-
-    /// "NEXT 30 DAYS": what renews from today on one line (weekly ones small on the line).
-    private func timelineCard(_ L: Ledger, _ rows: [MacSubRow]) -> some View {
-        let end: String = Period.addDays(L.todayIso, 30)
-        let dots: [MacSubDot] = timelineDots(L, rows, end: end)
-        return VStack(alignment: .leading, spacing: 0) {
-            Cap("Next 30 days").padding(.horizontal, 4)
-            MacSubTimeline(dots: dots)
-                .frame(height: 66)
-                .padding(.top, 6).padding(.horizontal, 6)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel(dots.isEmpty ? "Nothing renews in the next 30 days" : "Renewals in the next 30 days")
-            HStack {
-                Text("Today")
-                Spacer(minLength: 4)
-                Text(MacSubPlan.short(Period.addDays(L.todayIso, 15)))
-                Spacer(minLength: 4)
-                Text(MacSubPlan.short(end))
-            }
-            .font(.geist(11)).foregroundStyle(Tok.sub)
-            .padding(.top, 4).padding(.horizontal, 6)
-            .accessibilityHidden(true)
-        }
-        .glassCard(vertical: 13, horizontal: 13)
-    }
-
-    private func timelineDots(_ L: Ledger, _ rows: [MacSubRow], end: String) -> [MacSubDot] {
-        let m = L.money
-        var lo: [MacSubDot] = []
-        var hi: [MacSubDot] = []
-        for r in rows {
-            let b: Bill = r.bill
-            let dates: [String] = MacSubPlan.charges(b, from: MacSubPlan.lookback(b, L), to: end, L)
-                .filter { !MacSubPlan.isPaid(b, $0, L) }
-            let shown: [String] = r.cycle == .week ? dates : Array(dates.prefix(1))
-            for d in shown {
-                let days: Int = max(0, L.daysUntil(d))
-                let late: Bool = d < L.todayIso
-                let when: String = late ? "due since " + MacSubPlan.spoken(d) : "on " + MacSubPlan.spoken(d)
-                let dot = MacSubDot(id: b.id + d, subId: b.id, icon: r.icon, color: MacSubTok.tint(r.slot),
-                                    at: Double(days) / 30, small: r.cycle == .week,
-                                    aria: b.name + " " + when + ", " + m.f(r.price))
-                if dot.small { lo.append(dot) } else { hi.append(dot) }
-            }
-        }
-        return lo + hi
     }
 
     /// "YEARLY ONES, FILLING UP": each yearly one's little jar with what's set aside so far.
@@ -896,50 +902,6 @@ struct MacSubsPage: View {
         .accessibilityAddTraits(.isButton)
     }
 
-    /// A tile: the icon (40pt), when it charges next (top right), the name and the price with
-    /// its W / M / Y badge. Paused: faded. Picked: a 2pt ring.
-    private func tile(_ L: Ledger, _ r: MacSubRow, on: Bool) -> some View {
-        let late: Bool = r.next.map { $0 < L.todayIso } ?? false
-        let red: Bool = r.ending || late
-        return Button { pick(r.id) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                MacSubIconTile(icon: r.icon, color: MacSubTok.tint(r.slot), size: 40, emoji: 21, ring: 2)
-                Text(r.bill.name).font(.geist(13, .medium)).foregroundStyle(Tok.sub2)
-                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6) {
-                    Text(L.money.num(r.price)).font(.geist(17, .semibold)).foregroundStyle(Tok.text)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                    MacSubBadge(cycle: r.cycle)
-                }
-            }
-            .padding(13)
-            .frame(maxWidth: .infinity, minHeight: 118, maxHeight: .infinity, alignment: .topLeading)
-            .overlay(alignment: .topTrailing) {
-                Text(nextWord(L, r)).font(.geist(11, red ? .semibold : .regular))
-                    .foregroundStyle(red ? Tok.hot : Tok.sub)
-                    .lineLimit(1)
-                    .padding(.top, 13).padding(.trailing, 11)
-            }
-            .background {
-                GlassCardBackground(radius: 20)
-                    .overlay {
-                        if on {
-                            RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(MacSubTok.picked, lineWidth: 2)
-                        }
-                    }
-            }
-            .opacity(r.on ? 1 : 0.45)
-            .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        }
-        .buttonStyle(PressStyle(scale: 0.97))
-        .macRingHover(radius: 20)
-        .help(r.bill.name)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(MacSubPlan.aria(r, L.money))
-        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-        .contextMenu { menu(L, r) }
-    }
-
     @ViewBuilder
     private func menu(_ L: Ledger, _ r: MacSubRow) -> some View {
         let due: String? = r.next.flatMap { $0 <= L.period.to ? $0 : nil }
@@ -952,67 +914,7 @@ struct MacSubsPage: View {
         Button("Delete…", role: .destructive) { deleting = r.bill }
     }
 
-    /// "Sun" (a weekly one this week), "Dec 18", "Due", "Today", "Ends", "⏸", "Ended".
-    private func nextWord(_ L: Ledger, _ r: MacSubRow) -> String {
-        if r.paused { return "⏸" }
-        guard let n = r.next else { return "Ended" }
-        if r.ending { return "Ends" }
-        if n < L.todayIso { return "Due" }
-        if n == L.todayIso { return "Today" }
-        if r.cycle == .week && L.daysUntil(n) < 7 { return MacSubPlan.weekday(n) }
-        return MacSubPlan.short(n)
-    }
-
     // MARK: Details
-
-    @ViewBuilder
-    private func details(_ L: Ledger, _ rows: [MacSubRow]) -> some View {
-        if let r = current(rows) {
-            mainCard(L, r).rise(0)
-            nextCard(L, r).rise(1)
-            payButton(L, r).rise(2)
-            actions(r).rise(2)
-            historyCard(L, r).rise(3)
-        } else {
-            EmptyState(icon: "🔁", title: "Nothing to show yet",
-                       text: "Add a subscription to see its price, how often it charges and its next charge here.",
-                       action: (label: "Add a subscription", run: { editing = MacSubEdit(bill: nil) }))
-                .glassCard(padding: 23)
-        }
-    }
-
-    /// The icon (72pt), the price "/year", what a weekly or yearly one puts in the jar each
-    /// month, and Weekly / Monthly / Yearly.
-    private func mainCard(_ L: Ledger, _ r: MacSubRow) -> some View {
-        let m = L.money
-        let b: Bill = r.bill
-        let spread: String = r.cycle == .year ? m.f(r.price) + " ÷ 12" : m.f(r.price) + " × 52 ÷ 12"
-        let showSpread: Bool = r.cycle != .month && r.on
-        return VStack(spacing: 0) {
-            MacSubIconTile(icon: r.icon, color: MacSubTok.tint(r.slot), size: 72, emoji: 38, ring: 3)
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(m.f(b.amt)).font(.geist(30, .semibold)).tracking(em: -0.02, size: 30)
-                    .contentTransition(.numericText())
-                Text("/" + r.cycle.word).font(.geist(15, .medium)).foregroundStyle(Tok.sub)
-            }
-            .lineLimit(1).minimumScaleFactor(0.6)
-            .lineBox(1.1, size: 30)
-            .padding(.top, 10)
-            .accessibilityElement(children: .combine)
-            if showSpread {
-                Text("🫙 " + m.f(r.monthly) + " a month into the jar · " + spread)
-                    .font(.geist(12)).foregroundStyle(Tok.sub)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
-            }
-            MacSubCycleSwitch(cycle: r.cycle) { c in setCycle(L, r, c) }
-                .padding(.top, 12)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 19).padding(.horizontal, 17).padding(.bottom, 17)
-        .background { GlassCardBackground() }
-    }
 
     /// "NEXT CHARGE" with its date; the price of the next charge between − and +.
     private func nextCard(_ L: Ledger, _ r: MacSubRow) -> some View {
@@ -1668,25 +1570,6 @@ struct MacSubPill: View {
     }
 }
 
-/// The list's captions (".lay"): 11pt medium, tracked, uppercase; 16 above, 10 below.
-private struct MacSubLay: View {
-    var text: String
-    var trailing: String
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(text.uppercased())
-            Spacer(minLength: 8)
-            Text(trailing.uppercased()).accessibilityHidden(true)
-        }
-        .font(.geist(11, .medium)).tracking(em: 0.08, size: 11)
-        .foregroundStyle(Tok.sub)
-        .lineLimit(1)
-        .padding(.top, 16).padding(.horizontal, 6).padding(.bottom, 10)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-    }
-}
-
 /// An icon on its colour (30% corners) with the inset white ring.
 struct MacSubIconTile: View {
     var icon: String
@@ -1701,70 +1584,6 @@ struct MacSubIconTile: View {
             .background(shape.fill(color))
             .overlay(shape.strokeBorder(MacSubTok.ring, lineWidth: ring))
             .accessibilityHidden(true)
-    }
-}
-
-/// The W / M / Y badge (20pt circle, 10pt).
-private struct MacSubBadge: View {
-    var cycle: MacSubCycle
-    var body: some View {
-        Text(cycle.badge).font(.geist(10, .semibold)).foregroundStyle(MacSubTok.badgeInk(cycle))
-            .frame(width: 20, height: 20)
-            .background(Circle().fill(MacSubTok.badge(cycle)))
-            .help(cycle.title)
-            .accessibilityHidden(true)
-    }
-}
-
-/// One renewal on the timeline.
-private struct MacSubDot: Identifiable {
-    let id: String
-    let subId: String
-    let icon: String
-    let color: Color
-    /// 0 today … 1 thirty days on.
-    let at: Double
-    /// Weekly ones sit on the line, smaller.
-    let small: Bool
-    let aria: String
-}
-
-/// ".tl": the line (2pt at 40), today's tick (3 × 14 at 34), the dots (30pt above the line,
-/// 22pt on it); each shows its name on hover.
-private struct MacSubTimeline: View {
-    var dots: [MacSubDot]
-    var body: some View {
-        GeometryReader { g in
-            let w: CGFloat = g.size.width
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 1, style: .continuous).fill(MacSubTok.line)
-                    .frame(width: w, height: 2)
-                    .offset(y: 40)
-                RoundedRectangle(cornerRadius: 2, style: .continuous).fill(Tok.text)
-                    .frame(width: 3, height: 14)
-                    .offset(y: 34)
-                ForEach(dots) { d in
-                    let size: CGFloat = d.small ? 22 : 30
-                    let top: CGFloat = d.small ? 30 : 4
-                    let x: CGFloat = min(max(size / 2, w * CGFloat(d.at)), max(size / 2, w - size / 2))
-                    dot(d, size: size)
-                        .position(x: x, y: top + size / 2)
-                }
-            }
-            .frame(width: w, height: 66, alignment: .topLeading)
-        }
-    }
-
-    private func dot(_ d: MacSubDot, size: CGFloat) -> some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-        return Text(d.icon).font(.system(size: d.small ? 11 : 15))
-            .frame(width: size, height: size)
-            .background(shape.fill(d.color))
-            .overlay(shape.strokeBorder(MacSubTok.ring, lineWidth: 2))
-            .shadow(color: MacSubTok.dotGlow, radius: 5)
-            .help(d.aria)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(d.aria)
     }
 }
 

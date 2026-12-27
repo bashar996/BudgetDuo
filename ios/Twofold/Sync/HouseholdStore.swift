@@ -358,6 +358,14 @@ final class HouseholdStore {
         col("bills").document(billId).updateData(["skip.\(ym)": value], completion: report)
     }
 
+    /// A subscription's last charge (`stopAfter`, "yyyy-MM-dd"), or nil to clear it. Only that
+    /// field is written, so the other phone's changes to the bill aren't overwritten.
+    func setBillStop(_ billId: String, _ value: String?) {
+        guard !billId.isEmpty else { return }
+        let v: Any = value.map { $0 as Any } ?? FieldValue.delete()
+        col("bills").document(billId).updateData(["stopAfter": v], completion: report)
+    }
+
     /// `amt`, `amts`, `amtBefore` and `nextAmt`, missing ones deleted.
     private static func amountFields(_ b: Bill) -> [AnyHashable: Any] {
         var f: [AnyHashable: Any] = ["amt": b.amt]

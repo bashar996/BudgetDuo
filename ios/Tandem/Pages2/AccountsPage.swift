@@ -32,6 +32,7 @@ struct MacAccountsPage: View {
     @ViewBuilder
     private var headerButtons: some View {
         HStack(spacing: 8) {
+            MacSubChip(.match)
             if let L = store.ledger(), L.accounts.count > 1 {
                 GlowButton("Transfer", icon: "arrow.left.arrow.right", kind: .glass, compact: true) {
                     router.add(TxPreset(type: .transfer, acct: selected(L)?.id, to: ""))

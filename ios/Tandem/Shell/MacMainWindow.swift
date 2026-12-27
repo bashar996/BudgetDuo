@@ -3,10 +3,10 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// The Mac window: the glass sidebar on the left (the pages in the iPhone's order, More's pages
-/// under a small heading, the two of you, Settings and the glowing Log spending plus), the
-/// header (month, days left, a sync line only when something is wrong, Search, Import,
-/// Settings), the page in the main area, the side panel sliding in from the right and the Undo
-/// toasts.
+/// under a small heading, the two of you and Settings), the toolbar (Back on a sub-page, the
+/// caption and title, a sync line only when something is wrong, the page's own controls, the
+/// days-left ring, Search and Import, and + Log), the page or sub-page in the main area, the
+/// side panel sliding in from the right and the Undo toasts.
 @MainActor
 struct MacMainWindow: View {
     @Environment(HouseholdStore.self) private var store
@@ -20,7 +20,10 @@ struct MacMainWindow: View {
                 .frame(width: 236)
             mainColumn
         }
-        .background(PageBackground())
+        // The page can ask for its own light at the top (`.macToolbar(glow:)`).
+        .backgroundPreferenceValue(MacToolbarKey.self) { spec in
+            PageBackground().environment(\.pageGlow, spec?.glow)
+        }
         .foregroundStyle(Tok.text)
         .overlay { panelLayer }
         .overlay(alignment: .bottom) { MacToasts().padding(.bottom, 22) }
@@ -46,16 +49,27 @@ struct MacMainWindow: View {
 
     // MARK: Main column
 
+    /// The page (or the sub-page open in it) under the toolbar. The toolbar reads what the page
+    /// asks for (`.macToolbar`), so it's laid over the page's top, which leaves room for it.
     private var mainColumn: some View {
-        VStack(spacing: 0) {
-            MacHeader()
-            MacPageHost(page: router.page)
-                .id(router.page)
+        let bar: CGFloat = MacToolbar.height(store: store, router: router)
+        return ZStack(alignment: .top) {
+            MacPageHost(page: router.page, sub: router.sub)
+                .id(router.placeKey)
                 .transition(reduce ? AnyTransition.opacity : AnyTransition.page)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
-        .animation(Motion.pick(reduce, Motion.quick), value: router.page)
+        .padding(.top, MacToolbar.top + bar)
+        .animation(Motion.pick(reduce, Motion.quick), value: router.placeKey)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlayPreferenceValue(MacToolbarKey.self) { spec in
+            VStack(spacing: 0) {
+                MacToolbar(spec: spec)
+                    .frame(height: bar)
+                    .padding(.top, MacToolbar.top)
+                Spacer(minLength: 0)
+            }
+        }
     }
 
     // MARK: Side panel
@@ -133,12 +147,10 @@ private struct MacSidebar: View {
             }
             .scrollIndicators(.never)
             Spacer(minLength: 8)
+            // Log spending is the toolbar's + Log (⌘N), not down here, where a small window
+            // could hide it.
             MacPartners()
             settingsItem
-            Hairline().padding(.vertical, 10)
-            MacLogPlus()
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, 2)
         }
         .padding(.horizontal, 12).padding(.vertical, 14)
         .frame(maxHeight: .infinity, alignment: .top)
@@ -269,64 +281,132 @@ private struct MacPartners: View {
     }
 }
 
-/// Log spending: the round glowing plus (the main pill's glow, no breathe), apart from the pages
-/// at the bottom of the sidebar. ⌘N does the same.
+// MARK: Toolbar
+
+/// The toolbar (as on the boards): on a sub-page, Back (⌘[, Go › Back) and the name of where it
+/// goes as a small caption; otherwise the page's caption. Then the title, and under it the sync
+/// line when something is wrong. On the right, every page: the page's own controls
+/// (`.macToolbar(trailing:)`), the days left in the budget month as a ring, Search and Import in
+/// one glass pill, and + Log (⌘N is the File menu’s Log spending, so it is bound once).
 @MainActor
-private struct MacLogPlus: View {
+private struct MacToolbar: View {
+    var spec: MacToolbarSpec?
+    @Environment(HouseholdStore.self) private var store
     @Environment(MacRouter.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduce
+
+    /// The gap above the toolbar.
+    static let top: CGFloat = 10
+
+    /// 62pt, taller while the sync line shows under the title.
+    static func height(store: HouseholdStore, router: MacRouter) -> CGFloat {
+        MacSyncLine.shows(store: store, router: router) ? 82 : 62
+    }
 
     var body: some View {
-        Button { router.add() } label: {
-            LineGlyph(name: "plus", size: 24, weight: 2.6)
-                .foregroundStyle(GlowKind.text(.primary))
-                .frame(width: 56, height: 56)
-                .background { GlowFill(kind: .primary) }
+        HStack(alignment: .center, spacing: 12) {
+            if router.canGoBack { backButton }
+            titleBlock
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let t = spec?.trailing {
+                t.fixedSize()
+            }
+            if let L = store.ledger() {
+                MacDaysRing(left: L.daysLeft, of: L.periodDays)
+            }
+            tools
+            GlowButton("Log", icon: "plus", kind: .primary, height: 38, fontSize: 14, hPad: 16) { router.add() }
+                .fixedSize()
+                .help("Log spending (⌘N)")
+                .accessibilityLabel("Log spending")
+        }
+        .padding(.leading, MacScreenMetrics.leading).padding(.trailing, MacScreenMetrics.trailing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var title: String { spec?.title ?? router.toolbarTitle ?? router.page.rawValue }
+
+    /// A sub-page's caption is always where Back goes; a page's is its own.
+    private var cap: String? { router.canGoBack ? router.toolbarCaption : spec?.cap }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let cap, !cap.isEmpty { Cap(cap) }
+            Text(title).font(.geist(25, .semibold)).tracking(em: -0.022, size: 25)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+            MacSyncLine()
+        }
+    }
+
+    /// Back: a round glass button with the chevron. The shortcut lives in the Go menu.
+    private var backButton: some View {
+        Button {
+            withAnimation(Motion.pick(reduce, Motion.quick)) { router.back() }
+        } label: {
+            LineGlyph(name: "chevron.left", size: 18, weight: 2.4)
+                .foregroundStyle(Tok.text)
+                .frame(width: 38, height: 38)
                 .contentShape(Circle())
         }
-        .buttonStyle(PressStyle(scale: 0.94))
-        .help("Log spending (⌘N)")
-        .accessibilityLabel("Log spending")
+        .buttonStyle(.press)
+        .navGlass(radius: 19)
+        .help(router.backLabel + " (⌘[)")
+        .accessibilityLabel(router.backLabel)
+    }
+
+    /// Search entries (⌘F) and Import a statement (⇧⌘I) in one glass pill.
+    private var tools: some View {
+        HStack(spacing: 0) {
+            toolButton(icon: "magnifyingglass", label: "Search entries", help: "Search entries (⌘F)") {
+                router.go(.activity)
+                NotificationCenter.default.post(name: .tandemFocusSearch, object: nil)
+            }
+            toolButton(icon: "square.and.arrow.down", label: "Import a statement", help: "Import a statement (⇧⌘I)") {
+                router.open(.importStatement(acct: router.page == .activity ? router.activityAccount : nil))
+            }
+        }
+        .padding(.horizontal, 4)
+        .frame(height: 38)
+        .navGlass(radius: 19)
+        .fixedSize()
+    }
+
+    private func toolButton(icon: String, label: String, help: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            LineGlyph(name: icon, size: 17, weight: 2)
+                .foregroundStyle(Tok.text)
+                .frame(width: 34, height: 30)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.press)
+        .macHover(radius: 15, inset: 0)
+        .help(help)
+        .accessibilityLabel(label)
     }
 }
 
-// MARK: Header
-
-@MainActor
-private struct MacHeader: View {
-    @Environment(HouseholdStore.self) private var store
-    @Environment(MacRouter.self) private var router
+/// The days left in the budget month as a ring (40pt): the share still to come, drawn from the top.
+private struct MacDaysRing: View {
+    var left: Int
+    var of: Int
 
     var body: some View {
-        if let L = store.ledger() {
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L.periodName).font(.geist(28, .semibold)).tracking(em: -0.02, size: 28)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .accessibilityAddTraits(.isHeader)
-                    Text(subline(L)).font(.geist(13)).foregroundStyle(Tok.sub).lineLimit(1)
-                    MacSyncLine()
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                RoundButton(icon: "magnifyingglass", label: "Search entries", size: 44) {
-                    router.go(.activity)
-                    NotificationCenter.default.post(name: .tandemFocusSearch, object: nil)
-                }
-                .help("Search entries (⌘F)")
-                RoundButton(icon: "square.and.arrow.down", label: "Import a statement", size: 44) {
-                    router.open(.importStatement(acct: router.page == .activity ? router.activityAccount : nil))
-                }
-                .help("Import a statement (⇧⌘I)")
-                RoundButton(icon: "gearshape", label: "Settings", size: 44) { router.open(.settings) }
-                    .help("Settings (⌘,)")
-            }
-            .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 6)
+        let share: CGFloat = of > 0 ? CGFloat(min(max(left, 0), of)) / CGFloat(of) : 0
+        let words: String = "\(left) day" + (left == 1 ? "" : "s") + " left"
+        ZStack {
+            Circle().stroke(Tok.line, lineWidth: 3.2)
+            Circle().trim(from: 0, to: share)
+                .stroke(Tok.text, style: StrokeStyle(lineWidth: 3.2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Text("\(left)").font(.geist(13, .semibold)).foregroundStyle(Tok.text)
+                .monospacedDigit()
         }
-    }
-
-    private func subline(_ L: Ledger) -> String {
-        let days = "\(L.daysLeft) day" + (L.daysLeft == 1 ? "" : "s") + " left"
-        let names = L.household.nameA + " & " + L.household.nameB + "’s household"
-        return days + " · " + names
+        .padding(1.6)
+        .frame(width: 40, height: 40)
+        .help(words)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(words + " this month")
     }
 }
 
@@ -345,6 +425,11 @@ private struct MacSyncLine: View {
     @State private var explain = false
 
     private var conflict: Bool { !store.limitConflicts.isEmpty && router.page != .budget }
+
+    /// Whether the line shows (the toolbar makes room for it).
+    static func shows(store: HouseholdStore, router: MacRouter) -> Bool {
+        store.offline || store.syncFailed || (!store.limitConflicts.isEmpty && router.page != .budget)
+    }
 
     var body: some View {
         Group {

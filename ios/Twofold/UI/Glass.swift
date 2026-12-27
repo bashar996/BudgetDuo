@@ -880,6 +880,20 @@ struct HoldButton: View {
                 if done { onUndo?(); return }
                 confirm()
             }
+            // The Mac: Tab reaches it, and Return (or Space) does what the hold does.
+            .modifier(HoldKeys(run: keyPress))
+    }
+
+    /// Return or Space on the Mac: confirm, or undo the done state. False when there's nothing
+    /// to do, so the key goes on to the window (its default button).
+    private func keyPress() -> Bool {
+        if done {
+            guard let onUndo else { return false }
+            onUndo()
+            return true
+        }
+        confirm()
+        return true
     }
 
     private var labelText: some View {
@@ -913,6 +927,21 @@ struct HoldButton: View {
         confirmedAt = Date()
         burst += 1
         onConfirm()
+    }
+}
+
+/// A hold button's keys on the Mac (Round 29: "Hold buttons also answer to Return"): it joins
+/// the Tab order and Return or Space runs `run`. Nothing changes on the iPhone.
+private struct HoldKeys: ViewModifier {
+    var run: () -> Bool
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content
+            .focusable(interactions: .activate)
+            .onKeyPress(keys: [.return, .space], phases: .down) { _ in run() ? .handled : .ignored }
+        #else
+        content
+        #endif
     }
 }
 

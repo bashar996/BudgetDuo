@@ -1,167 +1,206 @@
 import SwiftUI
 
-// Plan ahead (boards Plan7Duo / Plan7Fold / Plan7Up), ported from the iPhone's
-// Twofold/Screens/PlanScreens.swift. A look ahead, in two panes that scroll on their own:
-// - Coming up: what goes out and comes in, grouped by week (This week, Next week, Week after,
-//   Later), over the next 3 weeks or through the end of the month after next, with the total
-//   going out. Bills, loan installments, card statements, the payoff plan's extra, salaries,
-//   the lowest balance, goals that fall due and planned buys. A bill row opens Bills (a
-//   subscription opens Subscriptions); a debt row opens Debts on that card or loan. Then one
-//   debt line (opens Debts) and the Bills and Subscriptions tiles (open their pages).
-// - Cash, goals and buys: goals and trips as picture cards (Add 500, Log spending; click the
-//   cover to edit), the next 30 days with the cushion dashed and the lowest balance, then
-//   Planned buys: the month bar (bills, budget, each buy's set-aside and what's left), a row per
-//   buy (icon, NEED or WANT, saved so far, the monthly set-aside and its month) and Plan a buy.
-//   A buy opens the planned panel; right-click it for whether it fits, both votes, Mark bought,
-//   Edit and Delete.
-// The debts themselves (payoff plan, cards, loans) live on the Debts page.
+// Plan ahead (Round 29, board MacPlan), from the iPhone's Plan ahead (PlanScreens, Fix28Plan). Every
+// payment comes from `MoneyAhead` (the same payments the iPhone counts: bills on their day, with a
+// month skipped (`BillSkip`, PR #44) not coming and your parents' rent late only after its last day
+// (`Ledger.isLate` / `payBy`, PR #43); subscriptions, loans, card statements, the rent, parents' and
+// studio cheques, the payoff plan's extra and pay), so the chart and Coming up always agree, on both
+// devices. The coins, the opening pick and "can wait" are `AheadPicks` (Model).
+//
+// The page:
+// - Next 30 days: the lowest balance and its day ("Dec 22, before payday") against the cushion
+//   ("337 under the cushion"), the cushion itself (− 3,000 +, shared with the phones), the balance as
+//   steps (its area faded, the cushion dashed), and a coin per payment along the bottom, sized by
+//   amount, pay included. It opens on the biggest payment by the lowest day (fix 23); click a coin
+//   (or a Coming up row) for its name, day and amount on the line; click it again for today's cash and
+//   the cash in 30 days. A rent or studio cheque picked says where its money waits (Money kept in).
+// - Under it: Coming up (each payment with its icon and the total going out; the picked one lit;
+//   "Through February" for the rest up to the end of the month after next; a row's › or right-click
+//   opens its page), Want to buy (what waits and what's saved up for; "1,100 can wait for Feb 25"
+//   while the forecast dips under the cushion), Studio cheques, Debt-free (both dates) and Goals.
+// - Further down, kept from before: your month (bills, budget, the buys' coins, the studio cheques
+//   and what's left), goals and trips as picture cards (Add 500, Log spending; click the cover to
+//   edit), the Bills and Subscriptions tiles and the debts line.
+// Small window: Coming up and Want to buy side by side, the three small cards in a row under them.
 
 @MainActor
 struct MacPlanPage: View {
-    @Environment(HouseholdStore.self) private var store
-    @Environment(MacRouter.self) private var router
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var range: MacAheadRange = .three
-
     init() {}
 
     var body: some View {
-        Group {
-            if let L = store.ledger() {
-                GeometryReader { g in
-                    if g.size.width >= 820 {
-                        wide(L, g.size.width)
-                    } else {
-                        narrow(L)
+        MacScreen(title: "Plan ahead", cap: "Next 30 days", glow: .green, fill: false) {
+            MacPlanBoard()
+        }
+    }
+}
+
+/// Coming up's reach: the forecast's 30 days, or through the end of the month after next.
+private enum MacAheadRange { case month, all }
+
+@MainActor
+private struct MacPlanBoard: View {
+    @Environment(HouseholdStore.self) private var store
+    @Environment(MacRouter.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.macNarrow) private var narrow
+    @Environment(\.macScreenSize) private var size
+    /// The coin picked (nil: none, once one has been clicked).
+    @State private var picked: String?
+    /// A coin or row has been clicked: from then on `picked` is what shows; before that the chart
+    /// opens on the biggest payment by the lowest day.
+    @State private var touched = false
+    @State private var range: MacAheadRange = .month
+
+    private var gap: CGFloat { narrow ? 14 : MacScreenMetrics.gap }
+
+    var body: some View {
+        if let L = store.ledger() {
+            let a: AheadForecast = L.forecast().ahead ?? MoneyAhead.forecast(L)
+            let pays: [AheadPayment] = AheadPicks.payments(a.items, today: L.todayIso)
+            let shown: String? = touched ? picked : AheadPicks.opening(pays, lowIndex: a.lowIndex)?.id
+            let chartH: CGFloat = narrow ? 300 : 366
+            let rowH: CGFloat = max(narrow ? 330 : 360, size.height - chartH - gap)
+            VStack(alignment: .leading, spacing: gap) {
+                MacPlanChartCard(L: L, a: a, pays: pays, shown: shown) { id in pick(id) }
+                    .frame(height: chartH)
+                if narrow {
+                    HStack(alignment: .top, spacing: gap) {
+                        coming(L, a, pays, shown)
+                        MacPlanWantCard(L: L, a: a)
                     }
+                    .frame(height: rowH)
+                    HStack(alignment: .top, spacing: gap) {
+                        MacPlanStudioCard(L: L)
+                        MacPlanDebtCard(L: L)
+                        MacPlanGoalsCard(L: L)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    MacColumns([.flex(1.06, min: 260), .flex(1.2, min: 280), .flex(0.94, min: 240)], spacing: gap) {
+                        coming(L, a, pays, shown)
+                        MacPlanWantCard(L: L, a: a)
+                        VStack(spacing: 14) {
+                            MacPlanStudioCard(L: L).frame(maxHeight: .infinity)
+                            MacPlanDebtCard(L: L).frame(maxHeight: .infinity)
+                            MacPlanGoalsCard(L: L).frame(maxHeight: .infinity)
+                        }
+                    }
+                    .frame(height: rowH)
                 }
+                more(L)
             }
-        }
-        .foregroundStyle(Tok.text)
-    }
-
-    // MARK: Layouts
-
-    /// Two panes, each scrolling on its own: Coming up on the left, the rest on the right.
-    private func wide(_ L: Ledger, _ width: CGFloat) -> some View {
-        let fc = L.forecast()
-        let inner: CGFloat = width - 52 - 20
-        let left: CGFloat = min(600, max(360, inner / 2))
-        return HStack(alignment: .top, spacing: 20) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) { comingColumn(L, fc) }
-                    .padding(.horizontal, 6).padding(.top, 24).padding(.bottom, 32)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(width: left + 12)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Coming up")
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) { lookingColumn(L, fc, header: true) }
-                    .padding(.horizontal, 6).padding(.top, 24).padding(.bottom, 32)
-                    .frame(maxWidth: 680, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Cash, goals and buys")
-        }
-        .padding(.leading, 26).padding(.trailing, 26)
-    }
-
-    /// A narrow window: one column, Coming up first.
-    private func narrow(_ L: Ledger) -> some View {
-        let fc = L.forecast()
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                comingColumn(L, fc)
-                lookingColumn(L, fc, header: true).padding(.top, 24)
-            }
-            .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 32)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    // MARK: Coming up (left)
+    /// A coin or row clicked: shows it on the line, or (clicked again) nothing.
+    private func pick(_ id: String?) {
+        MacMotion.run(reduce, Motion.quick) {
+            touched = true
+            picked = id
+        }
+    }
+
+    // MARK: Coming up
+
+    private func coming(_ L: Ledger, _ a: AheadForecast, _ pays: [AheadPayment], _ shown: String?) -> some View {
+        let items: [AheadItem] = range == .all ? L.ahead(through: MacPlanAhead.end(L)) : a.items
+        let rows: [AheadItem] = items.filter { $0.amt < 0 || ($0.kind == .pay && $0.amt > 0) }
+        let out: Double = MoneyAhead.goingOut(items)
+        let m = L.money
+        return VStack(alignment: .leading, spacing: 0) {
+            MacPlanHead(title: "Coming up") {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Text(m.num(out)).font(.geist(18, .semibold)).foregroundStyle(Tok.text)
+                        .contentTransition(.numericText())
+                        .macAnimation(Motion.spring, value: out)
+                    Text("going out").font(.geist(12)).foregroundStyle(Tok.sub)
+                }
+                .lineLimit(1)
+                .accessibilityElement(children: .combine)
+            }
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    if rows.isEmpty {
+                        Text(range == .all ? "Nothing coming up through \(MacPlanAhead.lastMonthName(L))."
+                                           : "Nothing coming up in the next 30 days.")
+                            .font(.geist(13)).foregroundStyle(Tok.sub)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 10)
+                    }
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { k, it in
+                        let coin: String? = AheadPicks.coin(for: it.id, in: pays)?.id
+                        MacPlanUpRow(item: it, L: L, first: k == 0, on: coin != nil && coin == shown,
+                                     open: opener(it), onChart: coin != nil) {
+                            if let coin { pick(coin == shown ? nil : coin) }
+                        }
+                    }
+                    rangeLink(L).padding(.top, 4)
+                }
+                .padding(.horizontal, 8)
+            }
+            .scrollIndicators(.never)
+            .padding(.horizontal, -8)
+            .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .macPlanCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Coming up")
+    }
+
+    /// One quiet link at the end of the list: "Through February ›", and back.
+    private func rangeLink(_ L: Ledger) -> some View {
+        let all = range == .all
+        let text: String = all ? "Just the next 30 days" : "Through \(MacPlanAhead.lastMonthName(L))"
+        return Button {
+            MacMotion.run(reduce, Motion.quick) { range = all ? .month : .all }
+        } label: {
+            HStack(spacing: 4) {
+                Text(text).font(.geist(13, .medium))
+                LineGlyph(name: "chevron.right", size: 13, weight: 2.2).opacity(0.7)
+            }
+            .foregroundStyle(Tok.sub)
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel(all ? "Show just the next 30 days" : "Show everything through \(MacPlanAhead.lastMonthName(L))")
+    }
+
+    /// Bills open Bills (subscriptions Subscriptions); loans, cards and the payoff plan open Debts;
+    /// your rent cheque the Rent jar, your parents' cheque Parents' rent, the studio cheques their
+    /// page. Pay is a note.
+    private func opener(_ it: AheadItem) -> (label: String, run: () -> Void)? {
+        switch it.kind {
+        case .bill: return ("Open Bills", { router.go(.bills) })
+        case .sub: return ("Open Subscriptions", { router.go(.subs) })
+        case .loan, .card, .extra:
+            let ref: String? = it.kind == .extra ? nil : it.ref
+            return ("Open Debts", { macOpenDebts(router, pick: ref) })
+        case .studio: return ("Open Studio cheques", { router.open(.studio) })
+        case .rent: return ("Open the Rent jar", { router.open(.rentJar) })
+        case .parents: return ("Open Parents’ rent", { router.open(.parentsRent) })
+        case .pay: return nil
+        }
+    }
+
+    // MARK: Further down (kept from before)
 
     @ViewBuilder
-    private func comingColumn(_ L: Ledger, _ fc: Ledger.Forecast) -> some View {
-        let end = MacAhead.end(L, range)
-        let items = MacAhead.items(L, fc, through: end)
-        let weeks = MacAhead.weeks(L, items)
-        let out: Double = items.filter { $0.amt < 0 }.reduce(0.0) { $0 - $1.amt }
-        MacAheadHead(cap: capLine(L), title: "Plan ahead", size: 28)
-        MacAheadLay(title: "Coming up") {
-            MacAheadLayText("\(L.money.f(out)) going out")
-                .contentTransition(.numericText())
-                .animation(Motion.pick(reduce), value: out)
+    private func more(_ L: Ledger) -> some View {
+        MacPlanMonthCard(L: L).padding(.top, 6)
+        forYouTwo(L)
+        HStack(alignment: .top, spacing: gap) {
+            MacAheadBillsTile(L: L) { router.go(.bills) }
+            MacAheadSubsTile(L: L) { router.go(.subs) }
+            debtLine(L)
         }
-        rangeChips(L).padding(.horizontal, 2).padding(.bottom, 10)
-        VStack(alignment: .leading, spacing: 12) {
-            if weeks.isEmpty {
-                MacAheadSoftNote(range == .three ? "Nothing coming up in the next 3 weeks."
-                                                 : "Nothing coming up through \(MacAhead.lastMonthName(L)).")
-                    .glassCard(vertical: 10, horizontal: 16)
-            }
-            ForEach(weeks) { w in
-                weekCard(w, L).rise(w.index)
-            }
-            debtLine(L).rise(4)
-            billTiles(L).rise(5)
-        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.top, 6)
     }
 
-    /// "December · 19 days left"
-    private func capLine(_ L: Ledger) -> String {
-        let n = L.daysLeft
-        return "\(L.monthName) · \(n) day\(n == 1 ? "" : "s") left"
-    }
-
-    /// Next 3 weeks / Through February (the month after next).
-    private func rangeChips(_ L: Ledger) -> some View {
-        let last = MacAhead.lastMonthName(L)
-        return HStack(spacing: 8) {
-            Chip("Next 3 weeks", on: range == .three, height: 36, fontSize: 13, hPad: 14) { pick(.three) }
-                .help("Today and the next 20 days")
-            Chip("Through \(last)", on: range == .all, height: 36, fontSize: 13, hPad: 14) { pick(.all) }
-                .help("Up to the end of \(last)")
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("How far ahead")
-    }
-
-    private func pick(_ r: MacAheadRange) {
-        withAnimation(Motion.pick(reduce, Motion.quick)) { range = r }
-    }
-
-    /// A week: its caption, then its rows.
-    private func weekCard(_ w: MacAheadWeek, _ L: Ledger) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Cap(w.title).padding(.vertical, 4)
-            ForEach(Array(w.rows.enumerated()), id: \.element.id) { k, r in
-                MacAheadRow(item: r, L: L, first: k == 0, open: opener(r))
-            }
-        }
-        .padding(.top, 4)
-        .glassCard(vertical: 6, horizontal: 16)
-    }
-
-    /// Bills open Bills (subscriptions open Subscriptions); loans, cards and the payoff plan
-    /// open Debts on that item. Pay, the lowest balance, goals and buys are notes.
-    private func opener(_ r: MacAheadItem) -> (() -> Void)? {
-        switch r.kind {
-        case .bill:
-            if r.sub { return { router.go(.subs) } }
-            return { router.go(.bills) }
-        case .debt:
-            let target = r.target
-            return { macOpenDebts(router, pick: target) }
-        default:
-            return nil
-        }
-    }
-
-    /// "Debt-free by Mar 2029" over "AED 92,860 left · AED 3,758 a month · 3 cards · 2 loans",
-    /// "Debts" and the chevron: opens Debts.
+    /// "Debt-free by Mar 2029" over "AED 92,860 left · AED 3,758 a month · 3 cards · 2 loans": opens Debts.
     private func debtLine(_ L: Ledger) -> some View {
         let debts = L.allDebts
         let none = debts.isEmpty
@@ -170,7 +209,7 @@ struct MacPlanPage: View {
         let free = L.debtFreeLabel
         let stuck = !none && free == "Not at this rate"
         let title: String = none ? "No debts" : stuck ? "Not debt-free at this rate" : "Debt-free by \(free)"
-        let counts = MacAhead.debtCounts(L)
+        let counts = MacPlanAhead.debtCounts(L)
         let money = "\(L.money.f(owed)) left · \(L.money.f(monthly)) a month"
         let sub: String = none ? (counts.isEmpty ? "Nothing owed" : "Nothing owed · " + counts)
             : (counts.isEmpty ? money : money + " · " + counts)
@@ -181,35 +220,13 @@ struct MacPlanPage: View {
                                 aria: aria, hint: "Opens Debts") { macOpenDebts(router) }
     }
 
-    /// Bills and Subscriptions side by side, the same height.
-    private func billTiles(_ L: Ledger) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            MacAheadBillsTile(L: L) { router.go(.bills) }
-            MacAheadSubsTile(L: L) { router.go(.subs) }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-    }
-
-    // MARK: Cash, goals and buys (right)
-
-    @ViewBuilder
-    private func lookingColumn(_ L: Ledger, _ fc: Ledger.Forecast, header: Bool) -> some View {
-        if header {
-            MacAheadHead(cap: "Looking ahead", title: "Cash, goals and buys", size: 22)
-                .padding(.top, 6)
-        }
-        forYouTwo(L)
-        MacAheadForecastCard(L: L, fc: fc).padding(.top, 12).rise(3)
-        MacAheadBuysCard(L: L).padding(.top, 12).rise(4)
-    }
-
-    /// "FOR YOU TWO … 4 GOALS · ADD", then the picture cards two across.
+    /// "FOR YOU TWO … 4 GOALS · ADD", then the picture cards, as many across as fit.
     @ViewBuilder
     private func forYouTwo(_ L: Ledger) -> some View {
         let items: [MacAheadPicture] = L.goals.map { MacAheadPicture.goal($0) } + L.trips.map { MacAheadPicture.trip($0) }
         MacAheadLay(title: "For you two") {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                if !items.isEmpty { MacAheadLayText(MacAhead.pictureCount(L)) }
+                if !items.isEmpty { MacAheadLayText(MacPlanAhead.pictureCount(L)) }
                 addPictureMenu
             }
         }
@@ -217,10 +234,14 @@ struct MacPlanPage: View {
             EmptyState(icon: "🎯", title: "Nothing planned yet",
                        text: "Add a goal you’re saving towards, or a trip or event with its own budget.",
                        action: (label: "New goal", run: { router.open(.pot(nil)) }))
-                .glassCard(padding: 22, radius: 34)
-                .rise(2)
+                .macPlanCard(vertical: 20, horizontal: 20)
         } else {
-            pictureGrid(items, L).rise(2)
+            let cols: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: narrow ? 3 : 4)
+            LazyVGrid(columns: cols, alignment: .leading, spacing: 12) {
+                ForEach(Array(items.enumerated()), id: \.element.id) { k, item in
+                    picture(item, k, L)
+                }
+            }
         }
     }
 
@@ -244,23 +265,6 @@ struct MacPlanPage: View {
         .accessibilityLabel("Add a goal, trip or event")
     }
 
-    /// Two columns, 10 apart.
-    private func pictureGrid(_ items: [MacAheadPicture], _ L: Ledger) -> some View {
-        let starts: [Int] = Array(stride(from: 0, to: items.count, by: 2))
-        return VStack(spacing: 10) {
-            ForEach(starts, id: \.self) { k in
-                HStack(alignment: .top, spacing: 10) {
-                    picture(items[k], k, L)
-                    if k + 1 < items.count {
-                        picture(items[k + 1], k + 1, L)
-                    } else {
-                        Color.clear.frame(maxWidth: .infinity).frame(height: 1)
-                    }
-                }
-            }
-        }
-    }
-
     @ViewBuilder
     private func picture(_ item: MacAheadPicture, _ k: Int, _ L: Ledger) -> some View {
         let fill = MacAheadInk.cover(k)
@@ -273,26 +277,802 @@ struct MacPlanPage: View {
     }
 }
 
-// MARK: Headings
+/// Days and words for Plan ahead.
+private enum MacPlanAhead {
+    /// The last day "Through February" shows: the last day of the month after next.
+    static func end(_ L: Ledger) -> String {
+        MoneyAhead.day(DateKit.addMonths(L.calendarYm, 2), 31)
+    }
 
-/// A pane's heading: the caption, then the title 2 under it (600, -0.02em).
-private struct MacAheadHead: View {
-    var cap: String
-    var title: String
-    var size: CGFloat
+    /// "February": the month after next.
+    static func lastMonthName(_ L: Ledger) -> String {
+        DateKit.monthName(DateKit.addMonths(L.calendarYm, 2))
+    }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Cap(cap)
-            Text(title).font(.geist(size, .semibold)).tracking(em: -0.02, size: size)
-                .foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .accessibilityAddTraits(.isHeader)
-        }
-        .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    /// "Dec 15"
+    static func shortDate(_ iso: String) -> String { RentJar.shortDay(iso) }
+
+    /// "December 15", for VoiceOver.
+    static func longDate(_ iso: String) -> String {
+        DateKit.monthName(String(iso.prefix(7))) + " \(Int(iso.suffix(2)) ?? 1)"
+    }
+
+    /// The day `offset` days from today, "yyyy-MM-dd".
+    static func iso(_ L: Ledger, _ offset: Int) -> String { Period.addDays(L.todayIso, offset) }
+
+    /// "4 goals", "4 goals · 1 trip"
+    static func pictureCount(_ L: Ledger) -> String {
+        let g = L.goals.count
+        let t = L.trips.count
+        let goals = "\(g) goal" + (g == 1 ? "" : "s")
+        let trips = "\(t) trip" + (t == 1 ? "" : "s")
+        if t == 0 { return goals }
+        if g == 0 { return trips }
+        return goals + " · " + trips
+    }
+
+    /// "3 cards · 2 loans"
+    static func debtCounts(_ L: Ledger) -> String {
+        let c = L.cards.count
+        let l = L.activeLoans.count
+        var parts: [String] = []
+        if c > 0 { parts.append("\(c) card" + (c == 1 ? "" : "s")) }
+        if l > 0 { parts.append("\(l) loan" + (l == 1 ? "" : "s")) }
+        return parts.joined(separator: " · ")
     }
 }
+
+// MARK: Next 30 days
+
+/// The 30-day card: the lowest day against the cushion and the cushion stepper; the balance as
+/// steps with the cushion dashed; the picked payment pinned with its tooltip; a coin per payment.
+@MainActor
+private struct MacPlanChartCard: View {
+    var L: Ledger
+    var a: AheadForecast
+    var pays: [AheadPayment]
+    var shown: String?
+    var pick: (String?) -> Void
+    @Environment(HouseholdStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.macNarrow) private var narrow
+    @State private var drawn = false
+
+    var body: some View {
+        let pay: AheadPayment? = pays.first { $0.id == shown }
+        VStack(alignment: .leading, spacing: 0) {
+            if L.accounts.isEmpty {
+                Cap("Next 30 days")
+                Text("Add an account and your bills, and the next 30 days appear here.")
+                    .font(.geist(13)).foregroundStyle(Tok.sub)
+                    .padding(.top, 10)
+                Spacer(minLength: 0)
+            } else {
+                head(pay)
+                chart(pay)
+                    .padding(.top, 8)
+            }
+        }
+        .padding(.top, 16).padding(.horizontal, 22).padding(.bottom, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background { GlassCardBackground(radius: 24) }
+        .onAppear {
+            guard !drawn else { return }
+            if reduce { drawn = true } else { withAnimation(.easeOut(duration: 1.4)) { drawn = true } }
+        }
+    }
+
+    // MARK: The lowest day and the cushion
+
+    private func head(_ pay: AheadPayment?) -> some View {
+        let m = L.money
+        let low: Double = a.low
+        let gap: Double = low - L.cushion
+        let under = gap < 0
+        let badge: String = m.num(abs(gap)) + (under ? " under the cushion" : " above the cushion")
+        let lowIso: String = MacPlanAhead.iso(L, a.lowIndex)
+        let day: String = MacPlanAhead.shortDate(lowIso) + (AheadPicks.beforePayday(a, today: L.todayIso) ? ", before payday" : "")
+        let aria: String = "Lowest in the next 30 days: \(m.f(low)) on \(MacPlanAhead.longDate(lowIso)). "
+            + "\(m.f(abs(gap))) \(under ? "under" : "above") your \(m.f(L.cushion)) cushion"
+        return HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: narrow ? 18 : 28) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Cap("Lowest")
+                    Text(m.num(low)).font(.geist(narrow ? 28 : 32, .semibold)).tracking(em: -0.03, size: 32)
+                        .foregroundStyle(Tok.text)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .contentTransition(.numericText())
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(badge).font(.geist(13, .semibold))
+                        .foregroundStyle(under ? MacPlanInk.warnText : MacPlanInk.ink)
+                        .lineLimit(1).fixedSize()
+                        .padding(.horizontal, 12).frame(height: 28)
+                        .background(Capsule().fill(under ? MacPlanInk.warnGradient : MacPlanInk.okGradient))
+                    Text(day).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(aria)
+            Spacer(minLength: 8)
+            if let pay, let field = pay.keptField {
+                keptMenu(field: field, cheque: field == "studioAcct" ? "studio" : "rent")
+            }
+            cushion
+        }
+    }
+
+    /// "Cushion − 3,000 +": the cushion the forecast warns about, shared with the phones.
+    private var cushion: some View {
+        let m = L.money
+        let value: Double = L.cushion
+        return HStack(spacing: 10) {
+            Text("Cushion").font(.geist(12)).foregroundStyle(Tok.sub)
+            RoundButton(icon: "minus", label: "Lower the cushion", size: 30) { setCushion(value - 500) }
+                .disabled(value <= 0)
+            Text(m.num(value)).font(.geist(15, .semibold)).monospacedDigit().foregroundStyle(Tok.text)
+                .frame(minWidth: 48)
+                .contentTransition(.numericText())
+                .accessibilityLabel("Cushion, \(m.f(value))")
+                .accessibilityAdjustableAction { dir in
+                    if dir == .increment { setCushion(value + 500) }
+                    if dir == .decrement { setCushion(value - 500) }
+                }
+            RoundButton(icon: "plus", label: "Raise the cushion", size: 30) { setCushion(value + 500) }
+        }
+        .help("The balance you'd rather not go under. 500 a step")
+    }
+
+    private func setCushion(_ v: Double) {
+        store.updateHousehold(["cushion": max(0, v)])
+    }
+
+    /// "Money kept in: With the everyday money ⌄": where the rent jar's (or studio) money waits.
+    private func keptMenu(field: String, cheque: String) -> some View {
+        let h = L.household
+        let current: String? = field == "rentAcct" ? h.rentAcct : h.studioAcct
+        let acct: Account? = L.accounts.first { $0.id == current && !(current ?? "").isEmpty }
+        let name: String = acct?.name ?? "With the everyday money"
+        let choices: [Account] = L.accounts.filter { $0.type != .card }
+        return Menu {
+            Button { store.updateHousehold([field: ""]) } label: {
+                Label("With the everyday money", systemImage: acct == nil ? "checkmark" : "banknote")
+            }
+            ForEach(choices) { c in
+                Button { store.updateHousehold([field: c.id]) } label: {
+                    Label(c.name, systemImage: acct?.id == c.id ? "checkmark" : "building.columns")
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Text("Kept in").font(.geist(12)).foregroundStyle(Tok.sub)
+                Text(name).font(.geist(12, .semibold)).foregroundStyle(Tok.text).lineLimit(1)
+                LineGlyph(name: "chevron.down", size: 11, weight: 2.2).foregroundStyle(Tok.sub)
+            }
+            .padding(.horizontal, 12).frame(height: 30)
+            .background(Capsule().fill(MacPlanInk.wash).overlay(Capsule().strokeBorder(MacPlanInk.line, lineWidth: 1)))
+            .contentShape(Capsule())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("A cheque paid from an account this balance leaves out isn’t taken off it")
+        .accessibilityLabel("Where the \(cheque) money waits: \(name)")
+    }
+
+    // MARK: The chart
+
+    /// Where days sit across (2% to 98%) and balances up and down the line's part.
+    private func x(_ k: Int, _ w: CGFloat) -> CGFloat {
+        w * (0.02 + 0.96 * CGFloat(k) / CGFloat(MoneyAhead.days))
+    }
+
+    private func chart(_ pay: AheadPayment?) -> some View {
+        let m = L.money
+        let lo: Double = min(a.series.min() ?? 0, L.cushion, a.cash)
+        let hi: Double = max(a.series.max() ?? 0, L.cushion, a.cash)
+        let top: Double = pays.map(\.amount).max() ?? 1
+        let side = { (amt: Double) -> CGFloat in
+            let z: CGFloat = 26 + CGFloat(amt.squareRoot()) * 0.17
+            return min(narrow ? 50 : 58, max(24, z))
+        }
+        let lowDay: String = MacPlanAhead.longDate(MacPlanAhead.iso(L, a.lowIndex))
+        let side30: String = a.low < L.cushion ? "below" : "at or above"
+        let end30: Double = a.series.last ?? a.cash
+        let label: String = "Money for the next 30 days. Lowest \(m.f(a.low)) on \(lowDay), \(side30) the \(m.f(L.cushion)) cushion. Today \(m.f(a.cash)), in 30 days \(m.f(end30))"
+        return GeometryReader { g in
+            let w: CGFloat = g.size.width
+            let lineTop: CGFloat = 6
+            let lineBottom: CGFloat = max(lineTop + 40, g.size.height - 74)
+            let y = { (v: Double) -> CGFloat in
+                let span: Double = hi - lo
+                guard span > 0 else { return (lineTop + lineBottom) / 2 }
+                return lineTop + 24 + CGFloat((hi - v) / span) * (lineBottom - lineTop - 30)
+            }
+            let coinMid: CGFloat = g.size.height - 43
+            ZStack(alignment: .topLeading) {
+                MacPlanSteps(series: a.series, cash: a.cash, daily: a.daily, x: { x($0, w) }, y: y, base: lineBottom, closed: true)
+                    .fill(LinearGradient(colors: [MacPlanInk.areaTop, MacPlanInk.areaBottom], startPoint: .top, endPoint: .bottom))
+                    .opacity(drawn ? 1 : 0)
+                MacPlanLevel(y: y(L.cushion))
+                    .stroke(MacPlanInk.amber, style: StrokeStyle(lineWidth: 2, dash: [7, 6]))
+                MacPlanSteps(series: a.series, cash: a.cash, daily: a.daily, x: { x($0, w) }, y: y, base: lineBottom, closed: false)
+                    .trim(from: 0, to: drawn ? 1 : 0)
+                    .stroke(MacPlanInk.line30, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+                if let pay {
+                    let px: CGFloat = x(pay.offset, w)
+                    Rectangle().fill(Tok.text.opacity(0.8))
+                        .frame(width: 2, height: max(0, coinMid - side(pay.amount) / 2 - 30))
+                        .position(x: px, y: 30 + max(0, coinMid - side(pay.amount) / 2 - 30) / 2)
+                    tip(pay.name + " · " + MacPlanAhead.shortDate(pay.iso), (pay.comesIn ? "+" : "") + m.num(pay.amount))
+                        .position(x: min(w * 0.9, max(w * 0.1, px)), y: 22)
+                } else {
+                    tip("Today · in 30 days", m.num(a.cash) + " → " + m.num(a.series.last ?? a.cash))
+                        .position(x: max(w * 0.1, x(0, w) + 60), y: 22)
+                }
+                ForEach(pays.sorted { ($0.id == shown ? 1 : 0) < ($1.id == shown ? 1 : 0) }) { p in
+                    let s: CGFloat = side(p.amount)
+                    coin(p, side: s, on: p.id == shown, top: top)
+                        .position(x: x(p.offset, w), y: coinMid)
+                }
+                ForEach([0, 5, 10, 15, 20, 25, 30], id: \.self) { k in
+                    Text(k == 0 ? "Today" : MacPlanAhead.shortDate(MacPlanAhead.iso(L, k)))
+                        .font(.geist(11.5)).foregroundStyle(Tok.sub).lineLimit(1).fixedSize()
+                        .position(x: x(k, w), y: g.size.height - 7)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: w, height: g.size.height)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+
+    /// The tooltip: the name and day over the amount, ink on the page colour.
+    private func tip(_ top: String, _ big: String) -> some View {
+        VStack(spacing: 2) {
+            Text(top).font(.geist(12)).lineLimit(1)
+            Text(big).font(.geist(17, .semibold)).lineLimit(1)
+        }
+        .foregroundStyle(MacPlanInk.tipText)
+        .padding(.vertical, 8).padding(.horizontal, 14)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(MacPlanInk.tipFill))
+        .fixedSize()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func coin(_ p: AheadPayment, side: CGFloat, on: Bool, top: Double) -> some View {
+        let m = L.money
+        let lead: String = p.name + ", " + MacPlanAhead.longDate(p.iso) + ", " + m.f(p.amount) + (p.comesIn ? " coming in" : "")
+        let outside: String = p.counted ? "" : ", " + p.note + ", not in this balance"
+        return Button { pick(on ? nil : p.id) } label: {
+            MacPayCoin(icon: p.icon, kind: p.kind, side: side, on: on)
+                .opacity(p.counted ? 1 : 0.55)
+                .frame(width: max(side, 30), height: max(side, 30))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle(scale: 0.92, animation: Motion.bounce))
+        .help(p.name + " · " + MacPlanAhead.shortDate(p.iso) + " · " + m.num(p.amount))
+        .accessibilityLabel(lead + outside)
+        .accessibilityHint(on ? "Hides it on the line" : "Shows it on the line")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// The balance as steps: from today's cash, each day slopes by the everyday spending, then drops (or
+/// jumps) by that day's payments. Closed, it is the faded area under the line.
+private struct MacPlanSteps: Shape {
+    var series: [Double]
+    var cash: Double
+    var daily: Double
+    var x: (Int) -> CGFloat
+    var y: (Double) -> CGFloat
+    var base: CGFloat
+    var closed: Bool
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        guard !series.isEmpty else { return p }
+        p.move(to: CGPoint(x: x(0), y: y(cash)))
+        p.addLine(to: CGPoint(x: x(0), y: y(series[0])))
+        for k in 1..<series.count {
+            let before: Double = series[k - 1] - daily
+            p.addLine(to: CGPoint(x: x(k), y: y(before)))
+            p.addLine(to: CGPoint(x: x(k), y: y(series[k])))
+        }
+        if closed {
+            p.addLine(to: CGPoint(x: x(series.count - 1), y: base))
+            p.addLine(to: CGPoint(x: x(0), y: base))
+            p.closeSubpath()
+        }
+        return p
+    }
+}
+
+/// A level across the chart (the cushion).
+private struct MacPlanLevel: Shape {
+    var y: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: y))
+        p.addLine(to: CGPoint(x: rect.maxX, y: y))
+        return p
+    }
+}
+
+/// A Coming up row: the payment's coin, its name over its day (and "Overdue" or "cheque"), the
+/// amount; lit while its coin is picked, with › to open its page. Click it to pick its coin.
+@MainActor
+private struct MacPlanUpRow: View {
+    var item: AheadItem
+    var L: Ledger
+    var first: Bool
+    var on: Bool
+    var open: (label: String, run: () -> Void)?
+    /// It's on the 30-day chart (a row further out, "Through February", isn't): a click picks its
+    /// coin; otherwise a click opens its page, and pay further out is only a note.
+    var onChart: Bool = true
+    var action: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if onChart {
+                Button(action: action) { content }
+                    .buttonStyle(.press)
+                    .help(item.note)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(aria)
+                    .accessibilityHint(on ? "Hides it on the line" : "Shows it on the line")
+                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityActions {
+                        if let open { Button(open.label, action: open.run) }
+                    }
+            } else if let open {
+                Button(action: open.run) { content }
+                    .buttonStyle(.press)
+                    .help(item.note + " · " + open.label)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(aria)
+                    .accessibilityHint(open.label)
+                    .accessibilityAddTraits(.isButton)
+            } else {
+                content
+                    .help(item.note)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(aria)
+            }
+            if on, let open {
+                Button(action: open.run) {
+                    LineGlyph(name: "chevron.right", size: 15, weight: 2.4).foregroundStyle(Tok.sub)
+                        .frame(width: 28, height: 36)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+                .help(open.label)
+                .accessibilityLabel(open.label)
+            }
+        }
+        .padding(.horizontal, 8)
+        .background {
+            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(on ? MacPlanInk.wash : Color.clear)
+        }
+        .overlay(alignment: .top) {
+            if !first && !on { Rectangle().fill(MacPlanInk.line).frame(height: 1).padding(.horizontal, 8) }
+        }
+        .padding(.horizontal, -8)
+        .contextMenu {
+            if let open { Button(open.label, action: open.run) }
+        }
+    }
+
+    private var amount: String {
+        item.amt > 0 ? "+" + L.money.num(item.amt) : L.money.num(-item.amt)
+    }
+
+    private var day: String {
+        let d: String = MacPlanAhead.shortDate(item.iso)
+        if item.late { return d + " · Overdue" }
+        if item.kind.isCheque { return d + " · cheque" }
+        return d
+    }
+
+    /// "Tuesday, December 15, Debt payments, out AED 3,758, From your payoff plan"
+    private var aria: String {
+        let head: String = WaitList.weekdayName(item.iso) + ", " + MacPlanAhead.longDate(item.iso) + ", " + item.name
+        let money: String = (item.amt > 0 ? ", in " : ", out ") + L.money.f(abs(item.amt))
+        let outside: String = item.counted ? "" : ", not in the balance"
+        return head + money + ", " + item.note + outside
+    }
+
+    private var content: some View {
+        HStack(spacing: 12) {
+            MacPayCoin(icon: item.icon, kind: item.kind, side: 32)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).font(.geist(14, .medium)).foregroundStyle(Tok.text).lineLimit(1)
+                Text(day).font(.geist(12)).foregroundStyle(item.late ? Tok.hot : Tok.sub).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(amount).font(.geist(14, .semibold)).monospacedDigit()
+                .foregroundStyle(item.amt > 0 ? Tok.cap : (item.counted ? Tok.text : Tok.sub))
+                .lineLimit(1).fixedSize()
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+// MARK: The small cards
+
+/// Want to buy: ❄️ what waits and 🫙 what's saved up for, three of each; Open. A tile opens the page on
+/// that thing.
+@MainActor
+private struct MacPlanWantCard: View {
+    var L: Ledger
+    var a: AheadForecast
+    @Environment(MacRouter.self) private var router
+    @Environment(\.macNarrow) private var narrow
+
+    var body: some View {
+        let m = L.money
+        let waiting: [WaitItem] = WantList.waiting(L.household)
+        let saving: [Planned] = WantList.saving(L.planned)
+        let wait: (amount: Double, until: String)? = AheadPicks.canWait(L, a)
+        VStack(alignment: .leading, spacing: 0) {
+            MacPlanHead(title: "Want to buy") {
+                GlowButton("Open", kind: .glass, compact: true, height: 30, fontSize: 13, hPad: 13) { router.open(.want) }
+                    .accessibilityLabel("Open Want to buy")
+            }
+            if let wait {
+                Text("\(m.num(wait.amount)) can wait for \(RentJar.shortDay(wait.until))")
+                    .font(.geist(12, .medium)).foregroundStyle(MacPlanInk.amber)
+                    .padding(.top, 6)
+                    .accessibilityLabel("\(m.f(wait.amount)) can wait for \(MacPlanAhead.longDate(wait.until)), while the next 30 days dip under the cushion")
+            }
+            if waiting.isEmpty && saving.isEmpty {
+                Spacer(minLength: 0)
+                Text("Something you'd like? Wait first, save up, or buy now.")
+                    .font(.geist(13)).foregroundStyle(Tok.sub)
+                    .fixedSize(horizontal: false, vertical: true)
+                GlowButton("Add something", icon: "plus", kind: .glass, compact: true, height: 38, fontSize: 13, hPad: 14) {
+                    router.open(.want)
+                    router.open(.plan(.wantAdd))
+                }
+                .padding(.top, 10)
+                Spacer(minLength: 0)
+            } else {
+                section("❄️", "Waiting", more: waiting.count - 3)
+                    .padding(.top, 10)
+                HStack(spacing: 8) {
+                    ForEach(waiting.prefix(3)) { w in
+                        tile(w.id, icon: w.icon, price: m.num(w.amt), word: WantList.waitWord(w, today: L.todayIso),
+                             ice: true, ratio: nil,
+                             aria: "\(w.name), \(m.f(w.amt)), waiting, \(WantList.waitWord(w, today: L.todayIso))")
+                    }
+                    if waiting.isEmpty { emptySlot("Nothing waiting") }
+                }
+                .frame(maxHeight: .infinity)
+                .padding(.top, 8)
+                section("🫙", "Saving up", more: saving.count - 3)
+                    .padding(.top, 12)
+                HStack(spacing: 8) {
+                    ForEach(saving.prefix(3)) { p in
+                        let saved: Double = max(0, p.saved ?? 0)
+                        let ratio: Double = p.cost > 0 ? min(1, saved / p.cost) : 0
+                        tile(p.id, icon: WantList.icon(p), price: m.num(p.cost), word: nil, ice: false, ratio: ratio,
+                             aria: "\(p.name), \(m.f(saved)) of \(m.f(p.cost)) put away")
+                    }
+                    if saving.isEmpty { emptySlot("Nothing saved up for") }
+                }
+                .frame(maxHeight: .infinity)
+                .padding(.top, 8)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .macPlanCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Want to buy")
+    }
+
+    private func section(_ icon: String, _ title: String, more: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(icon).accessibilityHidden(true)
+            Text(title)
+            if more > 0 { Text("· \(more) more") }
+        }
+        .font(.geist(12)).foregroundStyle(Tok.sub)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func emptySlot(_ text: String) -> some View {
+        Text(text).font(.geist(12)).foregroundStyle(Tok.sub)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(MacPlanInk.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+    }
+
+    private func tile(_ id: String, icon: String, price: String, word: String?, ice: Bool, ratio: Double?, aria: String) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return Button {
+            MacPlanPick.want = id
+            router.open(.want)
+        } label: {
+            VStack(spacing: 3) {
+                Text(icon).font(.system(size: narrow ? 30 : 38))
+                Text(price).font(.geist(15, .semibold)).foregroundStyle(Tok.text).lineLimit(1).minimumScaleFactor(0.7)
+                if let word {
+                    Text(word).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                if let ratio {
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(MacPlanInk.wash).overlay(Capsule().strokeBorder(MacPlanInk.line, lineWidth: 1))
+                            Capsule().fill(MacPlanInk.okGradient).frame(width: g.size.width * CGFloat(ratio))
+                        }
+                    }
+                    .frame(height: 6)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                }
+            }
+            .padding(.vertical, 8).padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background {
+                if ice {
+                    shape.fill(LinearGradient(colors: [MacPlanInk.iceA, MacPlanInk.iceB], startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(shape.strokeBorder(MacPlanInk.iceEdge, lineWidth: 1))
+                } else {
+                    shape.fill(MacPlanInk.wash).overlay(shape.strokeBorder(MacPlanInk.line, lineWidth: 1))
+                }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(PressStyle(scale: 0.96, animation: Motion.bounce))
+        .macPlanHover()
+        .accessibilityLabel(aria)
+        .accessibilityHint("Opens Want to buy on it")
+    }
+}
+
+/// Studio cheques: a floor per cheque in a row, the next cheque's date and what's in; opens the page.
+@MainActor
+private struct MacPlanStudioCard: View {
+    var L: Ledger
+    @Environment(MacRouter.self) private var router
+
+    var body: some View {
+        let m = L.money
+        let rows = StudioPlan.rows(L.household, today: L.todayIso)
+        let next: StudioRow? = StudioPlan.next(rows)
+        let cleared: Int = rows.filter { $0.state == .cleared }.count
+        let aria: String = cardLabel(rows, next, cleared: cleared, m)
+        Button { router.open(.studio) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                MacPlanHead(title: "Studio cheques") { Text("🏗️").font(.system(size: 22)) }
+                if rows.isEmpty {
+                    Text("Buying a place in cheques? See what to put away each month.")
+                        .font(.geist(12)).foregroundStyle(Tok.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(spacing: 4) {
+                        ForEach(rows.prefix(10)) { r in floor(r) }
+                    }
+                    .frame(height: 26)
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(next.map { DateKit.date($0.cheque.due).formatted(.dateTime.month(.abbreviated).day().year()) } ?? "All cleared")
+                            .font(.geist(12)).foregroundStyle(Tok.sub)
+                        Spacer(minLength: 6)
+                        if let n = next {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(m.num(n.saved)).font(.geist(14, .semibold)).foregroundStyle(Tok.text)
+                                Text("of \(m.num(n.cheque.amt))").font(.geist(12)).foregroundStyle(Tok.sub)
+                            }
+                        }
+                    }
+                    .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .macPlanCard()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .macPlanHover()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func cardLabel(_ rows: [StudioRow], _ next: StudioRow?, cleared: Int, _ m: Money) -> String {
+        if rows.isEmpty { return "Studio cheques, none yet. Opens Studio cheques" }
+        guard let n = next else { return "Studio cheques, all \(rows.count) cleared. Opens Studio cheques" }
+        let day: String = MacPlanAhead.longDate(n.cheque.due)
+        return "Studio cheques, next on \(day), \(m.f(n.saved)) of \(m.f(n.cheque.amt)) in, \(cleared) of \(rows.count) cleared. Opens Studio cheques"
+    }
+
+    @ViewBuilder
+    private func floor(_ r: StudioRow) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        switch r.state {
+        case .cleared:
+            shape.fill(LinearGradient(colors: [Color(hex: 0x3E7F70), Color(hex: 0x235549)], startPoint: .top, endPoint: .bottom))
+        case .next:
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    shape.fill(MacPlanInk.wash)
+                    Rectangle().fill(LinearGradient(colors: [MacPlanInk.lime, MacPlanInk.cyan], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: g.size.width * CGFloat(r.ratio))
+                }
+                .clipShape(shape)
+                .overlay(shape.strokeBorder(MacPlanInk.ring, lineWidth: 2))
+            }
+        case .later:
+            shape.strokeBorder(MacPlanInk.faintEdge, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+        }
+    }
+}
+
+/// Debt-free: ⚡ Faster and 🏁 Normal end, from the same plans as Debts; opens the Payoff timeline.
+@MainActor
+private struct MacPlanDebtCard: View {
+    var L: Ledger
+    @Environment(MacRouter.self) private var router
+
+    var body: some View {
+        let none: Bool = L.allDebts.isEmpty
+        let normal: String = L.debtFreeLabel
+        let faster: String = L.debtFreeFasterLabel
+        let owed: Double = L.allDebts.reduce(0.0) { $0 + $1.balance }
+        let aria: String = none ? "Debt-free, nothing owed. Opens the Payoff timeline"
+            : "Debt-free: faster \(faster), normal end \(normal), \(L.money.f(owed)) left. Opens the Payoff timeline"
+        Button { router.open(.payoff) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                MacPlanHead(title: "Debt-free") { Text("🎉").font(.system(size: 22)) }
+                if none {
+                    Text("Nothing owed").font(.geist(21, .semibold)).foregroundStyle(Tok.text)
+                } else {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("⚡ Faster").font(.geist(12)).foregroundStyle(Tok.sub)
+                            Text(faster).font(.geist(21, .semibold)).tracking(em: -0.02, size: 21)
+                                .foregroundStyle(faster == "Not at this rate" ? Tok.hot : Tok.text)
+                                .lineLimit(1).minimumScaleFactor(0.6)
+                        }
+                        Spacer(minLength: 8)
+                        VStack(alignment: .trailing, spacing: 3) {
+                            Text("🏁 Normal end").font(.geist(12)).foregroundStyle(Tok.sub)
+                            Text(normal).font(.geist(21, .semibold)).tracking(em: -0.02, size: 21)
+                                .foregroundStyle(normal == "Not at this rate" ? Tok.hot : Tok.sub)
+                                .lineLimit(1).minimumScaleFactor(0.6)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .macPlanCard()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .macPlanHover()
+        .help(none ? "Nothing owed" : "\(L.money.f(owed)) left · \(L.money.f(L.debtMonthly + L.extraPayment)) a month")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Goals: what's in them all, and each goal's picture with how full it is; opens Goals.
+@MainActor
+private struct MacPlanGoalsCard: View {
+    var L: Ledger
+    @Environment(HouseholdStore.self) private var store
+    @Environment(MacRouter.self) private var router
+
+    var body: some View {
+        let m = L.money
+        let goals: [Goal] = Array(L.goals.prefix(5))
+        let parts: [String] = goals.map { "\($0.name) \(GoalArt.percent(saved: L.saved($0), target: $0.target))%" }
+        let aria: String = L.goals.isEmpty ? "Goals, none yet. Opens Goals"
+            : "Goals, \(m.f(L.inPots)) saved: " + parts.joined(separator: ", ") + ". Opens Goals"
+        Button { router.go(.goals) } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                MacPlanHead(title: "Goals") {
+                    Text(m.num(L.inPots)).font(.geist(14, .semibold)).foregroundStyle(Tok.text)
+                }
+                if goals.isEmpty {
+                    Text("What are you saving towards? Each goal is a picture that fills with colour.")
+                        .font(.geist(12)).foregroundStyle(Tok.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(spacing: 8) {
+                        ForEach(goals) { g in
+                            let ratio: Double = GoalArt.fill(saved: L.saved(g), target: g.target)
+                            VStack(spacing: 6) {
+                                Text(MacGoalPhotos.picture(g, store).emoji).font(.system(size: 22))
+                                GeometryReader { geo in
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(MacPlanInk.wash).overlay(Capsule().strokeBorder(MacPlanInk.line, lineWidth: 1))
+                                        Capsule().fill(MacPlanInk.okGradient).frame(width: geo.size.width * CGFloat(ratio))
+                                    }
+                                }
+                                .frame(height: 6)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .macPlanCard()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.press)
+        .macPlanHover()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(aria)
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Your month (kept from Plan ahead's planned buys, now the iPhone's month): what comes in, the bills,
+/// the budget, what the buys being saved up for need this month, the studio cheques' part, and what's
+/// left, as one bar with its key.
+@MainActor
+private struct MacPlanMonthCard: View {
+    var L: Ledger
+    @Environment(MacRouter.self) private var router
+
+    var body: some View {
+        let month = AheadMonth(L)
+        let m = L.money
+        let over = month.left < 0
+        let leftText: String = over ? "Over \(m.f(-month.left))" : "Left \(m.f(month.left))"
+        let rest: String = over ? "over by \(m.f(-month.left))" : "left \(m.f(month.left))"
+        let aria: String = "Your month: bills \(m.f(month.bills)), budget \(m.f(month.budget)), buys saved up for \(m.f(month.buys)), "
+            + "studio cheques \(m.f(month.cheques)), \(rest) of \(m.f(month.income)) coming in"
+        VStack(alignment: .leading, spacing: 10) {
+            MacPlanHead(title: "Your month") {
+                Text("\(m.num(month.income)) coming in").font(.geist(12)).foregroundStyle(Tok.sub)
+            }
+            MacAheadSliceBar(slices: [
+                MacAheadSlice(id: "bills", value: month.bills, fill: AnyShapeStyle(MacAheadInk.billSlice)),
+                MacAheadSlice(id: "budget", value: month.budget, fill: AnyShapeStyle(MacAheadInk.budgetSlice)),
+                MacAheadSlice(id: "buys", value: month.buys, fill: AnyShapeStyle(Color(hex: 0xF3C86B))),
+                MacAheadSlice(id: "cheques", value: month.cheques, fill: AnyShapeStyle(Color(hex: 0x8FE3F0))),
+                MacAheadSlice(id: "left", value: max(0, month.left), fill: AnyShapeStyle(MacAheadInk.left)),
+            ], height: 16)
+            FlowRow(spacing: 14) {
+                key("Bills \(m.num(month.bills))", AnyShapeStyle(MacAheadInk.billSlice))
+                key("Budget \(m.num(month.budget))", AnyShapeStyle(MacAheadInk.budgetSlice))
+                key("Buys \(m.num(month.buys))", AnyShapeStyle(Color(hex: 0xF3C86B)))
+                if month.cheques >= 0.5 { key("Studio \(m.num(month.cheques))", AnyShapeStyle(Color(hex: 0x8FE3F0))) }
+                key(leftText, AnyShapeStyle(MacAheadInk.left), color: over ? Tok.hot : Tok.sub)
+                Button { router.open(.item(.planned, who: nil, id: nil)) } label: {
+                    Text("Plan a buy").font(.geist(12, .medium)).foregroundStyle(Tok.cap)
+                }
+                .buttonStyle(.plain)
+                .help("A big buy you both vote on, with what to set aside each month")
+                .accessibilityHint("Opens a new planned buy")
+            }
+        }
+        .macPlanCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(aria)
+    }
+
+    private func key(_ text: String, _ swatch: AnyShapeStyle, color: Color = Tok.sub) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 3, style: .circular).fill(swatch).frame(width: 9, height: 9)
+            Text(text).font(.geist(11)).foregroundStyle(color).lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: Headings
 
 /// The ".lay" line: 11pt medium uppercase, .08em, grey; 16 above, 6 in, 10 below.
 private struct MacAheadLay<Trailing: View>: View {
@@ -319,137 +1099,6 @@ private struct MacAheadLayText: View {
             .foregroundStyle(color)
             .lineLimit(1)
             .padding(.vertical, -1.65)
-    }
-}
-
-/// A soft note inside a card.
-private struct MacAheadSoftNote: View {
-    var text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        Text(text).font(.geist(13)).foregroundStyle(Tok.sub)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 6)
-    }
-}
-
-// MARK: Coming up rows
-
-private enum MacAheadRange { case three, all }
-
-/// What a row is; also its order on a day.
-private enum MacAheadKind: Int { case debt = 0, bill, income, low, goal, buy }
-
-private struct MacAheadItem: Identifiable {
-    let id: String
-    /// "yyyy-MM-dd"
-    let iso: String
-    let name: String
-    let note: String
-    /// Positive comes in, negative goes out, 0 has no amount (the lowest balance).
-    let amt: Double
-    let kind: MacAheadKind
-    var hot: Bool = false
-    /// A subscription's charge: opens Subscriptions instead of Bills.
-    var sub: Bool = false
-    /// The card or loan Debts opens on (nil: the payoff plan).
-    var target: String? = nil
-}
-
-private struct MacAheadWeek: Identifiable {
-    let index: Int
-    let title: String
-    var rows: [MacAheadItem]
-    var id: Int { index }
-}
-
-/// A row: the date (15/600 over the weekday 10pt, 46 wide), the 8pt dot, the name over its
-/// note, the amount and, when it opens a page, the chevron. The line above all but the first.
-@MainActor
-private struct MacAheadRow: View {
-    var item: MacAheadItem
-    var L: Ledger
-    var first: Bool
-    var open: (() -> Void)?
-
-    var body: some View {
-        if let open {
-            Button(action: open) { content }
-                .buttonStyle(.press)
-                .modifier(MacDebtHover())
-                .help(hint)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(aria)
-                .accessibilityHint(hint)
-                .accessibilityAddTraits(.isButton)
-        } else {
-            content
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(aria)
-        }
-    }
-
-    private var hint: String {
-        if item.kind == .bill { return item.sub ? "Opens Subscriptions" : "Opens Bills" }
-        return "Opens Debts"
-    }
-
-    private var ink: Color { open == nil ? Tok.text : MacAheadInk.link }
-
-    private var dot: Color {
-        switch item.kind {
-        case .debt: return MacAheadInk.debtDot
-        case .bill: return Tok.text
-        case .income: return Tok.cap
-        case .low: return item.hot ? Tok.hot : Tok.cap
-        case .goal: return MacAheadInk.goalDot
-        case .buy: return MacAheadInk.buyDot
-        }
-    }
-
-    private var amount: String? {
-        if item.amt == 0 { return nil }
-        return item.amt > 0 ? "+" + L.money.num(item.amt) : L.money.num(item.amt)
-    }
-
-    private var aria: String {
-        let date: String = MacAhead.weekday(item.iso) + " " + MacAhead.dayText(L, item.iso)
-        let head: String = date + ", " + item.name
-        let money: String = item.amt == 0 ? "" : (item.amt > 0 ? ", in " : ", out ") + L.money.f(abs(item.amt))
-        return head + money + ", " + item.note
-    }
-
-    private var content: some View {
-        HStack(spacing: 12) {
-            VStack(spacing: 2) {
-                Text(MacAhead.dayText(L, item.iso)).font(.geist(15, .semibold)).foregroundStyle(ink)
-                    .multilineTextAlignment(.center).lineLimit(2)
-                Text(MacAhead.weekday(item.iso).uppercased()).font(.geist(10)).tracking(em: 0.06, size: 10)
-                    .foregroundStyle(Tok.sub).lineLimit(1)
-            }
-            .frame(width: 46)
-            Circle().fill(dot).frame(width: 8, height: 8)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.name).font(.geist(14)).foregroundStyle(ink).lineLimit(2)
-                Text(item.note).font(.geist(12)).foregroundStyle(item.hot ? Tok.hot : Tok.sub).lineLimit(2)
-            }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if let amount {
-                Text(amount).font(.geist(14, .medium)).foregroundStyle(item.amt > 0 ? Tok.cap : ink)
-                    .lineLimit(1).fixedSize()
-            }
-            if open != nil {
-                LineGlyph(name: "chevron.right", size: 18, weight: 2.2).foregroundStyle(ink).opacity(0.6)
-            }
-        }
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        .overlay(alignment: .top) {
-            if !first { Rectangle().fill(MacAheadInk.upLine).frame(height: 1) }
-        }
     }
 }
 
@@ -485,318 +1134,12 @@ private struct MacAheadLinkCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
         }
         .buttonStyle(.press)
-        .modifier(MacDebtHover())
+        .macPlanHover()
         .help(hint)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(aria)
         .accessibilityHint(hint)
         .accessibilityAddTraits(.isButton)
-    }
-}
-
-// MARK: Coming up: the numbers
-
-/// Everything in Coming up, worked out from the ledger ("yyyy-MM-dd" in calendar months).
-private enum MacAhead {
-    static let weekTitles = ["This week", "Next week", "Week after", "Later"]
-
-    /// Today and the next 20 days, or the last day of the month after next.
-    static func end(_ L: Ledger, _ r: MacAheadRange) -> String {
-        switch r {
-        case .three:
-            let d = DateKit.cal.date(byAdding: .day, value: 20, to: L.today) ?? L.today
-            return DateKit.iso(d)
-        case .all:
-            return day(DateKit.addMonths(L.calendarYm, 2), 31)
-        }
-    }
-
-    /// "February": the month after next.
-    static func lastMonthName(_ L: Ledger) -> String {
-        DateKit.monthName(DateKit.addMonths(L.calendarYm, 2))
-    }
-
-    /// A day of a month, clamped to the month's length.
-    static func day(_ ym: String, _ d: Int) -> String {
-        ym + "-" + DateKit.pad(min(max(d, 1), Loans.dim(ym)))
-    }
-
-    static func monthsBetween(_ a: String, _ b: String) -> Int {
-        let (ya, ma) = DateKit.parts(a)
-        let (yb, mb) = DateKit.parts(b)
-        return (yb * 12 + mb) - (ya * 12 + ma)
-    }
-
-    /// This month and each one up to the end.
-    static func months(_ L: Ledger, through end: String) -> [String] {
-        let last = String(end.prefix(7))
-        var out: [String] = []
-        var m = L.calendarYm
-        while m <= last && out.count < 4 {
-            out.append(m)
-            m = DateKit.addMonths(m, 1)
-        }
-        return out
-    }
-
-    /// "15" in this month, "Jan 1" after it.
-    static func dayText(_ L: Ledger, _ iso: String) -> String {
-        let d = Int(iso.suffix(2)) ?? 1
-        if iso.hasPrefix(L.calendarYm) { return "\(d)" }
-        return DateKit.monthName(String(iso.prefix(7)), short: true) + " \(d)"
-    }
-
-    /// "Tue"
-    static func weekday(_ iso: String) -> String {
-        let w = DateKit.cal.component(.weekday, from: DateKit.date(iso)) - 1
-        return DateKit.weekdays[max(0, min(6, w))]
-    }
-
-    /// "4 goals", "4 goals · 1 trip"
-    static func pictureCount(_ L: Ledger) -> String {
-        let g = L.goals.count
-        let t = L.trips.count
-        let goals = "\(g) goal" + (g == 1 ? "" : "s")
-        let trips = "\(t) trip" + (t == 1 ? "" : "s")
-        if t == 0 { return goals }
-        if g == 0 { return trips }
-        return goals + " · " + trips
-    }
-
-    /// "3 cards · 2 loans"
-    static func debtCounts(_ L: Ledger) -> String {
-        let c = L.cards.count
-        let l = L.activeLoans.count
-        var parts: [String] = []
-        if c > 0 { parts.append("\(c) card" + (c == 1 ? "" : "s")) }
-        if l > 0 { parts.append("\(l) loan" + (l == 1 ? "" : "s")) }
-        return parts.joined(separator: " · ")
-    }
-
-    /// Every row up to `end`, by date.
-    static func items(_ L: Ledger, _ fc: Ledger.Forecast, through end: String) -> [MacAheadItem] {
-        let ms = months(L, through: end)
-        var out: [MacAheadItem] = []
-        out += bills(L, ms, end)
-        out += loans(L, end)
-        out += cards(L, end)
-        out += extra(L, ms, end)
-        out += pay(L, ms, end)
-        out += lowest(L, fc, end)
-        out += goals(L, end)
-        out += buys(L, end)
-        return out.sorted(by: before)
-    }
-
-    private static func before(_ a: MacAheadItem, _ b: MacAheadItem) -> Bool {
-        if a.iso != b.iso { return a.iso < b.iso }
-        if a.kind != b.kind { return a.kind.rawValue < b.kind.rawValue }
-        return a.name < b.name
-    }
-
-    /// In 7-day blocks from today: This week, Next week, Week after, then Later.
-    static func weeks(_ L: Ledger, _ items: [MacAheadItem]) -> [MacAheadWeek] {
-        var out: [MacAheadWeek] = []
-        for it in items {
-            let k = min(3, max(0, L.daysUntil(it.iso)) / 7)
-            if let i = out.firstIndex(where: { $0.index == k }) {
-                out[i].rows.append(it)
-            } else {
-                out.append(MacAheadWeek(index: k, title: weekTitles[k], rows: [it]))
-            }
-        }
-        return out
-    }
-
-    /// Unpaid bills on their day each month (this month's late ones today, "Overdue"). A bill
-    /// that shows a loan's installment is a debt row under the loan's name ("32 of 60"). Fix 16:
-    /// a month skipped (`BillSkip`, on the iPhone) isn't coming, as in `MoneyAhead`; the next is.
-    private static func bills(_ L: Ledger, _ ms: [String], _ end: String) -> [MacAheadItem] {
-        var out: [MacAheadItem] = []
-        let today = L.todayIso
-        for b in L.bills where !L.billEnded(b) {
-            let loan: Debt? = b.debtId.flatMap { id in L.debts.first { $0.id == id } }
-            for m in ms where !(b.paid[m] ?? false) && !BillSkip.isSkipped(b, ym: m) {
-                let due = day(m, b.day)
-                // Late only after its last day (`Ledger.payBy`: your parents' rent's window).
-                let late: Bool = L.isLate(b, due: due)
-                let gone: Bool = due < today
-                if gone && m != L.calendarYm { continue }
-                let at = gone ? today : due
-                guard at <= end else { continue }
-                let id = "bill-\(b.id)-\(m)"
-                if let d = loan {
-                    let note = late ? "Overdue" : loanNote(L, d, month: m)
-                    out.append(MacAheadItem(id: id, iso: at, name: d.name, note: note, amt: -b.amt, kind: .debt,
-                                            hot: late, target: d.id))
-                } else {
-                    let note = late ? "Overdue" : (b.sub ? "Subscription" : "Bills")
-                    out.append(MacAheadItem(id: id, iso: at, name: b.name, note: note, amt: -b.amt, kind: .bill,
-                                            hot: late, sub: b.sub))
-                }
-            }
-        }
-        return out
-    }
-
-    /// "32 of 60": which installment falls in that month.
-    private static func loanNote(_ L: Ledger, _ d: Debt, month m: String) -> String {
-        let st = L.loanState(d)
-        guard let next = st.nextDue, let term = st.termMonths ?? d.termMonths, term > 0 else { return d.kindLabel }
-        let n = st.installmentsPaid + 1 + max(0, monthsBetween(String(next.prefix(7)), m))
-        return "\(min(n, term)) of \(term)"
-    }
-
-    /// Loans no bill shows: each installment from the next one on (a late one today).
-    private static func loans(_ L: Ledger, _ end: String) -> [MacAheadItem] {
-        var out: [MacAheadItem] = []
-        let today = L.todayIso
-        for d in L.activeLoans where L.loanBill(d) == nil {
-            let st = L.loanState(d)
-            guard let next = st.nextDue, st.installment > 0 else { continue }
-            let count = max(1, min(st.installmentsLeft, 4))
-            for j in 0..<count {
-                let first: String? = d.firstDue.flatMap { $0.count >= 10 ? $0 : nil }
-                let later: String = first.map { Loans.nthDue($0, st.installmentsPaid + j) } ?? Loans.nthDue(next, j)
-                let due: String = j == 0 ? next : later
-                let late = due < today
-                let at = late ? today : due
-                guard at <= end else { break }
-                let note = late ? "Overdue" : loanNote(L, d, month: String(due.prefix(7)))
-                out.append(MacAheadItem(id: "loan-\(d.id)-\(j)", iso: at, name: d.name, note: note,
-                                        amt: -st.installment, kind: .debt, hot: late, target: d.id))
-            }
-        }
-        return out
-    }
-
-    /// Each card with something on it: its next statement due.
-    private static func cards(_ L: Ledger, _ end: String) -> [MacAheadItem] {
-        var out: [MacAheadItem] = []
-        for a in L.cards {
-            let cs = L.cardState(a)
-            guard cs.owedOnCard >= 0.5, let due = cs.nextDue, due <= end else { continue }
-            out.append(MacAheadItem(id: "card-\(a.id)", iso: due, name: "\(a.name) statement", note: cardNote(L, a),
-                                    amt: -cs.owedOnCard, kind: .debt, target: a.id))
-        }
-        return out
-    }
-
-    /// "Shared card ··0937", "Bashar ··5512".
-    private static func cardNote(_ L: Ledger, _ a: Account) -> String {
-        let owner: String = a.who == .joint ? "Shared card" : L.name(a.who)
-        guard let last = a.last4, !last.isEmpty else { return owner }
-        return owner + " ··" + last
-    }
-
-    /// The payoff plan's extra each month, on the payment day of the debt it goes to first.
-    private static func extra(_ L: Ledger, _ ms: [String], _ end: String) -> [MacAheadItem] {
-        let amt = L.extraPayment
-        guard amt > 0, !L.allDebts.isEmpty else { return [] }
-        let d = extraDay(L)
-        var out: [MacAheadItem] = []
-        for m in ms {
-            let at = day(m, d)
-            guard at >= L.todayIso, at <= end else { continue }
-            out.append(MacAheadItem(id: "extra-\(m)", iso: at, name: "Debt payments", note: "From your payoff plan",
-                                    amt: -amt, kind: .debt))
-        }
-        return out
-    }
-
-    private static func extraDay(_ L: Ledger) -> Int {
-        let snow = L.strategy == "snowball"
-        let ordered: [DebtLine] = L.allDebts.sorted { snow ? $0.balance < $1.balance : $0.apr > $1.apr }
-        if let id = ordered.first?.id, let d = dueDay(L, id) { return d }
-        return L.household.incomes.first(where: { $0.amt > 0 })?.day ?? 1
-    }
-
-    private static func dueDay(_ L: Ledger, _ id: String) -> Int? {
-        if let a = L.cards.first(where: { $0.id == id }) {
-            return a.dueDay.flatMap { $0 > 0 ? $0 : nil }
-        }
-        guard let d = L.debts.first(where: { $0.id == id }) else { return nil }
-        if Loans.isPlan(d) {
-            return L.cards.first(where: { $0.id == d.acct })?.dueDay.flatMap { $0 > 0 ? $0 : nil }
-        }
-        return L.loanState(d).nextDue.flatMap { Int($0.suffix(2)) }
-    }
-
-    /// Pay from tomorrow on, one row a day ("Salaries in · Bashar and Eman").
-    private static func pay(_ L: Ledger, _ ms: [String], _ end: String) -> [MacAheadItem] {
-        var byDay: [String: [Income]] = [:]
-        for inc in L.household.incomes where inc.amt > 0 {
-            for m in ms {
-                let at = day(m, inc.day)
-                if at > L.todayIso && at <= end { byDay[at, default: []].append(inc) }
-            }
-        }
-        return byDay.map { entry -> MacAheadItem in
-            let list = entry.value
-            var names: [String] = []
-            for inc in list where !names.contains(L.name(inc.who)) { names.append(L.name(inc.who)) }
-            let total: Double = list.reduce(0.0) { $0 + $1.amt }
-            let title = list.count > 1 ? "Salaries in" : "Salary in"
-            return MacAheadItem(id: "pay-\(entry.key)", iso: entry.key, name: title,
-                                note: names.joined(separator: " and "), amt: total, kind: .income)
-        }
-    }
-
-    /// The lowest point of the 30-day forecast (when it isn't today), against the cushion.
-    private static func lowest(_ L: Ledger, _ fc: Ledger.Forecast, _ end: String) -> [MacAheadItem] {
-        guard !L.accounts.isEmpty, let low = fc.series.min(), let k = fc.series.firstIndex(of: low), k > 0 else { return [] }
-        let d = DateKit.cal.date(byAdding: .day, value: k, to: L.today) ?? L.today
-        let at = DateKit.iso(d)
-        guard at <= end else { return [] }
-        let cushion = L.money.f(L.cushion)
-        let below = low < L.cushion
-        let note = below ? "Below your \(cushion) cushion" : "Still above your \(cushion) cushion"
-        return [MacAheadItem(id: "low", iso: at, name: "Lowest balance, \(L.money.f(low))", note: note,
-                             amt: 0, kind: .low, hot: below)]
-    }
-
-    /// Goals needed by a month in range, on its last day, with what they'll have by then.
-    private static func goals(_ L: Ledger, _ end: String) -> [MacAheadItem] {
-        var out: [MacAheadItem] = []
-        for g in L.goals where g.target > 0 {
-            guard let due = g.due, due.count >= 7 else { continue }
-            let ym = String(due.prefix(7))
-            let at = day(ym, 31)
-            guard at >= L.todayIso, at <= end else { continue }
-            let n = max(0, monthsBetween(L.calendarYm, ym))
-            let reach: Double = min(g.target, L.saved(g) + g.monthly * Double(n))
-            out.append(MacAheadItem(id: "goal-\(g.id)", iso: at, name: g.name, note: "Goal reaches \(L.money.f(reach))",
-                                    amt: -g.target, kind: .goal))
-        }
-        return out
-    }
-
-    /// Planned buys: one with a month on the last day of that month; one without a month only
-    /// once you've both said yes, at the end of the month it fits.
-    private static func buys(_ L: Ledger, _ end: String) -> [MacAheadItem] {
-        var out: [MacAheadItem] = []
-        let spare = max(0, L.leftToAssign)
-        let safe = L.safeToSpend
-        for p in L.planned {
-            guard let m = MacBuys.month(p) else { continue }
-            let ym: String = max(m, L.calendarYm)
-            let at = day(ym, 31)
-            guard at <= end else { continue }
-            let note: String = "Planned buy, " + MacBuys.voteNote(L, p, both: "set aside by then")
-            out.append(MacAheadItem(id: "buy-\(p.id)", iso: at, name: p.name, note: note, amt: -p.cost, kind: .buy))
-        }
-        for p in L.planned where p.A && p.B && MacBuys.month(p) == nil {
-            var ym = L.calendarYm
-            if safe < p.cost {
-                guard spare > 0 else { continue }
-                ym = DateKit.addMonths(L.calendarYm, Int((p.cost / spare).rounded(.up)))
-            }
-            let at = day(ym, 31)
-            guard at <= end else { continue }
-            out.append(MacAheadItem(id: "buy-\(p.id)", iso: at, name: p.name, note: "Planned buy, both said yes",
-                                    amt: -p.cost, kind: .buy))
-        }
-        return out
     }
 }
 
@@ -917,7 +1260,7 @@ private struct MacAheadPictureCard<Pill: View>: View {
         }
         .clipShape(shape)
         .overlay(shape.strokeBorder(MacAheadInk.coverBorder, lineWidth: 1).allowsHitTesting(false))
-        .modifier(MacDebtHover())
+        .macPlanHover()
     }
 }
 
@@ -1120,117 +1463,6 @@ private struct MacAheadTripCard: View {
     }
 }
 
-// MARK: Forecast
-
-/// Cash in current and cash accounts over the next 30 days: "Next 30 days", the chart with the
-/// cushion dashed, the lowest point, and today's cash and the cash in 30 days.
-@MainActor
-private struct MacAheadForecastCard: View {
-    var L: Ledger
-    var fc: Ledger.Forecast
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var drawn = false
-
-    var body: some View {
-        let series = fc.series
-        let cushion = L.cushion
-        let minV = series.min() ?? 0
-        let minIdx = series.firstIndex(of: minV) ?? 0
-        let low = minV < cushion
-        let noAccounts = L.accounts.isEmpty
-        let end = series.last ?? fc.cash
-        let lowest: String = "Lowest \(L.money.f(minV)) on \(shortDay(minIdx)). Your cushion is \(L.money.f(cushion))."
-        let line: String = noAccounts ? "Add an account and your bills, and the next 30 days appear here."
-            : (low ? lowest + " That’s below your cushion." : lowest)
-        let cash: String = "Today \(L.money.f(fc.cash)) · in 30 days \(L.money.f(end))"
-        let a11y: String = "Cash forecast: lowest point \(L.money.f(minV)) on \(shortDay(minIdx)), "
-            + (low ? "below" : "above") + " your \(L.money.f(cushion)) cushion. " + cash
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Next 30 days").font(.geist(15)).foregroundStyle(Tok.sub2)
-            chart(series, cushion: cushion)
-                .frame(height: 90)
-                .padding(.top, 10)
-                .help(cash)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(a11y)
-            Text(line).font(.geist(13)).foregroundStyle(low && !noAccounts ? Tok.hot : Tok.sub)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 6)
-            if !noAccounts {
-                Text(cash).font(.geist(13)).foregroundStyle(Tok.sub2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-                    .accessibilityHidden(true)
-            }
-        }
-        .glassCard(padding: 22, radius: 34)
-        .onAppear {
-            guard !drawn else { return }
-            withAnimation(reduce ? nil : .easeOut(duration: 1.0)) { drawn = true }
-        }
-    }
-
-    private func chart(_ series: [Double], cushion: Double) -> some View {
-        let lo: Double = min(series.min() ?? 0, cushion)
-        let hi: Double = max(series.max() ?? 0, cushion)
-        return ZStack {
-            MacAheadLevelLine(value: cushion, lo: lo, hi: hi)
-                .stroke(MacAheadInk.cushion, style: StrokeStyle(lineWidth: 1, dash: [4, 5]))
-            MacAheadSeriesLine(values: series, lo: lo, hi: hi)
-                .trim(from: 0, to: drawn || reduce ? 1 : 0)
-                .stroke(Tok.accentGradient, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
-        }
-    }
-
-    /// "Jan 2"
-    private func shortDay(_ offset: Int) -> String {
-        let d = DateKit.cal.date(byAdding: .day, value: offset, to: L.today) ?? L.today
-        return "\(DateKit.monthName(DateKit.ym(d), short: true)) \(DateKit.day(d))"
-    }
-}
-
-/// Where a value sits on the chart: between 20/96 (the highest) and 78/96 (the lowest).
-private enum MacAheadPlot {
-    static func y(_ v: Double, lo: Double, hi: Double, height h: CGFloat) -> CGFloat {
-        let top = h * 20 / 96
-        let bottom = h * 78 / 96
-        let span = hi - lo
-        guard span > 0 else { return (top + bottom) / 2 }
-        return top + CGFloat((hi - v) / span) * (bottom - top)
-    }
-}
-
-private struct MacAheadSeriesLine: Shape {
-    var values: [Double]
-    var lo: Double
-    var hi: Double
-
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        let n = max(values.count - 1, 1)
-        for k in values.indices {
-            let x = rect.width * CGFloat(k) / CGFloat(n)
-            let pt = CGPoint(x: x, y: MacAheadPlot.y(values[k], lo: lo, hi: hi, height: rect.height))
-            if k == 0 { p.move(to: pt) } else { p.addLine(to: pt) }
-        }
-        return p
-    }
-}
-
-private struct MacAheadLevelLine: Shape {
-    var value: Double
-    var lo: Double
-    var hi: Double
-
-    func path(in rect: CGRect) -> Path {
-        let y = MacAheadPlot.y(value, lo: lo, hi: hi, height: rect.height)
-        var p = Path()
-        p.move(to: CGPoint(x: 0, y: y))
-        p.addLine(to: CGPoint(x: rect.width, y: y))
-        return p
-    }
-}
-
 // MARK: Bills and Subscriptions tiles
 
 /// A tile: its picture on top, the title 10 under it and its line 2 under that. Opens its page.
@@ -1258,7 +1490,7 @@ private struct MacAheadTile<Top: View>: View {
             .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
         }
         .buttonStyle(.press)
-        .modifier(MacDebtHover())
+        .macPlanHover()
         .help(hint)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(aria)
@@ -1502,161 +1734,6 @@ enum MacBuys {
     }
 }
 
-/// A buy's slice of the month.
-private struct MacBuyPart: Identifiable {
-    let id: String
-    let amount: Double
-    let color: Color
-}
-
-/// A month of money for the bar: what comes in, the bills, the budget, the buys' set-asides
-/// and what's left.
-private struct MacBuyMonth {
-    let income: Double
-    let bills: Double
-    let budget: Double
-    let buys: Double
-
-    var left: Double { income - bills - budget - buys }
-
-    init(_ L: Ledger, buys: Double) {
-        income = L.income
-        bills = MacBuyMonth.bills(L)
-        budget = MacBuyMonth.budget(L)
-        self.buys = buys
-    }
-
-    /// As Budget's bills: each bill this month (what was paid, else its amount; a loan's bill
-    /// counts with the debts), each debt's monthly payment (card plans post into a category)
-    /// and the payoff plan's extra.
-    static func bills(_ L: Ledger) -> Double {
-        let loanIds = Set(L.debts.map(\.id))
-        var sum = 0.0
-        for r in L.billRows {
-            if let id = r.bill.debtId, loanIds.contains(id) { continue }
-            let key = "bill-\(r.bill.id)-\(r.paidKey)"
-            let paid: Tx? = r.isPaid ? L.tx.first(where: { $0.id == key }) : nil
-            sum += paid?.amt ?? r.bill.amt
-        }
-        let planIds = Set(L.plans.map(\.id))
-        let debts: Double = L.allDebts.filter { !planIds.contains($0.id) }.reduce(0.0) { $0 + $1.min }
-        return sum + debts + L.extraPayment
-    }
-
-    /// The spending jars' limits (categories that aren't bills), pocket money and the goals'
-    /// monthly savings.
-    static func budget(_ L: Ledger) -> Double {
-        var sum = L.goalsMonthly
-        for r in L.rows {
-            if r.group == .personal {
-                sum += r.limit
-                continue
-            }
-            let j = L.jar(of: r)
-            if j != "bill" { sum += r.limit }
-        }
-        return sum
-    }
-}
-
-/// The month bar (16 tall): bills, budget, each buy in its colour and what's left; the key
-/// under it.
-@MainActor
-private struct MacBuyMonthBar: View {
-    var L: Ledger
-    var month: MacBuyMonth
-    var buys: [MacBuyPart]
-
-    var body: some View {
-        let over = month.left < 0
-        let leftText: String = over ? "Over \(L.money.f(-month.left))" : "Left \(L.money.f(month.left))"
-        VStack(alignment: .leading, spacing: 0) {
-            MacAheadSliceBar(slices: slices, height: 16).padding(.top, 10)
-            FlowRow(spacing: 12) {
-                key("Bills", AnyShapeStyle(MacAheadInk.billSlice))
-                key("Budget", AnyShapeStyle(MacAheadInk.budgetSlice))
-                key("Buys", AnyShapeStyle(LinearGradient(colors: [Color(hex: 0xF3E56B), Color(hex: 0xF5A0A4)],
-                                                         startPoint: .leading, endPoint: .trailing)))
-                key(leftText, AnyShapeStyle(MacAheadInk.left), color: over ? Tok.hot : Tok.sub)
-            }
-            .padding(.top, 8)
-        }
-        .help(aria)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(aria)
-    }
-
-    private var slices: [MacAheadSlice] {
-        var out: [MacAheadSlice] = [
-            MacAheadSlice(id: "bills", value: month.bills, fill: AnyShapeStyle(MacAheadInk.billSlice)),
-            MacAheadSlice(id: "budget", value: month.budget, fill: AnyShapeStyle(MacAheadInk.budgetSlice)),
-        ]
-        for b in buys {
-            out.append(MacAheadSlice(id: "buy-" + b.id, value: b.amount, fill: AnyShapeStyle(b.color)))
-        }
-        out.append(MacAheadSlice(id: "left", value: max(0, month.left), fill: AnyShapeStyle(MacAheadInk.left)))
-        return out
-    }
-
-    /// "Each month: bills AED 17,987, budget AED 7,000, planned buys AED 2,750, left AED 3,763
-    /// of AED 31,500 coming in"
-    private var aria: String {
-        let m = L.money
-        let rest: String = month.left < 0 ? "over by \(m.f(-month.left))" : "left \(m.f(month.left))"
-        let parts: String = "bills \(m.f(month.bills)), budget \(m.f(month.budget)), planned buys \(m.f(month.buys))"
-        return "Each month: " + parts + ", " + rest + " of \(m.f(month.income)) coming in"
-    }
-
-    private func key(_ text: String, _ swatch: AnyShapeStyle, color: Color = Tok.sub) -> some View {
-        HStack(spacing: 5) {
-            RoundedRectangle(cornerRadius: 3, style: .circular).fill(swatch).frame(width: 9, height: 9)
-            Text(text).font(.geist(11)).foregroundStyle(color).lineLimit(1)
-        }
-    }
-}
-
-/// "Planned buys" with what they take a month, the month bar, a row per buy and "+ Plan a buy".
-@MainActor
-private struct MacAheadBuysCard: View {
-    var L: Ledger
-    @Environment(MacRouter.self) private var router
-
-    var body: some View {
-        let buys = MacBuys.sorted(L)
-        let parts: [MacBuyPart] = buys.enumerated().map { pair -> MacBuyPart in
-            let amount: Double = MacBuys.perMonth(pair.element, L) ?? 0
-            return MacBuyPart(id: pair.element.id, amount: amount, color: MacBuys.color(pair.offset))
-        }
-        let total: Double = parts.reduce(0.0) { $0 + $1.amount }
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text("Planned buys").font(.geist(15)).foregroundStyle(Tok.sub2)
-                    .accessibilityLabel("Planned buys, \(L.money.f(total)) a month to set aside")
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                Text("\(L.money.f(total))/mo").font(.geist(13)).foregroundStyle(Tok.sub)
-                    .lineLimit(1)
-                    .contentTransition(.numericText())
-                    .accessibilityHidden(true)
-            }
-            MacBuyMonthBar(L: L, month: MacBuyMonth(L, buys: total), buys: parts)
-            ForEach(Array(buys.enumerated()), id: \.element.id) { k, p in
-                MacBuyRow(item: p, ledger: L, color: MacBuys.color(k), first: k == 0)
-            }
-            if buys.isEmpty {
-                MacAheadSoftNote("Nothing planned yet. Plan a buy to see what to set aside each month.").padding(.top, 8)
-            }
-            GlowButton("Plan a buy", icon: "plus", kind: .glass, full: true, height: 48, fontSize: 15) {
-                router.open(.item(.planned, who: nil, id: nil))
-            }
-            .padding(.top, 10)
-            .help("A big buy you both vote on, with what to set aside each month")
-            .accessibilityHint("Opens a new planned buy")
-        }
-        .glassCard(padding: 22, radius: 34)
-    }
-}
-
 /// A buy's tile (30% corners, the buy's colour, a 2pt light ring inside).
 struct MacBuyIcon: View {
     var icon: String
@@ -1684,143 +1761,6 @@ struct MacBuyKindBadge: View {
             .background(Capsule().fill(need ? MacAheadInk.need : MacAheadInk.want))
             .fixedSize()
             .accessibilityHidden(true)
-    }
-}
-
-/// Saved so far (6 tall, the buy's colour).
-private struct MacBuySavedTrack: View {
-    var ratio: Double
-    var color: Color
-
-    var body: some View {
-        Capsule().fill(MacAheadInk.b8)
-            .frame(height: 6)
-            .overlay(alignment: .leading) {
-                GeometryReader { g in
-                    Capsule().fill(color).frame(width: g.size.width * CGFloat(Money.pct(ratio)))
-                }
-            }
-            .clipShape(Capsule())
-    }
-}
-
-/// A buy: its icon (42), the name with NEED or WANT, saved so far under it, and on the right
-/// the set-aside over "/mo ·" and its month. Click to open the planned panel. Right-click for
-/// whether it fits, both votes, Mark bought (once you've both said yes), Edit and Delete.
-@MainActor
-private struct MacBuyRow: View {
-    var item: Planned
-    var ledger: Ledger
-    var color: Color
-    var first: Bool
-    @Environment(HouseholdStore.self) private var store
-    @Environment(MacRouter.self) private var router
-    @State private var confirmBuy = false
-    @State private var confirmDelete = false
-
-    var body: some View {
-        let L = ledger
-        let p = item
-        let a = L.household.nameA
-        let b = L.household.nameB
-        let both = p.A && p.B
-        let me = store.me
-        let mine: Bool = me == .a ? p.A : p.B
-        Button(action: open) { content(L) }
-            .buttonStyle(.press)
-            .modifier(MacDebtHover())
-            .help(L.verdict(p) + " · " + MacBuys.voteNote(L, p, both: "both said yes"))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(aria(L))
-            .accessibilityHint("Opens it to change the cost, month or note")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityActions {
-                if me != .joint {
-                    Button(mine ? "Take back your yes" : "Say yes") { store.vote(p, who: me) }
-                }
-                if both {
-                    Button("Mark bought") { confirmBuy = true }
-                }
-            }
-            .contextMenu {
-                Section(L.verdict(p)) {
-                    Button { store.vote(p, who: .a) } label: {
-                        Label(p.A ? "\(a) takes back yes" : "\(a) says yes", systemImage: p.A ? "xmark" : "checkmark")
-                    }
-                    Button { store.vote(p, who: .b) } label: {
-                        Label(p.B ? "\(b) takes back yes" : "\(b) says yes", systemImage: p.B ? "xmark" : "checkmark")
-                    }
-                    if both {
-                        Button { confirmBuy = true } label: { Label("Mark bought", systemImage: "bag") }
-                    }
-                }
-                Button(action: open) { Label("Edit", systemImage: "pencil") }
-                Button(role: .destructive) { confirmDelete = true } label: { Label("Delete", systemImage: "trash") }
-            }
-            .confirmationDialog("Mark \(p.name) bought?", isPresented: $confirmBuy, titleVisibility: .visible) {
-                Button("Mark bought") { store.buyPlanned(p, account: L.mainAccountId ?? "") }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("Logs \(L.money.f(p.cost)) as a Shopping expense today and takes it off the plan.")
-            }
-            .confirmationDialog("Delete \(p.name)?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) { store.deletePlanned(p.id) }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text("It comes off the plan.")
-            }
-    }
-
-    private func open() { router.open(.item(.planned, who: nil, id: item.id)) }
-
-    private func content(_ L: Ledger) -> some View {
-        let p = item
-        let ratio: Double = p.cost > 0 ? MacBuys.saved(p) / p.cost : 0
-        let per: Double? = MacBuys.perMonth(p, L)
-        let amount: String = per.map { L.money.num($0) } ?? "—"
-        let when: String = MacBuys.month(p).map { DateKit.monthName($0, short: true) } ?? "no month"
-        return HStack(spacing: 12) {
-            MacBuyIcon(icon: MacBuys.icon(p), color: color, size: 42)
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(spacing: 6) {
-                    Text(p.name).font(.geist(15, .medium)).foregroundStyle(Tok.text).lineLimit(1)
-                    if let k = p.kind, k == "need" || k == "want" { MacBuyKindBadge(kind: k) }
-                    if p.A && p.B {
-                        Image(systemName: "checkmark.circle.fill").font(.system(size: 12))
-                            .foregroundStyle(Tok.cap)
-                            .accessibilityHidden(true)
-                    }
-                }
-                MacBuySavedTrack(ratio: ratio, color: color)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 0) {
-                Text(amount).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
-                Text("/mo ·").font(.geist(11)).foregroundStyle(Tok.sub)
-                    .padding(.top, 2)
-                Text(when).font(.geist(11)).foregroundStyle(Tok.sub)
-            }
-            .fixedSize()
-        }
-        .padding(.vertical, 10)
-        .frame(minHeight: 56)
-        .contentShape(Rectangle())
-        .overlay(alignment: .top) {
-            if !first { Rectangle().fill(MacAheadInk.upLine).frame(height: 1) }
-        }
-    }
-
-    /// "Stand mixer, want, AED 1,600 by January, AED 1,200 saved, set aside AED 400 a month,
-    /// waiting on Bashar"
-    private func aria(_ L: Ledger) -> String {
-        let p = item
-        let m = L.money
-        let kind: String = p.kind == "need" ? ", need" : (p.kind == "want" ? ", want" : "")
-        let cost: String = p.cost > 0 ? m.f(p.cost) : "no cost yet"
-        let by: String = MacBuys.month(p).map { " by " + DateKit.monthName($0) } ?? ", no month yet"
-        let per: String = MacBuys.perMonth(p, L).map { ", set aside \(m.f($0)) a month" } ?? ""
-        let votes: String = ", " + MacBuys.voteNote(L, p, both: "both said yes")
-        return p.name + kind + ", " + cost + by + ", \(m.f(MacBuys.saved(p))) saved" + per + votes
     }
 }
 
