@@ -157,6 +157,8 @@ struct MacHouseholdHost: View {
         Group {
             if store.household != nil {
                 MacMainWindow()
+                    // After Log spending saves: what's left in the jar, and "A subscription?".
+                    .overlay(alignment: .bottom) { MacSavedBar().padding(.bottom, 22) }
             } else if store.missing {
                 MacMissingHousehold()
             } else {
