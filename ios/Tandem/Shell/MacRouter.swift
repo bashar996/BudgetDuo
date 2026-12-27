@@ -187,6 +187,10 @@ final class MacRouter {
     var activityAccount: String?
     /// Bills: the day picked on the calendar.
     var billDay: Int?
+    /// Payoff timeline: the extra a month being tried (nil: the saved one) and the debt picked
+    /// on it. Kept here so both survive a visit to the Buyout test.
+    var payoffDraft: Double?
+    var payoffPick: String?
     /// Undo toasts.
     var undo: Tx?
     var importUndo: ImportUndo?
