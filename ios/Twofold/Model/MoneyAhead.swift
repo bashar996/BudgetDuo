@@ -7,7 +7,9 @@ import Foundation
 // - Bills on their day each calendar month, unless that month is marked paid (`Bill.paid`). This
 //   month's late unpaid bills fall today. A bill that shows a loan's installment is that loan's
 //   payment (under the loan's name). The bill picked as your parents' rent is "Parents' cheque",
-//   with its number in the book of 12.
+//   with its number in the book of 12, on its first day; it's late only after its last day
+//   (`Ledger.payBy`: the 1st to the 3rd, say), and until then an unpaid one falls today, "Due by
+//   Dec 3".
 // - Subscriptions: monthly ones like any bill; weekly ones on each charge day from tomorrow; yearly
 //   ones only on their renewal day (`Ledger.subCharges`). Never while paused, never after
 //   `stopAfter`.
@@ -237,11 +239,14 @@ enum MoneyAhead {
             for m in ms where !(b.paid[m] ?? false) && !BillSkip.isSkipped(b, ym: m) {
                 let due = day(m, b.day)
                 if b.sub, let stop = b.stopAfter, due > stop { continue }
-                let late = due < today
-                if late && m != L.calendarYm { continue }
-                let at = late ? today : due
+                // Late only after its last day (your parents' rent's window; any other bill's day).
+                let late: Bool = L.isLate(b, due: due)
+                let gone: Bool = due < today
+                if gone && m != L.calendarYm { continue }
+                let at = gone ? today : due
                 guard at <= end else { continue }
-                out.append(billItem(L, b, month: m, at: at, late: late))
+                let payBy: String? = gone && !late ? L.payBy(b, due: due) : nil
+                out.append(billItem(L, b, month: m, at: at, late: late, payBy: payBy))
             }
         }
         return out
@@ -269,7 +274,9 @@ enum MoneyAhead {
     }
 
     /// A bill's payment in a month: a loan's installment, your parents' cheque, a subscription or a bill.
-    private static func billItem(_ L: Ledger, _ b: Bill, month m: String, at: String, late: Bool) -> AheadItem {
+    /// `payBy`: its day went by but it isn't late yet (your parents' rent), so it says by when.
+    private static func billItem(_ L: Ledger, _ b: Bill, month m: String, at: String, late: Bool,
+                                 payBy: String? = nil) -> AheadItem {
         let id = "bill-\(b.id)-\(m)"
         if let lid = b.debtId, let d = L.debts.first(where: { $0.id == lid }) {
             let note: String = late ? "Overdue" : loanNote(L, d, month: m)
@@ -278,7 +285,9 @@ enum MoneyAhead {
         }
         if b.id == L.household.parentsBill {
             let n = parentsNumber(L.household, month: m)
-            let note: String = late ? "Overdue" : (n.map { "\($0) of 12" } ?? "Parents’ rent")
+            let numbered: String = n.map { "\($0) of 12" } ?? "Parents’ rent"
+            let byWhen: String? = payBy.map { "Due by " + RentJar.shortDay($0) }
+            let note: String = late ? "Overdue" : (byWhen ?? numbered)
             return AheadItem(id: id, iso: at, name: "Parents’ cheque", note: note, amt: -b.amt, kind: .parents,
                              icon: "🏡", late: late, ref: b.id)
         }
@@ -372,9 +381,10 @@ enum MoneyAhead {
         guard let s = RentJar.state(h, today: L.todayIso), let anchor = h.rentDate else { return [] }
         let counted = keptInBalance(h.rentAcct, L.accounts)
         let e = RentJar.every(h)
-        var step = RentJar.nextStep(anchor: anchor, every: e, today: L.todayIso)
+        let cd: Int = RentJar.chequeDay(h)
+        var step = RentJar.nextStep(anchor: anchor, every: e, today: L.todayIso, day: cd)
         var out: [AheadItem] = []
-        var date = RentJar.chequeDate(anchor: anchor, every: e, step: step)
+        var date = RentJar.chequeDate(anchor: anchor, every: e, step: step, day: cd)
         while date <= end && out.count < 6 {
             let note: String
             if !counted {
@@ -387,7 +397,7 @@ enum MoneyAhead {
             out.append(AheadItem(id: "rent-\(date)", iso: date, name: "Rent cheque", note: note, amt: -s.amt,
                                  kind: .rent, icon: "🏠", counted: counted, ref: "rent"))
             step += 1
-            date = RentJar.chequeDate(anchor: anchor, every: e, step: step)
+            date = RentJar.chequeDate(anchor: anchor, every: e, step: step, day: cd)
         }
         return out
     }

@@ -565,7 +565,7 @@ struct BillsView: View {
     private func row(_ c: BillCharge, first: Bool, on: Bool, _ L: Ledger) -> some View {
         let amount: String = L.money.f(c.amt)
         let skippedText: String = BillSkip.label(ym: String(c.iso.prefix(7)))
-        let lateDays: Int = max(1, Period.daysBetween(c.iso, L.todayIso))
+        let lateDays: Int = max(1, Period.daysBetween(c.lastDay, L.todayIso))
         let lateBy: String? = c.late ? "Late by " + MSKit.count(lateDays, "day") : nil
         var aria: String = "\(c.bill.name), \(c.weekday) \(c.day), \(amount)"
         if c.skipped { aria = "\(c.bill.name), \(c.weekday) \(c.day), \(skippedText)" }
@@ -854,10 +854,15 @@ struct BillsView: View {
                 out = "Paid"
             }
         } else if c.late {
-            let n: Int = max(1, Period.daysBetween(c.iso, L.todayIso))
+            let n: Int = max(1, Period.daysBetween(c.lastDay, L.todayIso))
             out = "Late by " + MSKit.count(n, "day")
+        } else if let by = c.payBy, c.iso <= L.todayIso {
+            // Your parents' rent, inside its window: due until its last day.
+            out = by == L.todayIso ? "Due today, its last day" : "Due by " + RenewalCheck.dayLabel(by)
         } else if c.iso == L.todayIso {
             out = "Due today"
+        } else if let by = c.payBy {
+            out = "Due " + RenewalCheck.dayLabel(c.iso) + " to " + RenewalCheck.dayLabel(by)
         } else {
             out = "Due " + RenewalCheck.dayLabel(c.iso)
         }
@@ -1285,8 +1290,13 @@ fileprivate struct BillCharge: Identifiable {
     let weekly: Bool
     /// Its payment entry, when there is one.
     let payment: Tx?
+    /// The last day it can be paid before it's late, when that's later than its day (your
+    /// parents' rent's window, `Ledger.payBy`).
+    var payBy: String? = nil
 
     var id: String { bill.id + "|" + iso }
+    /// The day lateness counts from.
+    var lastDay: String { payBy ?? iso }
     var day: Int { Int(iso.suffix(2)) ?? bill.day }
     var look: BillCalendar.Look { paid ? .paid : (skipped ? .skipped : (late ? .late : .due)) }
 
@@ -1372,8 +1382,12 @@ fileprivate struct BillsMonth {
             let amt: Double = paid ? (t?.amt ?? BillAmount.planned(b, ym: ym)) : price
             // Fix 16: skipped this month (never a weekly charge; a paid month is paid).
             let skipped: Bool = !weekly && BillSkip.isSkipped(b, ym: ym)
-            out.append(BillCharge(bill: b, iso: iso, paid: paid, late: !paid && !skipped && iso < L.todayIso,
-                                  skipped: skipped, amt: amt, weekly: weekly, payment: t))
+            // Late only after its last day (`Ledger.payBy`: your parents' rent's window).
+            let late: Bool = !paid && !skipped && L.isLate(b, due: iso)
+            let by: String = L.payBy(b, due: iso)
+            out.append(BillCharge(bill: b, iso: iso, paid: paid, late: late,
+                                  skipped: skipped, amt: amt, weekly: weekly, payment: t,
+                                  payBy: by == iso ? nil : by))
         }
         return out
     }

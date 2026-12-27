@@ -16,7 +16,7 @@ import Foundation
 // - which jars were poured: `Household.paydayLog["yyyy-MM"].jars` (the key is the budget month
 //   the payday falls in, `Payday.key`);
 // - the rent jar is the exception: pouring it puts the month's share into the rent jar
-//   (`Household.rentIn[key]`), so it counts as that month's 1st set-aside and the Rent jar page
+//   (`Household.rentIn[key]`), so it counts as that month's set-aside (its share, due on payday) and the Rent jar page
 //   shows it filled. A month already put in on the Rent jar page shows as poured here; nothing is
 //   counted twice;
 // - the left over going to the studio adds it to the next cheque's put-away for the payday's

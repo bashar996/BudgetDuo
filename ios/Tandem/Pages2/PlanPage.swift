@@ -617,9 +617,11 @@ private enum MacAhead {
             let loan: Debt? = b.debtId.flatMap { id in L.debts.first { $0.id == id } }
             for m in ms where !(b.paid[m] ?? false) {
                 let due = day(m, b.day)
-                let late = due < today
-                if late && m != L.calendarYm { continue }
-                let at = late ? today : due
+                // Late only after its last day (`Ledger.payBy`: your parents' rent's window).
+                let late: Bool = L.isLate(b, due: due)
+                let gone: Bool = due < today
+                if gone && m != L.calendarYm { continue }
+                let at = gone ? today : due
                 guard at <= end else { continue }
                 let id = "bill-\(b.id)-\(m)"
                 if let d = loan {
@@ -1320,7 +1322,7 @@ private struct MacAheadBillsTile: View {
             list.remove(at: k)
         }
         return list.prefix(8).map { (r: BillRow) -> MacAheadCoinItem in
-            let state: MacAheadCoinState = r.isPaid ? .paid : (r.due < L.todayIso ? .late : .due)
+            let state: MacAheadCoinState = r.isPaid ? .paid : (L.isLate(r.bill, due: r.due) ? .late : .due)
             return MacAheadCoinItem(id: r.id, state: state)
         }
     }

@@ -316,6 +316,8 @@ struct UsualSpend: Codable, Equatable {
         let cats: [Category] = Catalog.effective(h)
         guard let c = cats.first(where: { $0.id == cat }) else { return "Spending" }
         if c.group == .personal { return "Pocket money" }
+        // Your parents' rent's category is never a jar (`RentJar.parentsCat`).
+        if let p = h.parentsCat, p == c.id { return c.name }
         if c.id != WeekJar.subsCat
             && Catalog.jar(c.id, group: c.group, variable: c.variable, h) == "wk" {
             return "Weekly jar"

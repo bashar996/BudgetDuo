@@ -5,6 +5,9 @@ import XCTest
 final class RentJarTests: XCTestCase {
     private let today = "2026-12-12"
 
+    /// `Household.new`'s pays come on the 1st, so these tests' share goes in on the 1st (payday,
+    /// the default) as they were first written; nothing in them needed changing. The tests at the
+    /// end move payday and the cheque day.
     private func household(rent: Double = 19_500, every: Int = 3, date: String = "2027-02-01",
                            rentIn: [String: Double] = [:]) -> Household {
         var h = Household.new(uid: "u", nameA: "A", nameB: "B", currency: "AED")
@@ -132,6 +135,107 @@ final class RentJarTests: XCTestCase {
         XCTAssertNil(RentJar.parents(h, bills: [], today: today))
     }
 
+    // MARK: The share on payday, the cheque on its day
+
+    /// The biggest pay on `day` (payday), a smaller one on the 1st.
+    private func paid(on day: Int, _ h: Household) -> Household {
+        var h = h
+        h.incomes = [Income(who: .a, amt: 20_000, day: day), Income(who: .b, amt: 11_500, day: 1)]
+        return h
+    }
+
+    func testTheShareGoesInOnPayday() throws {
+        let h = paid(on: 25, household(date: "2027-02-10", rentIn: ["2026-11": 6500]))
+        // Dec 12: December's share is still to come, on payday (the 25th): on track, not behind.
+        let s = try XCTUnwrap(RentJar.state(h, today: "2026-12-12"))
+        XCTAssertEqual(s.months.map(\.date), ["2026-11-25", "2026-12-25", "2027-01-25"])
+        XCTAssertEqual(s.months.map(\.state), [.filled, .coming, .coming])
+        XCTAssertEqual(s.months.map(\.day), [25, 25, 25])
+        XCTAssertEqual(s.status, "On track")
+        XCTAssertTrue(s.followsPayday)
+        XCTAssertEqual(s.saveDay, 25)
+        XCTAssertEqual(s.nextShare, "2026-12-25")
+        // On payday it's due today; the day after, a month behind.
+        XCTAssertEqual(try XCTUnwrap(RentJar.state(h, today: "2026-12-25")).status, "Due today")
+        let after = try XCTUnwrap(RentJar.state(h, today: "2026-12-26"))
+        XCTAssertEqual(after.status, "1 month behind")
+        XCTAssertEqual(after.toPut?.ym, "2026-12")
+        XCTAssertEqual(after.nextShare, "2027-01-25")
+    }
+
+    func testTheShareFollowsAChangedPaydayOrItsOwnDay() throws {
+        var h = paid(on: 28, household(date: "2027-02-10", rentIn: ["2026-11": 6500]))
+        let s = try XCTUnwrap(RentJar.state(h, today: "2026-12-26"))
+        XCTAssertEqual(s.months[1].date, "2026-12-28")
+        XCTAssertEqual(s.status, "On track")
+        // A day of its own: the 20th, whatever payday is.
+        h.rentSaveDay = 20
+        let own = try XCTUnwrap(RentJar.state(h, today: "2026-12-20"))
+        XCTAssertFalse(own.followsPayday)
+        XCTAssertEqual(own.months.map(\.date), ["2026-11-20", "2026-12-20", "2027-01-20"])
+        XCTAssertEqual(own.status, "Due today")
+        XCTAssertEqual(try XCTUnwrap(RentJar.state(h, today: "2026-12-21")).status, "1 month behind")
+        // A day past a short month's end is that month's last day.
+        h.rentSaveDay = 31
+        XCTAssertEqual(try XCTUnwrap(RentJar.state(h, today: "2026-12-12")).months.map(\.date),
+                       ["2026-11-30", "2026-12-31", "2027-01-31"])
+    }
+
+    func testBudgetMonthsThatStartOnPayday() throws {
+        // Months start on the 25th: Payday pours the share for the budget month that payday opens
+        // ("2027-01" from Dec 25), so that month's share is due on that payday.
+        var h = paid(on: 25, household(date: "2027-02-10"))
+        h.cycleStart = 25
+        XCTAssertEqual(RentJar.saveDate("2027-01", day: 25, start: 25), "2026-12-25")
+        XCTAssertEqual(Payday.key("2026-12-25", h), "2027-01")
+        let s = try XCTUnwrap(RentJar.state(h, today: "2026-12-12"))
+        XCTAssertEqual(s.months.map(\.date), ["2026-10-25", "2026-11-25", "2026-12-25"])
+        // Calendar months: the day in the month itself.
+        XCTAssertEqual(RentJar.saveDate("2027-02", day: 30), "2027-02-28")
+    }
+
+    func testAChequeEveryThreeMonthsOnTheTenth() throws {
+        let h = paid(on: 25, household(date: "2027-02-10", rentIn: ["2026-11": 6500, "2026-12": 6500]))
+        let s = try XCTUnwrap(RentJar.state(h, today: "2026-12-12"))
+        XCTAssertEqual(s.cleared, ["2026-08-10", "2026-11-10"])
+        XCTAssertEqual(s.next, "2027-02-10")
+        XCTAssertEqual(s.later, "2027-05-10")
+        // January's share is due on Jan 25 (payday), not Jan 1.
+        XCTAssertEqual(try XCTUnwrap(RentJar.state(h, today: "2027-01-24")).status, "On track")
+        XCTAssertEqual(try XCTUnwrap(RentJar.state(h, today: "2027-01-25")).status, "Due today")
+        // Not put in: a month behind until the cheque clears …
+        XCTAssertEqual(try XCTUnwrap(RentJar.state(h, today: "2027-01-26")).behind, 1)
+        let onTheDay = try XCTUnwrap(RentJar.state(h, today: "2027-02-10"))
+        XCTAssertEqual(onTheDay.next, "2027-02-10")
+        XCTAssertEqual(onTheDay.behind, 1)
+        XCTAssertEqual(onTheDay.firstMissed?.ym, "2027-01")
+        // … the day after, the next cheque's months start: February's share is due on Feb 25.
+        let after = try XCTUnwrap(RentJar.state(h, today: "2027-02-11"))
+        XCTAssertEqual(after.next, "2027-05-10")
+        XCTAssertEqual(after.months.map(\.ym), ["2027-02", "2027-03", "2027-04"])
+        XCTAssertEqual(after.months.map(\.state), [.coming, .coming, .coming])
+        XCTAssertEqual(after.status, "On track")
+        XCTAssertEqual(after.nextShare, "2027-02-25")
+    }
+
+    func testTheChequeDayAndHowOften() throws {
+        var h = household(date: "2027-02-10")
+        // Without a day set, the cheque date's own day (as before).
+        XCTAssertEqual(RentJar.chequeDay(h), 10)
+        h.rentDay = 15
+        XCTAssertEqual(RentJar.chequeDay(h), 15)
+        XCTAssertEqual(try XCTUnwrap(RentJar.state(h, today: "2026-12-12")).next, "2027-02-15")
+        // Every 2 months instead, from the same cheque.
+        h.rentEvery = 2
+        XCTAssertEqual(try XCTUnwrap(RentJar.state(h, today: "2026-12-12")).next, "2026-12-15")
+        // The 31st: each month's last day when it's shorter, back to the 31st after.
+        h.rentDay = 31
+        h.rentEvery = 3
+        let s = try XCTUnwrap(RentJar.state(h, today: "2026-12-12"))
+        XCTAssertEqual(s.next, "2027-02-28")
+        XCTAssertEqual(s.later, "2027-05-31")
+    }
+
     func testUntil() {
         XCTAssertEqual(RentJar.until("2027-02-01", today: today), "7 weeks")
         XCTAssertEqual(RentJar.until("2026-12-20", today: today), "8 days")
@@ -237,7 +341,8 @@ final class StudioPlanTests: XCTestCase {
 }
 
 /// Fix e6: Budget's rent cards (`RentCards`: your own rent apart from your parents' cheques) and
-/// the parents' cheque counted once, as its bill (`ParentsCat`, `Ledger.jarRows`), today
+/// your parents' rent counted once: its category (`ParentsCat`, picked in its set-up or the
+/// bill's own) is never a jar, and the cheques never count in one (`Ledger.jarRows`), today
 /// Saturday Dec 12, 2026.
 final class ParentsRentTests: XCTestCase {
     private let today = "2026-12-12"
@@ -354,7 +459,8 @@ final class ParentsRentTests: XCTestCase {
         let h = household(rent: false, parents: true, budgets: ["kids": 2000, "groceries": 1000])
         let L = ledger(h, bills: [parentsBill(cat: "kids")],
                        tx: [cheque("2026-11", cat: "kids"), cheque("2026-12", cat: "kids")])
-        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", only: true))
+        // The default: the bill's own category.
+        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", chosen: false))
         XCTAssertEqual(L.parentsBillCat, "kids")
         let kids = try XCTUnwrap(L.rows.first { $0.id == "kids" })
         XCTAssertEqual(L.jar(of: kids), "bill")
@@ -377,53 +483,192 @@ final class ParentsRentTests: XCTestCase {
         XCTAssertFalse(WaitList.isWeekly(kids, moved, billCat: M.parentsBillCat))
     }
 
-    /// The same category with other spending in it too: it keeps its jar, but the cheque isn't
-    /// counted in it (this month's, or last month's for what rolls over).
-    func testASharedCategoryKeepsItsJarWithoutTheCheque() throws {
+    /// Changed (was testASharedCategoryKeepsItsJarWithoutTheCheque): the category is your parents'
+    /// rent by its set-up, not by what else is in it, so older entries logged by hand in it no
+    /// longer give it a jar back. They stay in the category's own total (Reports) and count once,
+    /// as your parents' rent: in December, with a cheque paid, the cheque is the month's rent; in
+    /// November (rolled over) too.
+    func testHandLoggedEntriesNeverGiveTheCategoryAJar() throws {
         var h = household(rent: false, parents: true, budgets: ["kids": 2000, "groceries": 1000])
         h.rollover = true
         let tx: [Tx] = [cheque("2026-11", cat: "kids"), spend("nov", "2026-11-20", "kids", 100),
                         cheque("2026-12", cat: "kids"), spend("toys", "2026-12-05", "kids", 150)]
         let L = ledger(h, bills: [parentsBill(cat: "kids")], tx: tx)
-        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", only: false))
-        XCTAssertNil(L.parentsBillCat)
+        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", chosen: false))
+        XCTAssertEqual(L.parentsBillCat, "kids")
         let raw = try XCTUnwrap(L.rows.first { $0.id == "kids" })
-        XCTAssertEqual(L.jar(of: raw), "kids")
-        // The budget rows still hold everything spent in the category …
+        XCTAssertEqual(L.jar(of: raw), "bill")
+        XCTAssertFalse(SpendingJars.rows(L).contains { $0.id == "kids" })
+        // The category's own total still holds everything logged in it (Reports) …
         XCTAssertEqual(raw.spent, 2150, accuracy: 0.001)
-        // … the jars count it without the cheques.
-        let jar = try XCTUnwrap(SpendingJars.rows(L).first { $0.id == "kids" })
-        XCTAssertEqual(jar.spent, 150, accuracy: 0.001)
-        XCTAssertEqual(jar.carry, 1900, accuracy: 0.001)
-        XCTAssertEqual(raw.carry, -100, accuracy: 0.001)
-        XCTAssertEqual(SpendingJars.spent(L), 150, accuracy: 0.001)
-        XCTAssertEqual(SpendingJars.spent(L, by: .joint), 150, accuracy: 0.001)
+        // … the month counts your parents' rent once: the cheque, not the cheque and the toys.
+        let counted = try XCTUnwrap(L.jarRows.first { $0.id == "kids" })
+        XCTAssertEqual(counted.spent, 2000, accuracy: 0.001)
+        XCTAssertEqual(counted.carry, 0, accuracy: 0.001)
+        XCTAssertEqual(L.parentsDoubled, 150, accuracy: 0.001)
+        XCTAssertEqual(L.totalSpent, 2000, accuracy: 0.001)
+        // No jar spends any of it.
+        XCTAssertEqual(SpendingJars.spent(L), 0, accuracy: 0.001)
+        XCTAssertEqual(SpendingJars.total(L), 1000, accuracy: 0.001)
         XCTAssertEqual(L.jarExpenses.map(\.id), ["toys"])
         let s = try XCTUnwrap(SafeToday.compute(L, carry: .spread))
-        XCTAssertEqual(s.monthSpent, 150, accuracy: 0.001)
+        XCTAssertEqual(s.monthSpent, 0, accuracy: 0.001)
+        // Log spending's "… left" never speaks for it, and the weekly jar never holds it.
+        var moved = h
+        moved.catJar = ["kids": "wk"]
+        let M = ledger(moved, bills: [parentsBill(cat: "kids")], tx: tx)
+        XCTAssertFalse(WeekJar.categories(M).contains { $0.id == "kids" })
     }
 
-    func testTheJarsThreeMonthAverageLeavesTheChequesOut() {
+    /// A month with no cheque paid: what was logged by hand is that month's parents' rent.
+    func testAMonthWithoutAChequeCountsWhatWasLoggedByHand() throws {
         let h = household(rent: false, parents: true, budgets: ["kids": 2000])
-        let tx: [Tx] = [cheque("2026-11", cat: "kids"), spend("nov", "2026-11-20", "kids", 90)]
-        let L = ledger(h, bills: [parentsBill(cat: "kids")], tx: tx)
-        XCTAssertEqual(L.average(of: "kids", months: 1), 2090, accuracy: 0.001)
-        XCTAssertEqual(L.jarAverage(of: "kids", months: 1), 90, accuracy: 0.001)
+        let bill = Bill(id: "p", day: 1, name: "Parents", amt: 2000, cat: "kids", sub: false, paid: [:])
+        let tx: [Tx] = [spend("cash", "2026-12-02", "kids", 2000)]
+        let L = ledger(h, bills: [bill], tx: tx)
+        let counted = try XCTUnwrap(L.jarRows.first { $0.id == "kids" })
+        XCTAssertEqual(counted.spent, 2000, accuracy: 0.001)
+        XCTAssertEqual(L.parentsDoubled, 0, accuracy: 0.001)
+        XCTAssertEqual(L.totalSpent, 2000, accuracy: 0.001)
+        XCTAssertEqual(RentJar.parentsSpent(L.monthExpenses, h, cat: "kids"), 2000, accuracy: 0.001)
+        // Paid by cheque as well: counted once.
+        var paid = bill
+        paid.paid = ["2026-12": true]
+        let both = ledger(h, bills: [paid], tx: tx + [cheque("2026-12", cat: "kids")])
+        XCTAssertEqual(both.totalSpent, 2000, accuracy: 0.001)
+        XCTAssertEqual(both.jarRows.first { $0.id == "kids" }?.spent ?? 0, 2000, accuracy: 0.001)
     }
 
-    func testAnotherBillInTheCategoryKeepsItsJar() {
+    /// Changed: the 3-month average on your parents' rent's category is their rent counted once
+    /// (it was the hand-logged entries only); a jar's average still leaves the cheques out.
+    func testTheThreeMonthAverageCountsTheRentOnce() {
+        let h = household(rent: false, parents: true, budgets: ["kids": 2000, "gifts": 500])
+        let tx: [Tx] = [cheque("2026-11", cat: "gifts"), spend("nov", "2026-11-20", "kids", 90),
+                        spend("card", "2026-11-21", "gifts", 40)]
+        var picked = h
+        picked.parentsCat = "kids"
+        let L = ledger(picked, bills: [parentsBill(cat: "gifts")], tx: tx)
+        XCTAssertEqual(L.average(of: "kids", months: 1), 90, accuracy: 0.001)
+        XCTAssertEqual(L.jarAverage(of: "kids", months: 1), 2000, accuracy: 0.001)
+        // Gifts keeps its jar, without the cheque filed under it.
+        XCTAssertEqual(L.average(of: "gifts", months: 1), 2040, accuracy: 0.001)
+        XCTAssertEqual(L.jarAverage(of: "gifts", months: 1), 40, accuracy: 0.001)
+    }
+
+    /// Changed (was testAnotherBillInTheCategoryKeepsItsJar): another bill in the category no
+    /// longer brings the jar back.
+    func testAnotherBillInTheCategoryStillNoJar() {
         let h = household(rent: false, parents: true, budgets: ["kids": 2000])
         let school = Bill(id: "s", day: 5, name: "School bus", amt: 300, cat: "kids", sub: false, paid: [:])
         let L = ledger(h, bills: [parentsBill(cat: "kids"), school])
-        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", only: false))
-        XCTAssertTrue(SpendingJars.rows(L).contains { $0.id == "kids" })
+        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", chosen: false))
+        XCTAssertFalse(SpendingJars.rows(L).contains { $0.id == "kids" })
     }
 
     func testABillCategoryStaysABill() {
         // Housing is a bill category anyway: nothing changes, the cheque is in the bills.
         let h = household(rent: false, parents: true, budgets: ["housing": 2000, "groceries": 1000])
         let L = ledger(h, bills: [parentsBill(cat: "housing")], tx: [cheque("2026-12", cat: "housing")])
-        XCTAssertEqual(L.parentsCat, ParentsCat(id: "housing", only: true))
+        XCTAssertEqual(L.parentsCat, ParentsCat(id: "housing", chosen: false))
         XCTAssertEqual(SpendingJars.rows(L).map(\.id), ["groceries"])
+    }
+
+    /// The picked bill is filed under Gifts, but the jar your parents' rent showed as is Kids &
+    /// family: picked in the set-up, Kids & family is their rent (no jar, older entries in it
+    /// counted once), and Gifts keeps its jar without the cheques.
+    func testAPickedCategoryApartFromTheBills() throws {
+        var h = household(rent: false, parents: true, budgets: ["kids": 2000, "gifts": 500, "groceries": 1000])
+        h.parentsCat = "kids"
+        let tx: [Tx] = [cheque("2026-12", cat: "gifts"), spend("old", "2026-12-03", "kids", 2000),
+                        spend("flowers", "2026-12-04", "gifts", 60)]
+        let L = ledger(h, bills: [parentsBill(cat: "gifts")], tx: tx)
+        XCTAssertEqual(L.parentsCat, ParentsCat(id: "kids", chosen: true))
+        XCTAssertEqual(L.parentsBillCat, "kids")
+        let ids: [String] = SpendingJars.rows(L).map(\.id)
+        XCTAssertFalse(ids.contains("kids"))
+        XCTAssertTrue(ids.contains("gifts"))
+        let gifts = try XCTUnwrap(SpendingJars.rows(L).first { $0.id == "gifts" })
+        XCTAssertEqual(gifts.spent, 60, accuracy: 0.001)
+        // The cheque is December's rent; the 2,000 logged by hand that month isn't added again.
+        XCTAssertEqual(L.jarRows.first { $0.id == "kids" }?.spent ?? 0, 2000, accuracy: 0.001)
+        XCTAssertEqual(L.parentsDoubled, 2000, accuracy: 0.001)
+        XCTAssertEqual(L.totalSpent, 2060, accuracy: 0.001)
+        // Reports keep the categories' own totals.
+        XCTAssertEqual(L.rows.first { $0.id == "kids" }?.spent ?? 0, 2000, accuracy: 0.001)
+        XCTAssertEqual(L.rows.first { $0.id == "gifts" }?.spent ?? 0, 2060, accuracy: 0.001)
+        // Month in a jar: one stone of 2,000 for the cheque, nothing in a jar for Kids & family.
+        let j = try XCTUnwrap(MonthJarBuilder.build(key: "2026-12", household: h, tx: tx, today: today,
+                                                    billCat: L.parentsBillCat))
+        XCTAssertEqual(j.total, 2060, accuracy: 0.001)
+        XCTAssertFalse(j.jars.contains { $0.cat == "kids" })
+    }
+
+    /// The default is the bill's own category; a picked one the household no longer has, pocket
+    /// money or Subscriptions falls back to it; a bill filed under pocket money has none.
+    func testTheCategoryDefaultsFromTheBill() {
+        var h = household(rent: false, parents: true)
+        XCTAssertEqual(RentJar.parentsCat(h, bills: [parentsBill(cat: "gifts")]), ParentsCat(id: "gifts", chosen: false))
+        h.parentsCat = "no-such-category"
+        XCTAssertEqual(RentJar.parentsCat(h, bills: [parentsBill(cat: "gifts")]), ParentsCat(id: "gifts", chosen: false))
+        h.parentsCat = "allowA"
+        XCTAssertEqual(RentJar.parentsCat(h, bills: [parentsBill(cat: "gifts")]), ParentsCat(id: "gifts", chosen: false))
+        h.parentsCat = WeekJar.subsCat
+        XCTAssertEqual(RentJar.parentsCat(h, bills: [parentsBill(cat: "gifts")]), ParentsCat(id: "gifts", chosen: false))
+        h.parentsCat = nil
+        XCTAssertNil(RentJar.parentsCat(h, bills: [parentsBill(cat: "allowA")]))
+        XCTAssertNil(RentJar.parentsCat(h, bills: [parentsBill(cat: WeekJar.subsCat)]))
+        // No bill picked, or it was deleted: no category, whatever was picked.
+        h.parentsCat = "kids"
+        XCTAssertNil(RentJar.parentsCat(h, bills: []))
+        XCTAssertNil(RentJar.parentsCat(household(rent: false, parents: false), bills: [parentsBill()]))
+    }
+
+    // MARK: Paying between the 1st and the 3rd
+
+    private func ledger(on day: String, _ h: Household, bills: [Bill]) -> Ledger {
+        Ledger(household: h, tx: [], accounts: [], bills: bills, goals: [], today: DateKit.date(day))
+    }
+
+    func testParentsChequeIsLateOnlyAfterItsLastDay() throws {
+        let h = household(rent: false, parents: true)
+        let bill = parentsBill(paidDecember: false)
+        // The default window: the bill's day (the 1st) to two days later.
+        XCTAssertTrue(RentJar.parentsDays(h, bill: bill) == (from: 1, to: 3))
+        for (day, late) in [("2026-12-01", false), ("2026-12-02", false), ("2026-12-03", false), ("2026-12-04", true)] {
+            let L = ledger(on: day, h, bills: [bill])
+            let row = try XCTUnwrap(L.billRows.first { $0.bill.id == "p" })
+            XCTAssertEqual(row.due, "2026-12-01")
+            XCTAssertEqual(L.payBy(row.bill, due: row.due), "2026-12-03")
+            XCTAssertEqual(L.isLate(row.bill, due: row.due), late, day)
+            XCTAssertEqual(RentJar.cards(L).parentsLate, late, day)
+            XCTAssertEqual(MoneyDate.late(L).isEmpty, !late, day)
+        }
+        let second = ledger(on: "2026-12-02", h, bills: [bill])
+        XCTAssertEqual(second.billStatus(try XCTUnwrap(second.billRows.first)), "Due by Dec 3")
+        let third = ledger(on: "2026-12-03", h, bills: [bill])
+        XCTAssertEqual(third.billStatus(try XCTUnwrap(third.billRows.first)), "Due today")
+        let fourth = ledger(on: "2026-12-04", h, bills: [bill])
+        XCTAssertEqual(fourth.billStatus(try XCTUnwrap(fourth.billRows.first)), "Overdue")
+        // Any other bill is late the day after its day, as before.
+        let phone = Bill(id: "ph", day: 1, name: "Phone", amt: 300, cat: "utilities", sub: false, paid: [:])
+        let L = ledger(on: "2026-12-02", h, bills: [bill, phone])
+        XCTAssertTrue(L.isLate(phone, due: "2026-12-01"))
+        XCTAssertEqual(L.payBy(phone, due: "2026-12-01"), "2026-12-01")
+    }
+
+    func testACustomWindow() throws {
+        var h = household(rent: false, parents: true)
+        h.parentsDayTo = 8
+        let bill = Bill(id: "p", day: 5, name: "Parents", amt: 2000, cat: "housing", sub: false, paid: [:])
+        XCTAssertTrue(RentJar.parentsDays(h, bill: bill) == (from: 5, to: 8))
+        XCTAssertFalse(ledger(on: "2026-12-08", h, bills: [bill]).isLate(bill, due: "2026-12-05"))
+        XCTAssertTrue(ledger(on: "2026-12-09", h, bills: [bill]).isLate(bill, due: "2026-12-05"))
+        // A last day before the first is the first; past a short month's end, its last day.
+        h.parentsDayTo = 2
+        XCTAssertTrue(RentJar.parentsDays(h, bill: bill) == (from: 5, to: 5))
+        h.parentsDayTo = 31
+        XCTAssertEqual(RentJar.parentsPayBy(h, bill: bill, due: "2027-02-05"), "2027-02-28")
+        XCTAssertEqual(RentJar.between(from: 1, to: 3), "between the 1st and the 3rd")
+        XCTAssertEqual(RentJar.between(from: 2, to: 2), "on the 2nd")
     }
 }

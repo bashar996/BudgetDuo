@@ -171,8 +171,8 @@ struct MacHomePage: View {
     }
 
     private func billRow(_ L: Ledger, _ b: BillRow, first: Bool) -> some View {
-        let late = !b.isPaid && L.daysUntil(b.due) < 0
-        let note: String = (b.isPaid ? "Paid" : L.dueStatus(b.due)) + " · " + L.money.f(b.bill.amt)
+        let late = !b.isPaid && L.isLate(b.bill, due: b.due)
+        let note: String = L.billStatus(b) + " · " + L.money.f(b.bill.amt)
         return HStack(spacing: 10) {
             Button { router.open(.item(.bill, who: nil, id: b.bill.id)) } label: {
                 ListRow(title: b.bill.name, sub: note, first: first, leading: {

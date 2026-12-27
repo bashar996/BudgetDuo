@@ -55,8 +55,9 @@ import SwiftUI
 //   opens Budget › Rent jar (`Route.rentJar`).
 // - Parents' rent (fix e6): while a parents' bill is picked, a card of its own beside the rent
 //   jar: 🏡, the monthly amount, how many of the 12 cheques are paid and whether this month's
-//   is. It opens the Rent jar page at your parents' cheques (`Route.rentParents`). The cheque is
-//   counted once, as its bill (`ParentsCat`, `Ledger.jarRows`).
+//   is (late only after its last day). It opens Budget › Parents' rent, a page of its own
+//   (`Route.rentParents`). Their rent's category (`ParentsCat`) is never a jar, and the cheque
+//   counts once, as its bill (`Ledger.jarRows`).
 //
 // The pace word (`BudPace`, the board's rule in Bud6Duo's `info`): a jar's "today line" is
 // where its spending would be if the money went evenly over its days: exp = limit × days gone
@@ -1110,7 +1111,22 @@ struct BudgetView: View {
     /// amount moves into the line while Pay sits on the right).
     private func billSub(_ L: Ledger, _ b: BudBill) -> String {
         if b.row.isPaid { return paidText(L, b) }
+        let by: String = L.payBy(b.row.bill, due: b.row.due)
+        if by != b.row.due { return L.money.f(b.amount) + " · " + windowLower(L, due: b.row.due, by: by) }
         return L.money.f(b.amount) + " · " + dueLower(L, b.row.due)
+    }
+
+    /// Your parents' rent, paid any day of its window (`Ledger.payBy`): "due Dec 1–3 · in 6
+    /// days", "due by Dec 3", "due today, its last day", "overdue since Dec 3".
+    private func windowLower(_ L: Ledger, due: String, by: String) -> String {
+        let n: Int = L.daysUntil(by)
+        if n < 0 { return "overdue since " + Blend.day(by) }
+        if n == 0 { return "due today, its last day" }
+        let d: Int = L.daysUntil(due)
+        if d <= 0 { return "due by " + Blend.day(by) }
+        let last: Int = Int(by.suffix(2)) ?? 0
+        let days: String = "\(d) day" + (d == 1 ? "" : "s")
+        return "due " + Blend.day(due) + "–\(last) · in " + days
     }
 
     private func paidText(_ L: Ledger, _ b: BudBill) -> String {
@@ -1454,7 +1470,7 @@ struct BudgetView: View {
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .padding(.top, 10)
                 .accessibilityHidden(true)
-            rentSub("Your own rent, paid by cheque every few months: a share goes in each 1st.")
+            rentSub("Your own rent, paid by cheque every few months: a share goes in each payday.")
             Spacer(minLength: 10)
             GlowButton("Set it up", kind: .outline, compact: true, height: 44) { rentSetup = true }
                 .accessibilityLabel("Set up the rent jar")
@@ -1464,22 +1480,24 @@ struct BudgetView: View {
     }
 
     /// Parents' rent (fix e6), beside the rent jar while a parents' bill is picked: 🏡, "Parents'
-    /// rent" and this month's cheque (paid, or to pay); how many of the 12 are paid; the monthly
-    /// amount. It opens the Rent jar page at your parents' cheques.
+    /// rent" and this month's cheque (paid, to pay, or late once its last day went by); how many
+    /// of the 12 are paid; the monthly amount and its days. It opens Budget › Parents' rent.
     private func parentsCard(_ L: Ledger, _ c: RentCards, _ b: ParentsBook) -> some View {
         let m = L.money
         let short: String = DateKit.monthName(c.month, short: true)
         let full: String = DateKit.monthName(c.month)
         let paid: Bool = c.parentsPaid
-        let pill: String = paid ? "✓ \(short) paid" : "\(short) to pay"
+        let late: Bool = c.parentsLate
+        let pill: String = paid ? "✓ \(short) paid" : (late ? "\(short) late" : "\(short) to pay")
         let amount: String = m.f(b.bill.amt)
         let number: String = c.parentsNumber.map { " (cheque \($0))" } ?? ""
-        let sub: String = "\(amount) a month"
-        let state: String = paid ? "paid" : "still to pay"
+        let days: String = b.from == b.to ? RentJar.ordinal(b.from) : "\(RentJar.ordinal(b.from))–\(RentJar.ordinal(b.to))"
+        let sub: String = "\(amount) a month · \(days)"
+        let state: String = paid ? "paid" : (late ? "late" : "still to pay")
         let aria: String = "Parents' rent, \(b.count) of 12 cheques paid, \(amount) a month. \(full)'s cheque\(number) \(state)"
         return Button { router.open(.rentParents) } label: {
             rentFrame {
-                rentHead("Parents' rent", pill: pill, pillColor: paid ? BudTok.lime : Tok.sub) {
+                rentHead("Parents' rent", pill: pill, pillColor: paid ? BudTok.lime : (late ? BudTok.amber : Tok.sub)) {
                     Text("🏡").font(.system(size: 24))
                         .frame(width: 28, height: 36)
                 }
@@ -1490,7 +1508,7 @@ struct BudgetView: View {
         .buttonStyle(.press)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(aria)
-        .accessibilityHint("Opens your parents' cheques on the rent jar page")
+        .accessibilityHint("Opens Parents' rent")
         .accessibilityAddTraits(.isButton)
     }
 
@@ -2832,6 +2850,13 @@ struct BudgetView: View {
         }
     }
 
+    /// "A share of the next rent cheque, put in each payday" (or "on the 20th").
+    private func rentWhen(_ L: Ledger) -> String {
+        let h: Household = L.household
+        let when: String = RentJar.followsPayday(h) ? "each payday" : "on the \(RentJar.ordinal(RentJar.saveDay(h)))"
+        return "A share of the next rent cheque, put in " + when
+    }
+
     /// Where the month's money goes: income (opens your pay), bills and debt, pots, pocket
     /// money, the jars and the bill buffer.
     private func monthCard(_ L: Ledger, _ B: Blend) -> some View {
@@ -2846,7 +2871,7 @@ struct BudgetView: View {
             fact("Pocket money", sub: "Yours to spend, no questions", value: m.f(B.pocket), first: false)
             fact("Spending jars", sub: "\(nJars) jar" + (nJars == 1 ? "" : "s") + ", one per item", value: m.f(B.jarLimit), first: false)
             if B.rent >= 0.5 {
-                fact("Rent jar", sub: "A share of the next rent cheque, put in each 1st", value: m.f(B.rent), first: false,
+                fact("Rent jar", sub: rentWhen(L), value: m.f(B.rent), first: false,
                      hint: "Opens the rent jar") { router.open(.rentJar) }
             }
             fact("Bill buffer", sub: "What isn't in a bill or a jar. A bill that comes in higher takes the difference from here, so your jars stay the same.",

@@ -140,14 +140,19 @@ struct Ledger {
     let prevExpenses: [Tx]
     let spentByCat: [String: Double]
     let rows: [BudgetRow]
-    /// Your parents' rent bill's category and how the jars treat it (`RentJar.parentsCat`).
+    /// The category that is your parents' rent (`RentJar.parentsCat`): never a jar.
     let parentsCat: ParentsCat?
     /// This month's expenses as the spending jars count them: without your parents' cheques,
     /// which are counted once, as their bill.
     let jarExpenses: [Tx]
     /// The budget rows as the spending jars count them: each one's spending (and what rolled
-    /// over) without your parents' cheques. The same as `rows` when no parents' bill is picked.
+    /// over) without your parents' cheques, and your parents' rent's category with their rent
+    /// counted once (`RentJar.parentsSpent`). The same as `rows` when no parents' bill is picked.
     let jarRows: [BudgetRow]
+    /// What this month's total leaves out so your parents' rent counts once: what was logged by
+    /// hand in its category this budget month when a cheque was paid in it too
+    /// (`RentJar.parentsDoubled`). 0 otherwise.
+    let parentsDoubled: Double
     /// "yyyy-MM-dd" of `today`.
     let todayIso: String
     /// Loan id → its state today (from the loan and its payment entries).
@@ -224,31 +229,39 @@ struct Ledger {
         let allRows: [BudgetRow] = cats.map { row($0, spent: sp, before: psp) }
         rows = allRows
 
-        // Your parents' cheques are their bill's: the jars count without them.
-        let pc: ParentsCat? = RentJar.parentsCat(household, bills: bills, tx: tx)
+        // Your parents' cheques are their bill's: the jars count without them. Their category is
+        // their rent, counted once: the month's cheques, or what was logged by hand in a month
+        // with none.
+        let pc: ParentsCat? = RentJar.parentsCat(household, bills: bills)
         parentsCat = pc
-        if pc == nil {
+        let hasParents: Bool = !(household.parentsBill ?? "").isEmpty
+        if !hasParents {
             jarExpenses = monthExpenses
             jarRows = allRows
+            parentsDoubled = 0
         } else {
             let h: Household = household
+            let pid: String? = pc?.id
             let jExp: [Tx] = monthExpenses.filter { !RentJar.isParentsCheque($0, h) }
             var jsp: [String: Double] = [:]
             jExp.forEach { jsp[$0.cat, default: 0] += $0.amt }
             var jpsp: [String: Double] = [:]
             pExp.filter { !RentJar.isParentsCheque($0, h) }.forEach { jpsp[$0.cat, default: 0] += $0.amt }
+            if let c = pid {
+                jsp[c] = RentJar.parentsSpent(monthExpenses, h, cat: c)
+                jpsp[c] = RentJar.parentsSpent(pExp, h, cat: c)
+            }
             jarExpenses = jExp
             jarRows = cats.map { row($0, spent: jsp, before: jpsp) }
+            parentsDoubled = RentJar.parentsDoubled(monthExpenses, h, cat: pid)
         }
     }
 
     // MARK: Jars
 
-    /// Your parents' rent's own category (`ParentsCat.only`): a bill category, not a jar.
-    var parentsBillCat: String? {
-        guard let p = parentsCat, p.only else { return nil }
-        return p.id
-    }
+    /// Your parents' rent's category (`ParentsCat`): counted with the bills, never a jar, whatever
+    /// else is in it.
+    var parentsBillCat: String? { parentsCat?.id }
 
     /// Where a category's money sits on Budget (`Catalog.jar`): "wk", "kids", "home", "fun" or
     /// "bill", nil for pocket money, with your parents' rent's own category with the bills.
@@ -312,7 +325,9 @@ struct Ledger {
     var totalLimit: Double { rows.reduce(0) { $0 + $1.limit } }
     /// Limits plus anything rolled over: what can be spent this month.
     var totalAvail: Double { rows.reduce(0) { $0 + $1.avail } }
-    var totalSpent: Double { rows.reduce(0) { $0 + $1.spent } }
+    /// Everything spent this month, your parents' rent once (`parentsDoubled`). Each category's
+    /// own total (`rows`) stays what was logged in it.
+    var totalSpent: Double { rows.reduce(0) { $0 + $1.spent } - parentsDoubled }
     var income: Double { household.incomes.reduce(0) { $0 + $1.amt } }
     var goalsMonthly: Double { goals.reduce(0) { $0 + $1.monthly } }
     var leftToAssign: Double { income - totalLimit - goalsMonthly }
@@ -327,18 +342,37 @@ struct Ledger {
     }
 
     /// The same as the jars count it: without your parents' cheques (they're their bill's), so
-    /// "3-month avg" on a jar's limit never puts the cheque back in.
+    /// "3-month avg" on a jar's limit never puts the cheque back in; your parents' rent's category
+    /// averages their rent counted once (`RentJar.parentsSpent`).
     func jarAverage(of cat: String, months: Int = 3) -> Double {
         let h: Household = household
+        let isParents: Bool = parentsCat?.id == cat
         var total = 0.0
         for k in 1...months {
             let p = period.shifted(-k)
+            if isParents {
+                let exp: [Tx] = tx.filter { $0.type == .expense && p.contains($0.date) }
+                total += RentJar.parentsSpent(exp, h, cat: cat)
+                continue
+            }
             total += tx.filter { (t: Tx) -> Bool in
                 t.cat == cat && t.type == .expense && p.contains(t.date) && !RentJar.isParentsCheque(t, h)
             }.reduce(0) { $0 + $1.amt }
         }
         return (total / Double(months) / 10).rounded() * 10
     }
+
+    // MARK: Paying on time
+
+    /// The last day a bill's payment due on `due` ("yyyy-MM-dd") can be made before it's late:
+    /// your parents' rent's last day that month (`RentJar.parentsPayBy`), else `due` itself.
+    func payBy(_ b: Bill, due: String) -> String {
+        guard let id = household.parentsBill, !id.isEmpty, b.id == id else { return due }
+        return RentJar.parentsPayBy(household, bill: b, due: due)
+    }
+
+    /// The payment due on `due` wasn't made by its last day (`payBy`): it's late today.
+    func isLate(_ b: Bill, due: String) -> Bool { payBy(b, due: due) < todayIso }
 
     // MARK: Bills
 
@@ -427,8 +461,15 @@ struct Ledger {
     var unpaidTotal: Double { unpaidBills.reduce(0) { $0 + $1.planned } }
     var paidTotal: Double { billRows.filter(\.isPaid).reduce(0) { $0 + $1.bill.amt } }
 
+    /// "Paid", "Due today", "Overdue", "Due in 3 days"; your parents' rent, inside its window
+    /// (`payBy`), "Due by Dec 3" and late only after it.
     func billStatus(_ b: BillRow) -> String {
         if b.isPaid { return "Paid" }
+        let by: String = payBy(b.bill, due: b.due)
+        if by != b.due {
+            if by < todayIso { return "Overdue" }
+            if b.due <= todayIso { return by == todayIso ? "Due today" : "Due by " + RentJar.shortDay(by) }
+        }
         return dueStatus(b.due)
     }
 

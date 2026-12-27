@@ -1708,7 +1708,7 @@ private struct PlanBillsTile: View {
             list.remove(at: k)
         }
         return list.prefix(8).map { (r: BillRow) -> PlanCoinItem in
-            let state: PlanCoinState = r.isPaid ? .paid : (r.due < L.todayIso ? .late : .due)
+            let state: PlanCoinState = r.isPaid ? .paid : (L.isLate(r.bill, due: r.due) ? .late : .due)
             return PlanCoinItem(id: r.id, state: state)
         }
     }

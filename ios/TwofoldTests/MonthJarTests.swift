@@ -224,7 +224,7 @@ final class MonthJarTests: XCTestCase {
     }
 
     /// Fix e6: your parents' cheques count once, as their bill (a stone), never in a jar. Their
-    /// own category isn't a jar; a shared one keeps its jar without them.
+    /// rent's category (`billCat`) isn't a jar; without one, a category keeps its jar without them.
     func testParentsChequesStayOutOfTheJars() throws {
         var h = household(["kids": 2000, "gifts": 500])
         h.parentsBill = "p"
@@ -244,5 +244,11 @@ final class MonthJarTests: XCTestCase {
                                                        billCat: "kids"))
         XCTAssertFalse(only.jars.contains { $0.cat == "kids" })
         XCTAssertTrue(only.jars.contains { $0.cat == "gifts" })
+        // Their rent counts once: the toys logged by hand in that category in a month with a cheque
+        // paid aren't added to the cheque (a stone, not sand).
+        XCTAssertEqual(j.total, 2250, accuracy: 0.001)
+        XCTAssertEqual(only.total, 2100, accuracy: 0.001)
+        XCTAssertEqual(only.billsTotal, 2000, accuracy: 0.001)
+        XCTAssertFalse(only.layers.contains { $0.id == "kids" })
     }
 }
