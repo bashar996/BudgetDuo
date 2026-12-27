@@ -949,9 +949,12 @@ struct MacBillsMonth {
             let paid: Bool = weekly ? (t != nil) : (b.paid[String(iso.prefix(7))] ?? false)
             if stopped && !paid { continue }
             let amt: Double = paid ? (t?.amt ?? b.amt) : price
-            // Fix 16: a skipped month (never a weekly charge; a paid month is paid).
+            // Fix 16: a skipped month (never a weekly charge; a paid month is paid). Otherwise late
+            // only after its last day (`Ledger.payBy`: your parents' rent's window).
             let state: BillSkip.ChargeState = BillSkip.state(b, iso: iso, paid: paid, weekly: weekly, today: L.todayIso)
-            out.append(MacBillCharge(bill: b, iso: iso, paid: paid, late: state == .late, skipped: state == .skipped,
+            let skipped: Bool = state == .skipped
+            let late: Bool = !paid && !skipped && L.isLate(b, due: iso)
+            out.append(MacBillCharge(bill: b, iso: iso, paid: paid, late: late, skipped: skipped,
                                      amt: amt, weekly: weekly, payment: t))
         }
         return out

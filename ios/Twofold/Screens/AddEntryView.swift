@@ -742,7 +742,9 @@ struct AddEntryView: View {
     /// What's left in the jar this month once this spend is saved (nil: no limit set, or not
     /// this month). Worked out only when saving, for the bar afterwards: never shown before.
     private func leftAfterSaving(_ L: Ledger, cat: String, amount: Double) -> Double? {
-        // As the jars count it (`Ledger.jarRows`): your parents' cheques are their bill's.
+        // As the jars count it (`Ledger.jarRows`): your parents' cheques are their bill's, and
+        // their rent's category isn't a jar, so it has nothing "left".
+        if let p = L.parentsBillCat, p == cat { return nil }
         guard let row = L.jarRows.first(where: { $0.id == cat }) else { return nil }
         if row.avail <= 0 && row.spent <= 0 { return nil }
         guard L.period.contains(DateKit.iso(d.date)) else { return nil }

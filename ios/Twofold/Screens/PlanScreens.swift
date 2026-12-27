@@ -183,8 +183,8 @@ struct PlanAheadView: View {
     }
 
     /// Bills open Bills (subscriptions open Subscriptions); loans, cards and the payoff plan
-    /// open Debts; the rent and parents' cheques open the rent jar, the studio cheques their
-    /// page. Pay is a note.
+    /// open Debts; your rent cheque opens the Rent jar, your parents' cheque Parents' rent, the
+    /// studio cheques their page. Pay is a note.
     private func opener(_ it: AheadItem) -> (() -> Void)? {
         switch it.kind {
         case .bill: return { router.openBills() }
@@ -1708,7 +1708,7 @@ private struct PlanBillsTile: View {
             list.remove(at: k)
         }
         return list.prefix(8).map { (r: BillRow) -> PlanCoinItem in
-            let state: PlanCoinState = r.isPaid ? .paid : (r.due < L.todayIso ? .late : .due)
+            let state: PlanCoinState = r.isPaid ? .paid : (L.isLate(r.bill, due: r.due) ? .late : .due)
             return PlanCoinItem(id: r.id, state: state)
         }
     }

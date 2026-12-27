@@ -321,9 +321,9 @@ struct BudgetSheet: View {
                         Chip("The weekly jar", on: placeKind(L) == .weekly) { jar = "wk"; error = "" }
                         Chip("A bill", on: placeKind(L) == .bill) { jar = "bill"; error = "" }
                     }
-                    // Fix e6: your parents' rent's own category counts with the bills, once.
+                    // Your parents' rent's category counts with the bills, once, never as a jar.
                     if let c = cat, c == L.parentsBillCat {
-                        Text("Only your parents' rent uses it, so Budget counts it with the bills.")
+                        Text("It's your parents' rent (Parents' rent › Change), so Budget counts it with the bills, never as a jar.")
                             .font(.geist(12)).foregroundStyle(Tok.sub)
                             .fixedSize(horizontal: false, vertical: true)
                     }

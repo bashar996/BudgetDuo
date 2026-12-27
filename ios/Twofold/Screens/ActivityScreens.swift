@@ -364,14 +364,17 @@ struct ActivityView: View {
         let prevName = DateKit.monthName(prev.key)
         let before: [Tx] = L.tx.filter { $0.type == .expense && prev.contains($0.date) && (acct == nil || $0.acct == acct) }
         guard !before.isEmpty else { return "" }
+        let h: Household = L.household
+        let pc: String? = L.parentsBillCat
         if month == L.ym {
             let idx = L.dayIndex
-            let soFar: Double = before.filter { prev.dayIndex($0.date) <= idx }.reduce(0) { $0 + $1.amt }
+            let upTo: [Tx] = before.filter { prev.dayIndex($0.date) <= idx }
+            let soFar: Double = upTo.reduce(0) { $0 + $1.amt } - RentJar.parentsDoubled(upTo, h, cat: pc)
             let diff = soFar - spent
             if abs(diff) < 1 { return "About the same as \(prevName) so far" }
             return "\(L.money.f(abs(diff))) \(diff > 0 ? "less" : "more") than \(prevName) so far"
         }
-        let whole: Double = before.reduce(0) { $0 + $1.amt }
+        let whole: Double = before.reduce(0) { $0 + $1.amt } - RentJar.parentsDoubled(before, h, cat: pc)
         let diff = whole - spent
         if abs(diff) < 1 { return "About the same as \(prevName)" }
         return "\(L.money.f(abs(diff))) \(diff > 0 ? "less" : "more") than \(prevName)"
@@ -427,7 +430,11 @@ struct ActivityView: View {
 
     @ViewBuilder
     private func overviewDetail(_ L: Ledger, _ p: Period, _ inMonth: [Tx]) -> some View {
-        let spent: Double = inMonth.filter { $0.type == .expense }.reduce(0) { $0 + $1.amt }
+        // Your parents' rent once: what was logged by hand in its category in a month with a
+        // cheque paid isn't added again (`RentJar.parentsDoubled`).
+        let spending: [Tx] = inMonth.filter { $0.type == .expense }
+        let doubled: Double = RentJar.parentsDoubled(spending, L.household, cat: L.parentsBillCat)
+        let spent: Double = spending.reduce(0) { $0 + $1.amt } - doubled
         let came: Double = inMonth.filter { $0.type == .income }.reduce(0) { $0 + $1.amt }
         let n = inMonth.count
         let title: String = month == L.ym ? "\(monthWord(L)) so far" : monthWord(L)

@@ -311,16 +311,23 @@ struct UsualSpend: Codable, Equatable {
     func saved(jar: String) -> String { "✓ \(label) · \(jar)" }
 
     /// The jar a spend goes in, as Budget names it: "Weekly jar" for the weekly categories, else
-    /// the category's own name.
-    static func jarName(_ cat: String, _ h: Household) -> String {
+    /// the category's own name. `parentsCat`: your parents' rent's category as Budget resolves it
+    /// (`RentJar.parentsCat`, `Ledger.parentsBillCat`): never a jar, so never the weekly jar.
+    static func jarName(_ cat: String, _ h: Household, parentsCat: String? = nil) -> String {
         let cats: [Category] = Catalog.effective(h)
         guard let c = cats.first(where: { $0.id == cat }) else { return "Spending" }
         if c.group == .personal { return "Pocket money" }
+        if let p = parentsCat, p == c.id { return c.name }
         if c.id != WeekJar.subsCat
             && Catalog.jar(c.id, group: c.group, variable: c.variable, h) == "wk" {
             return "Weekly jar"
         }
         return c.name
+    }
+
+    /// The same, resolving your parents' rent's category from the household and its bills.
+    static func jarName(_ cat: String, _ h: Household, bills: [Bill]) -> String {
+        jarName(cat, h, parentsCat: RentJar.parentsCat(h, bills: bills)?.id)
     }
 }
 

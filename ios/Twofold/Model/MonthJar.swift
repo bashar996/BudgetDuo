@@ -23,8 +23,10 @@ import Foundation
 //   spending is compared with the limit as set (rollover aside), counting every entry in the
 //   category as Budget does; the times and the average entry count the category's own entries
 //   (bills and loan payments aside). Fix e6: your parents' cheques never count in a jar
-//   (`RentJar.isParentsCheque`), and their own category (`Ledger.parentsBillCat`, passed in as
-//   `billCat`) is a bill category, not a jar.
+//   (`RentJar.isParentsCheque`), and their rent's category (`Ledger.parentsBillCat`, passed in
+//   as `billCat`) is a bill category (a stone), never a jar. Their rent counts once: in a month
+//   with a cheque paid, what was logged by hand in that category isn't added again
+//   (`RentJar.withoutDoubled`).
 
 /// "Try it" (Month27 Try): the jar to use fewer times in a budget month, saved for both of you.
 /// Kept under the month it's for (`Household.jarTry["yyyy-MM"]`).
@@ -221,13 +223,15 @@ enum MonthJarBuilder {
         let live: Bool = p.contains(today)
         let day: Int = live ? p.dayIndex(today) : p.days
         let upTo: String = live ? today : p.to
-        let spend: [Tx] = expenses(tx, from: p.from, to: upTo)
+        let spend: [Tx] = RentJar.withoutDoubled(expenses(tx, from: p.from, to: upTo), h, cat: billCat)
         guard !spend.isEmpty else { return nil }
         let names: [String: (name: String, group: CatGroup)] = catalog(h)
         let total: Double = spend.reduce(0) { $0 + $1.amt }
 
-        // Stones: bills and loan payments, and anything in a category paid with the bills.
-        let billCats: Set<String> = billCategories(h)
+        // Stones: bills and loan payments, and anything in a category paid with the bills (your
+        // parents' rent's among them).
+        var billCats: Set<String> = billCategories(h)
+        if let c = billCat { billCats.insert(c) }
         var stoneMap: [String: MonthJarStone] = [:]
         var sand: [Tx] = []
         for t in spend {
@@ -280,7 +284,7 @@ enum MonthJarBuilder {
         // Last month, up to the same day when live.
         let prev: Period = p.previous
         let prevTo: String = live ? min(prev.to, Period.addDays(prev.from, day - 1)) : prev.to
-        let prevSpend: [Tx] = expenses(tx, from: prev.from, to: prevTo)
+        let prevSpend: [Tx] = RentJar.withoutDoubled(expenses(tx, from: prev.from, to: prevTo), h, cat: billCat)
         let prevAny: Bool = !expenses(tx, from: prev.from, to: prev.to).isEmpty
         let compare: Double? = prevAny ? prevSpend.reduce(0) { $0 + $1.amt } : nil
 

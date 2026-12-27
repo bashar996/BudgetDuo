@@ -196,7 +196,7 @@ enum ReminderActions {
     }
 
     /// Split as Usual: every jar of that payday still empty is filled, as Hold to split it all
-    /// does (the rent jar's 1st set-aside, the others ticked). Nothing moves money. The jars, the
+    /// does (the rent jar's set-aside for the month, the others ticked). Nothing moves money. The jars, the
     /// rent jar's amount and how short the pay was were worked out when the reminder was
     /// scheduled (`PaydayReminder`). While the pay is short and that payday's trims don't cover
     /// it, nothing is split (Fix28Pay: the split waits for a trim on Payday). Returns false then.

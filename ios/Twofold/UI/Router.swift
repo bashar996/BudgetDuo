@@ -48,11 +48,11 @@ enum Route: Hashable {
     /// Bills › Spending calendar (Heat25*): each day coloured by what was spent, with the
     /// Bills | Spending switch. Opened from the switch on Bills; Back returns to Bills.
     case spending
-    /// Budget › Rent jar (Rent25*): your rent cheques every few months, a share put in each 1st,
-    /// and your parents' 12 monthly cheques.
+    /// Budget › Rent jar (Rent25*): your own rent cheques every few months, a share put in each
+    /// month (on payday unless another day is set).
     case rentJar
-    /// The same Rent jar page opened at your parents' cheques (Budget's Parents' rent card, Plan
-    /// ahead's parents' cheque): folded and upright it starts scrolled to them.
+    /// Budget › Parents' rent: your parents' 12 monthly cheques, their own page and set-up
+    /// (Budget's Parents' rent card, Plan ahead's parents' cheque, the Rent jar page's link).
     case rentParents
     /// Plan ahead › Studio cheques (Chq25*): the cheques for a place you're buying, what to put
     /// away each month and whether it fits.
@@ -137,7 +137,8 @@ enum Route: Hashable {
         case .payoffDebt: return "Debt"
         case .buyout: return "Buyout test"
         case .spending: return "Spending calendar"
-        case .rentJar, .rentParents: return "Rent jar"
+        case .rentJar: return "Rent jar"
+        case .rentParents: return "Parents' rent"
         case .studio: return "Studio cheques"
         case .matchBank: return "Match your bank"
         case .renewal: return "Renewal check"

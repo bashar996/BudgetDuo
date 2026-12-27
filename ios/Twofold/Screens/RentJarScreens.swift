@@ -3,26 +3,24 @@ import SwiftUI
 // Budget › Rent jar (Rent25Duo, Rent25DuoLate, Rent25Fold, Rent25Up and their Paper twins).
 //
 // The numbers are `RentJar` (Model/RentJar.swift): your rent is one cheque every few months (3 by
-// default) and a share of it goes into the jar each 1st; your parents' rent is 12 monthly cheques
-// (a bill, marked paid on Budget's checklist or Bills).
+// default, on the cheque day) and a share of it goes into the jar once a month, on payday unless
+// another day is set.
 //
 // Open Duo: the left pane, up to the hinge, has the title and status pill, the lease's cheques
 // (two cleared, the next with its amount, one later), the big jar with a dashed line for each
-// share and the months feeding the next cheque beside it (newest on top), then the next cheque's
-// date and what's still to put in. The right pane: Parents' rent (its 12 cheques, 4 across),
-// Next 1st (what goes in the jar and which parents' cheque), then Hold to add (when a month was
-// missed) or Studio cheques. Folded (rail) and upright (bottom bar): one column in the same order;
-// upright shows Back beside the title and the 12 cheques 6 across.
-// Fix e6: your own rent and your parents' cheques are kept apart, your own rent first. The right
-// pane starts with your own rent's Next 1st and Hold to add, then "Your parents' cheques" over
-// their card, which also shows this month's cheque (paid, or hold to Pay as on Budget's checklist)
-// and the next one. Not set up, your rent's set-up card comes first. Opened from Budget's Parents'
-// rent card (`Route.rentParents`), the page starts at your parents' cheques.
+// share and the months feeding the next cheque beside it (newest on top, each with the day its
+// share goes in), then the next cheque's date and what's still to put in. The right pane: the
+// next share (what goes in the jar and when, and the next cheque), then Hold to add (when a month
+// was missed or is due today) or Studio cheques, the way to your parents' rent and Change rent
+// cheques. Folded (rail) and upright (bottom bar): one column in the same order; upright shows
+// Back beside the title. The caption names where Back goes (Budget, or Plan ahead).
+// Your own rent only: your parents' rent has a page of its own (`ParentsRentView`,
+// `Route.rentParents`), and a link to it sits on the right.
 // Behind: the jar is warm, an orange dashed "Should be here" line shows where it would be, the
 // missed month shows "!", and Hold to add puts the oldest missed month in.
-// Not on the boards: Change rent cheques (the set-up sheet: cheque, how often, the next date, the
-// parents' bill and its first month), touch and hold a month to take it back out, and a set-up
-// card while there's nothing to show.
+// Not on the boards: Change rent cheques (the set-up sheet: cheque, how often, the next date and
+// when the share goes in), touch and hold a month to take it back out, and a set-up card while
+// there's nothing to show.
 
 // MARK: Look
 
@@ -93,8 +91,7 @@ enum Way25Ink {
 struct Way25Panes<Trailing: View, Left: View, Right: View>: View {
     var title: String
     var cap: String
-    /// A view id (`.id`) to start scrolled to (fix e6: the Rent jar opened at your parents'
-    /// cheques); nil starts at the top.
+    /// A view id (`.id`) to start scrolled to; nil starts at the top.
     var scrollTo: String? = nil
     @ViewBuilder var trailing: Trailing
     @ViewBuilder var left: Left
@@ -348,7 +345,7 @@ struct Way25Leaf: View {
 
 // MARK: Page
 
-/// Budget › Rent jar.
+/// Budget › Rent jar: your own rent.
 @MainActor
 struct RentJarView: View {
     @Environment(HouseholdStore.self) private var store
@@ -357,18 +354,11 @@ struct RentJarView: View {
     @Environment(\.railShown) private var railShown
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var setup = false
-    /// Opened at your parents' cheques (Budget's Parents' rent card).
-    var focusParents: Bool
-
-    init(focusParents: Bool = false) {
-        self.focusParents = focusParents
-    }
-
-    /// The parents' section's scroll id.
-    private static let parentsAnchor = "rent-parents"
+    /// Parents' rent's own set-up, from the link while it isn't set up.
+    @State private var parentsSetup = false
 
     private var wide: Bool { router.isWide && !halfPane }
-    /// Upright (bottom bar): the parents' 12 cheques go 6 across.
+    /// Upright (bottom bar): the jar keeps to a phone's width.
     private var upright: Bool { !router.isWide && !railShown }
 
     var body: some View {
@@ -385,11 +375,8 @@ struct RentJarView: View {
     }
 
     private func page(_ L: Ledger) -> some View {
-        let cards: RentCards = RentJar.cards(L)
-        let jar: RentJarState? = cards.own
-        let book: ParentsBook? = cards.parents
-        let anchor: String? = focusParents ? RentJarView.parentsAnchor : nil
-        return Way25Panes(title: "Rent jar", cap: "Budget", scrollTo: anchor) {
+        let jar: RentJarState? = RentJar.state(L.household, today: L.todayIso)
+        return Way25Panes(title: "Rent jar", cap: router.titleUnder(.rentJar, or: "Budget")) {
             if let j = jar { statusPill(j) }
         } left: {
             if let j = jar {
@@ -400,26 +387,29 @@ struct RentJarView: View {
                 setupCard(L).rise(0)
             }
         } right: {
-            // Your own rent first: what goes in on the next 1st, and Hold to add when behind.
+            // What goes in next and when, and Hold to add when behind or due today.
             if let j = jar {
-                nextFirstCard(L, j).rise(2)
+                nextShareCard(L, j).rise(2)
                 if let miss = j.toPut {
                     holdToAdd(L, miss).rise(3)
                 }
             }
-            // Then your parents' cheques, under their own title.
-            parentsSection(L, cards).rise(4)
             if jar?.toPut == nil {
-                studioLink.rise(5)
+                studioLink.rise(4)
             }
-            if jar != nil || book != nil {
+            // Your parents' rent has its own page.
+            parentsLink(L).rise(5)
+            if jar != nil {
                 GlowButton("Change rent cheques", kind: .outline, compact: true) { setup = true }
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .accessibilityHint("Your rent cheque, how often, the next date and your parents' bill")
+                    .accessibilityHint("Your rent cheque, how often, the next date and when the share goes in")
             }
         }
         // Fix 27: green while on track (Rent25Duo), amber once a month is behind (Rent25DuoLate).
         .environment(\.pageGlow, (jar?.behind ?? 0) > 0 ? PageGlow.rentBehind : PageGlow.rentOnTrack)
+        .sheet(isPresented: $parentsSetup) {
+            ParentsSetupSheet().environment(store).environment(router)
+        }
     }
 
     // MARK: Numbers
@@ -430,11 +420,18 @@ struct RentJarView: View {
     /// "Feb"
     private func month(_ ym: String) -> String { DateKit.monthName(ym, short: true) }
 
-    /// "On track", "Due today" (on the 1st), "1 month behind" (from the 2nd), "2 months behind".
+    /// "On track", "Due today" (on the day), "1 month behind" (from the day after), "2 months behind".
     private func status(_ j: RentJarState) -> String { j.status }
 
     /// Nothing behind and nothing due today.
     private func onTrack(_ j: RentJarState) -> Bool { j.behind == 0 && j.dueToday == nil }
+
+    /// "payday (the 25th)", "the 20th", or with no pay set "the 1st (no payday set)".
+    private func whenWords(_ j: RentJarState, hasPay: Bool) -> String {
+        let day: String = "the \(RentJar.ordinal(j.saveDay))"
+        guard j.followsPayday else { return day }
+        return hasPay ? "payday (\(day))" : "\(day) (no payday set)"
+    }
 
     // MARK: Left pane
 
@@ -491,7 +488,8 @@ struct RentJarView: View {
     }
 
     /// ".lv": one row per month (equal heights, 16 above), its circle (34) and the month (15pt
-    /// semibold) over "6,500 in", "due today", "missed" or "on the 1st" (12pt).
+    /// semibold) over "6,500 in", "due today", "missed" or "on Dec 25" (12pt): the day its share
+    /// goes in.
     private func monthsList(_ L: Ledger, _ j: RentJarState) -> some View {
         let rows: [RentMonth] = j.months.reversed()
         return VStack(alignment: .leading, spacing: 0) {
@@ -509,7 +507,7 @@ struct RentJarView: View {
         case .filled: return "\(m.num(r.put)) in"
         case .due: return "due today"
         case .missed: return "missed"
-        case .coming: return "on the 1st"
+        case .coming: return "on \(day(r.date))"
         }
     }
 
@@ -520,7 +518,7 @@ struct RentJarView: View {
         let name: String = DateKit.monthName(r.ym)
         let spoken: String = r.state == .filled ? "\(m.f(r.put)) in" : sub
         let row = HStack(spacing: 10) {
-            RentMonthDot(state: r.state)
+            RentMonthDot(state: r.state, day: r.day)
             VStack(alignment: .leading, spacing: 3) {
                 Text(month(r.ym)).font(.geist(15, .semibold)).foregroundStyle(Tok.text)
                 Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
@@ -570,166 +568,35 @@ struct RentJarView: View {
     /// Nothing set up yet (not on the boards).
     private func setupCard(_ L: Ledger) -> some View {
         EmptyState(icon: "🏠", title: "Rent paid by cheque?",
-                   text: "Add your rent cheque and how often it's due. A share goes into this jar each 1st, so the cheque is covered when it comes.",
+                   text: "Add your rent cheque and how often it's due. A share goes into this jar each payday, so the cheque is covered when it comes.",
                    action: (label: "Set up the rent jar", run: { setup = true }))
             .glassCard(padding: 22, radius: 34)
     }
 
     // MARK: Right pane
 
-    /// "Your parents' cheques" over their card, apart from your own rent (fix e6).
-    private func parentsSection(_ L: Ledger, _ cards: RentCards) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Cap("Your parents' cheques")
-                .padding(.horizontal, 4)
-                .accessibilityAddTraits(.isHeader)
-            parentsCard(L, cards)
-        }
-        .padding(.top, 6)
-        .id(RentJarView.parentsAnchor)
-    }
-
-    /// Parents' rent (".card" 18 × 16): 🏡, the name (17pt semibold) over "2,000 every 1st",
-    /// "4 of 12"; the 12 cheques (4 across, 6 upright, 8 apart, 64 tall); this month's cheque.
-    @ViewBuilder
-    private func parentsCard(_ L: Ledger, _ cards: RentCards) -> some View {
-        if let b = cards.parents {
-            let m = L.money
-            let cols = upright ? 6 : 4
-            let grid: [GridItem] = Array(repeating: GridItem(.flexible(), spacing: 8), count: cols)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 12) {
-                    Text("🏡").font(.system(size: 30)).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Parents' rent").font(.geist(17, .semibold)).foregroundStyle(Tok.text)
-                        Text("\(m.num(b.bill.amt)) every \(ordinal(b.bill.day))").font(.geist(12)).foregroundStyle(Tok.sub)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(alignment: .firstTextBaseline, spacing: 0) {
-                        Text("\(b.count)").font(.geist(24, .semibold))
-                            .contentTransition(.numericText())
-                        Text(" of 12").font(.geist(15, .medium)).foregroundStyle(Tok.sub)
-                    }
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(b.count) of 12 paid")
-                }
-                LazyVGrid(columns: grid, spacing: 8) {
-                    ForEach(Array(b.months.enumerated()), id: \.element) { k, ym in
-                        parentsLeaf(L, b, k, ym)
-                    }
-                }
-                .padding(.top, 14)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Parents' rent, 12 monthly cheques")
-                parentsNow(L, cards, b)
-                    .padding(.top, 16)
-            }
-            .padding(.vertical, 18).padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background { GlassCardBackground(radius: 34) }
-        } else {
-            Button { setup = true } label: {
-                HStack(spacing: 12) {
-                    Text("🏡").font(.system(size: 30)).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Parents' rent").font(.geist(17, .semibold)).foregroundStyle(Tok.text)
-                        Text("Pick the bill for your parents' 12 monthly cheques").font(.geist(12)).foregroundStyle(Tok.sub)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    LineGlyph(name: "chevron.right", size: 18, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
-                }
-                .padding(.vertical, 18).padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background { GlassCardBackground(radius: 34) }
-                .contentShape(RoundedRectangle(cornerRadius: 34, style: .circular))
-            }
-            .buttonStyle(.press)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Parents' rent, not set up")
-            .accessibilityHint("Opens the rent set-up to pick the bill")
-            .accessibilityAddTraits(.isButton)
-        }
-    }
-
-    private func parentsLeaf(_ L: Ledger, _ b: ParentsBook, _ k: Int, _ ym: String) -> some View {
-        let paid = b.paid[k]
-        let kind: Way25LeafKind = paid ? .done : (k == b.nextIndex ? .next : .later)
-        let word: String = paid ? "paid" : (kind == .next ? "next" : "later")
-        return Way25Leaf(kind: kind, title: month(ym), height: 64)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Cheque \(k + 1) of 12, \(DateKit.monthName(ym)), \(L.money.f(b.bill.amt)), \(word)")
-    }
-
-    /// This month's cheque (fix e6, with your parents' cheques now): "December's cheque" over
-    /// "Cheque 4 of 12 · AED 2,000 due Dec 1" (or paid, and the next one), with ✓ Paid, or Pay
-    /// (hold, as on Budget's checklist, with its Undo) while it isn't.
-    private func parentsNow(_ L: Ledger, _ cards: RentCards, _ b: ParentsBook) -> some View {
+    /// "Next share · Dec 25": what goes into your rent jar and when (payday, or its own day), and
+    /// the next cheque.
+    private func nextShareCard(_ L: Ledger, _ j: RentJarState) -> some View {
         let m = L.money
-        let row: BillRow? = L.billRows.first { $0.bill.id == b.bill.id }
-        let n: Int = cards.parentsNumber ?? 1
-        let name: String = DateKit.monthName(cards.month)
-        let paid: Bool = cards.parentsPaid
-        let amount: Double = row?.planned ?? b.bill.amt
-        // The next one is the first unpaid at or after this month; one missed before this month
-        // is said plainly, never called "next".
-        let cur: Int? = b.months.firstIndex(of: cards.month)
-        let after: Int? = b.months.indices.first { (i: Int) -> Bool in !b.paid[i] && i > (cur ?? -1) }
-        let nextLine: String = after.map { (i: Int) -> String in
-            " · next, cheque \(i + 1) in \(DateKit.monthName(b.months[i]))"
-        } ?? ""
-        let missed: [Int] = cur.map { (c: Int) -> [Int] in (0..<c).filter { !b.paid[$0] } } ?? []
-        var missedLine: String = ""
-        if let first = missed.first {
-            let firstName: String = DateKit.monthName(b.months[first])
-            let more: Int = missed.count - 1
-            missedLine = more == 0 ? ". \(firstName)'s cheque not paid"
-                : ". \(firstName)'s and \(more) more " + (more == 1 ? "cheque" : "cheques") + " not paid"
-        }
-        let due: String = row.map { " due \(day($0.due))" } ?? ""
-        let paidSub: String = "Cheque \(n) of 12 paid" + nextLine + missedLine
-        let dueSub: String = "Cheque \(n) of 12 · \(m.f(amount))" + due + missedLine
-        let sub: String = paid ? paidSub : dueSub
-        let spoken: String = "\(name)'s cheque to your parents, " + sub
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(name)'s cheque").font(.geist(15, .semibold)).foregroundStyle(Tok.text)
-                    .lineLimit(1).minimumScaleFactor(0.8)
-                Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken)
-            if paid {
-                Way25Pill(text: "Paid", ok: true)
-            } else if let r = row {
-                HoldButton("Pay", doneTitle: "Paid", done: false, holdingTitle: "Keep holding", full: true,
-                           voiceLabel: "Pay \(name)'s cheque to your parents, \(m.f(amount))", height: 44, fontSize: 14, hPad: 14,
-                           onConfirm: { BillPayKit.pay(r, L, store, router) })
-                    .frame(minWidth: 96)
-                    .fixedSize()
-                    .accessibilityHint("Logs the payment from your main account")
-            }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    /// "Next 1st · Jan": what goes into your rent jar (your parents' next cheque is on their
-    /// card, fix e6).
-    private func nextFirstCard(_ L: Ledger, _ j: RentJarState) -> some View {
-        let m = L.money
-        let nextYm = DateKit.addMonths(L.calendarYm, 1)
+        let when: String = j.nextShare == L.todayIso ? "today" : day(j.nextShare)
+        let hasPay: Bool = Payday.hasPay(L.household)
+        let onPayday: Bool = j.followsPayday && hasPay
+        let cap: String = onPayday ? "Next share · payday, \(when)" : "Next share · \(when)"
+        let spokenWhen: String = j.nextShare == L.todayIso ? "today" : DateKit.dateLabel(j.nextShare)
         return VStack(alignment: .leading, spacing: 0) {
-            Cap("Next 1st · \(month(nextYm))")
+            Cap(cap)
             HStack(spacing: 8) {
                 flow("🫙", m.num(j.share), "Rent jar")
-                    .accessibilityLabel("\(m.f(j.share)) into the rent jar")
+                    .accessibilityLabel("\(m.f(j.share)) into the rent jar \(onPayday ? "on payday, " : "")\(spokenWhen)")
                 flow("🧾", day(j.next), "Next cheque")
                     .accessibilityLabel("Next cheque \(day(j.next)), \(m.f(j.amt))")
             }
             .padding(.top, 12)
+            Text("A share goes in each month on \(whenWords(j, hasPay: hasPay)).")
+                .font(.geist(12)).foregroundStyle(Tok.sub)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -771,6 +638,38 @@ struct RentJarView: View {
             .accessibilityHint("Opens Studio cheques in Plan ahead")
     }
 
+    /// 🏡 Parents' rent: how many of the 12 are paid (it opens their page), or "Not set up · Set
+    /// it up" (it opens their set-up), whether or not your own rent is set up.
+    private func parentsLink(_ L: Ledger) -> some View {
+        let book: ParentsBook? = RentJar.parents(L.household, bills: L.bills, today: L.todayIso)
+        let sub: String = book.map { (b: ParentsBook) -> String in "\(b.count) of 12 cheques paid" }
+            ?? "Not set up · Set it up"
+        return Button {
+            if book == nil { parentsSetup = true } else { router.open(.rentParents) }
+        } label: {
+            HStack(spacing: 12) {
+                Text("🏡").font(.system(size: 26)).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Parents' rent").font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                    Text(sub).font(.geist(12)).foregroundStyle(Tok.sub)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                LineGlyph(name: "chevron.right", size: 18, weight: 2.2).foregroundStyle(Tok.text).opacity(0.6)
+            }
+            .padding(.vertical, 14).padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            .background { GlassCardBackground(radius: 28) }
+            .contentShape(RoundedRectangle(cornerRadius: 28, style: .circular))
+        }
+        .buttonStyle(.press)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(book == nil ? "Parents' rent, not set up" : "Parents' rent, " + sub)
+        .accessibilityHint(book == nil ? "Opens the set-up for your parents' 12 monthly cheques" : "Opens Parents' rent")
+        .accessibilityAddTraits(.isButton)
+    }
+
     /// Fix28Undo: the one Undo bar puts it back in.
     private func takeOut(_ r: RentMonth) {
         let month: String = DateKit.monthName(r.ym)
@@ -778,28 +677,17 @@ struct RentJarView: View {
         PotUndo.set("rentIn.\(r.ym)", to: 0.0, was: r.put > 0 ? r.put : nil, back: true,
                     text: "\(month) taken back out", hint: "Puts the \(amount) back in the rent jar", store, router)
     }
-
-    /// "1st", "2nd", "3rd", "15th".
-    private func ordinal(_ n: Int) -> String {
-        let tens = (n / 10) % 10
-        let ones = n % 10
-        if tens == 1 { return "\(n)th" }
-        switch ones {
-        case 1: return "\(n)st"
-        case 2: return "\(n)nd"
-        case 3: return "\(n)rd"
-        default: return "\(n)th"
-        }
-    }
 }
 
 // MARK: Jar
 
 /// A month's circle (".lv i", 34): the tick on lime to cyan when its share went in, "!" in an
-/// orange ring when missed, "1" in an orange ring on its 1st (due today), "1" in a dashed ring
-/// while its 1st is still to come.
+/// orange ring when missed, its day ("25") in an orange ring on that day (due today), its day in a
+/// dashed ring while that day is still to come.
 private struct RentMonthDot: View {
     var state: RentMonthState
+    /// The day of the month its share goes in.
+    var day: Int = 1
 
     var body: some View {
         Group {
@@ -810,7 +698,7 @@ private struct RentMonthDot: View {
                     .background(Circle().fill(Way25Ink.tickGradient))
                     .background(Circle().fill(Way25Ink.ringGlow).blur(radius: 8))
             case .due:
-                Text("1").font(.geist(15, .semibold)).foregroundStyle(Tok.text)
+                Text("\(day)").font(.geist(15, .semibold)).foregroundStyle(Tok.text)
                     .frame(width: 34, height: 34)
                     .overlay(Circle().strokeBorder(Way25Ink.late, lineWidth: 2))
             case .missed:
@@ -818,7 +706,7 @@ private struct RentMonthDot: View {
                     .frame(width: 34, height: 34)
                     .overlay(Circle().strokeBorder(Way25Ink.late, lineWidth: 2))
             case .coming:
-                Text("1").font(.geist(15, .medium)).foregroundStyle(Tok.sub)
+                Text("\(day)").font(.geist(15, .medium)).foregroundStyle(Tok.sub)
                     .frame(width: 34, height: 34)
                     .overlay(Circle().strokeBorder(Way25Ink.edge, style: StrokeStyle(lineWidth: 2, dash: [4, 3])))
             }
@@ -1036,31 +924,69 @@ private struct RentWaveShape: Shape {
 
 // MARK: Set-up sheet
 
-/// Change rent cheques (not on the boards): your rent cheque, how often it's due and its next
-/// date; your parents' rent bill and the month of the first of its 12 cheques. Remove takes the
-/// jar off Budget (what went in stays recorded).
+/// "Put the share in on" − 25th +: a day of the month (1…31 unless `range` says otherwise), said
+/// as an ordinal, with VoiceOver's adjustable action.
+struct OrdinalDayStepper: View {
+    var label: String
+    @Binding var day: Int
+    var range: ClosedRange<Int> = 1...31
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(label).font(.geist(15)).foregroundStyle(Tok.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            RoundButton(icon: "minus", label: "A day earlier", size: 44) { step(-1) }
+            Text(RentJar.ordinal(day)).font(.geist(18, .medium)).foregroundStyle(Tok.text)
+                .frame(minWidth: 52)
+                .contentTransition(.numericText())
+            RoundButton(icon: "plus", label: "A day later", size: 44) { step(1) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
+        .accessibilityValue("The \(RentJar.ordinal(day))")
+        .accessibilityAdjustableAction { dir in
+            if dir == .increment { step(1) } else if dir == .decrement { step(-1) }
+        }
+    }
+
+    private func step(_ n: Int) { day = min(range.upperBound, max(range.lowerBound, day + n)) }
+}
+
+/// Change rent cheques (not on the boards): your own rent only. The cheque, how often it's due
+/// and its next date (whose day is the cheque day, `Household.rentDay`), and when the share goes
+/// in: payday (`rentSaveDay` left out, so it follows the pay) or a day of its own. Remove takes
+/// the jar off Budget (what went in stays recorded). Your parents' rent has its own set-up
+/// (`ParentsSetupSheet`).
 @MainActor
 struct RentSetupSheet: View {
     @Environment(HouseholdStore.self) private var store
     @State private var amt = ""
     @State private var every = RentJar.defaultEvery
     @State private var date = Date()
-    @State private var bill: String?
-    @State private var from = ""
+    /// The share goes in on payday.
+    @State private var onPayday = true
+    /// The share's own day when not on payday.
+    @State private var saveDay = 1
     @State private var loaded = false
+    /// The next cheque's date and the cheque day as loaded: a day past a short month's end (the
+    /// 31st shown as Feb 28) stays the 31st unless another date is picked.
+    @State private var startIso = ""
+    @State private var startDay = 0
 
     private static let choices: [Int] = [1, 2, 3, 4, 6, 12]
 
     var body: some View {
         let L = store.ledger()
         let h: Household? = L?.household
-        let bills: [Bill] = (L?.bills ?? []).filter { !$0.sub && $0.debtId == nil }
-        let isSet: Bool = h.map { RentJar.isSet($0) || $0.parentsBill != nil } ?? false
+        let isSet: Bool = h.map { RentJar.isSet($0) } ?? false
         let remove: (() -> Void)? = isSet ? { removeAll() } : nil
         let cur: String = L?.money.currency ?? ""
+        let payday: Int = h.map { Payday.day($0) } ?? 1
+        let hasPay: Bool = h.map { Payday.hasPay($0) } ?? false
         FormSheetFrame(kicker: isSet ? "Change the rent jar" : "Set up the rent jar", title: "Rent cheques",
                        canSave: canSave, onSave: save, onDelete: remove,
-                       deleteMessage: "The rent jar goes from Budget. Bills and entries stay as they are.") {
+                       deleteMessage: "The rent jar goes from Budget. What went in stays recorded; bills and entries stay as they are.") {
             FormLabel("One rent cheque (\(cur))")
             CreamField(placeholder: "e.g. 19500", text: $amt, keyboard: .decimalPad)
             FormLabel("How often it's due").padding(.top, 16)
@@ -1075,19 +1001,23 @@ struct RentSetupSheet: View {
             .tint(Tok.cap)
             .frame(minHeight: 44)
             .padding(.top, 12)
-            note(shareNote(L))
-            FormLabel("Parents' rent").padding(.top, 22)
-            note("The bill you pay your parents each month, 12 cheques a year. Add it under Bills first if it isn't there.")
-                .padding(.bottom, 8)
+            .accessibilityHint("Its day is the day every rent cheque is dated")
+            note("Rent cheque: \(chequeLine)")
+            FormLabel("Put the share in on").padding(.top, 22)
             FlowRow(spacing: 8) {
-                CreamChip(label: "None", on: bill == nil) { bill = nil }
-                ForEach(bills) { b in
-                    CreamChip(label: b.name, on: bill == b.id) { pick(b, L) }
+                CreamChip(label: hasPay ? "Payday (\(RentJar.ordinal(payday)))" : "Payday", on: onPayday) { onPayday = true }
+                    .accessibilityHint("The share goes in when your pay comes in, and follows your payday if it changes")
+                CreamChip(label: "Another day", on: !onPayday) {
+                    if onPayday { saveDay = payday }
+                    onPayday = false
                 }
+                .accessibilityHint("Pick the day of the month the share goes in")
             }
-            if bill != nil {
-                monthStepper.padding(.top, 14)
+            if !onPayday {
+                OrdinalDayStepper(label: "Each month on the", day: $saveDay)
+                    .padding(.top, 12)
             }
+            note(shareNote(L, payday: payday, hasPay: hasPay))
         }
         .presentationDetents([.large])
         .onAppear { load(L) }
@@ -1095,7 +1025,19 @@ struct RentSetupSheet: View {
 
     private var canSave: Bool {
         let a: Double = parseAmount(amt) ?? 0
-        return a > 0 || bill != nil
+        return a > 0
+    }
+
+    /// The cheque day: the picked date's day (the loaded one while the date is as loaded).
+    private var chequeDay: Int {
+        if startDay > 0 && DateKit.iso(date) == startIso { return startDay }
+        return DateKit.cal.component(.day, from: date)
+    }
+
+    /// "every 3 months on the 10th".
+    private var chequeLine: String {
+        let often: String = every == 1 ? "every month" : (every == 12 ? "once a year" : "every \(every) months")
+        return "\(often) on the \(RentJar.ordinal(chequeDay))"
     }
 
     private func everyLabel(_ n: Int) -> String {
@@ -1106,42 +1048,24 @@ struct RentSetupSheet: View {
         }
     }
 
-    private func shareNote(_ L: Ledger?) -> String {
+    private func shareNote(_ L: Ledger?, payday: Int, hasPay: Bool) -> String {
+        let when: String
+        if onPayday {
+            when = hasPay ? "each payday (the \(RentJar.ordinal(payday)))" : "each payday (set your pay under Budget › Income)"
+        } else {
+            when = "on the \(RentJar.ordinal(saveDay)) of each month"
+        }
         guard let a = parseAmount(amt), a > 0, let m = L?.money else {
-            return "A share of it goes into the jar each 1st, so the cheque is covered when it comes."
+            return "A share of it goes into the jar \(when), so the cheque is covered when it comes."
         }
         let share: Double = a / Double(max(1, every))
-        return "\(m.f(share)) goes into the jar each 1st."
+        return "\(m.f(share)) goes into the jar \(when)."
     }
 
     private func note(_ text: String) -> some View {
         Text(text).font(.geist(13)).foregroundStyle(Tok.sub)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 6)
-    }
-
-    /// "First of the 12 cheques": − Sep 2026 +
-    private var monthStepper: some View {
-        HStack(spacing: 10) {
-            Text("First of the 12 cheques").font(.geist(15)).foregroundStyle(Tok.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-            RoundButton(icon: "minus", label: "A month earlier", size: 44) { from = DateKit.addMonths(from, -1) }
-            Text(DateKit.monthLabel(from, short: true)).font(.geist(16, .medium)).foregroundStyle(Tok.text)
-                .frame(minWidth: 84)
-            RoundButton(icon: "plus", label: "A month later", size: 44) { from = DateKit.addMonths(from, 1) }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("First of the 12 cheques")
-        .accessibilityValue(DateKit.monthLabel(from))
-        .accessibilityAdjustableAction { dir in
-            if dir == .increment { from = DateKit.addMonths(from, 1) } else if dir == .decrement { from = DateKit.addMonths(from, -1) }
-        }
-    }
-
-    private func pick(_ b: Bill, _ L: Ledger?) {
-        bill = b.id
-        if from.count < 7 { from = L?.calendarYm ?? DateKit.ym(Date()) }
     }
 
     private func load(_ L: Ledger?) {
@@ -1155,15 +1079,15 @@ struct RentSetupSheet: View {
         } else if let d = h.rentDate, d.count >= 10 {
             date = DateKit.date(d)
         }
-        bill = h.parentsBill
-        if let b = RentJar.parents(h, bills: L.bills, today: L.todayIso) {
-            from = b.months[0]
-        } else {
-            from = h.parentsFrom.map { String($0.prefix(7)) } ?? L.calendarYm
+        if RentJar.isSet(h) {
+            startIso = DateKit.iso(date)
+            startDay = RentJar.chequeDay(h)
         }
-        if from.count < 7 { from = L.calendarYm }
+        onPayday = RentJar.followsPayday(h)
+        saveDay = RentJar.saveDay(h)
     }
 
+    /// Field by field (`updateHousehold`), so what the other phone set elsewhere stays.
     private func save() {
         var fields: [AnyHashable: Any] = [:]
         var drop: [String] = []
@@ -1171,20 +1095,21 @@ struct RentSetupSheet: View {
             fields["rentAmt"] = a
             fields["rentEvery"] = every
             fields["rentDate"] = DateKit.iso(date)
+            fields["rentDay"] = chequeDay
         } else {
-            drop.append(contentsOf: ["rentAmt", "rentEvery", "rentDate"])
+            drop.append(contentsOf: ["rentAmt", "rentEvery", "rentDate", "rentDay"])
         }
-        if let b = bill {
-            fields["parentsBill"] = b
-            fields["parentsFrom"] = from
+        if onPayday {
+            drop.append("rentSaveDay")
         } else {
-            drop.append(contentsOf: ["parentsBill", "parentsFrom"])
+            fields["rentSaveDay"] = max(1, min(31, saveDay))
         }
         store.updateHousehold(fields)
         store.removeHouseholdFields(drop)
     }
 
+    /// Your own rent's set-up only: what went in (`rentIn`) and your parents' rent stay.
     private func removeAll() {
-        store.removeHouseholdFields(["rentAmt", "rentEvery", "rentDate", "parentsBill", "parentsFrom"])
+        store.removeHouseholdFields(["rentAmt", "rentEvery", "rentDate", "rentDay", "rentSaveDay"])
     }
 }

@@ -100,18 +100,35 @@ struct Household: Codable, Equatable {
     // MARK: Rent jar (Rent25)
     /// Your own rent: what one cheque is (missing or 0: no rent jar yet). See `RentJar`.
     var rentAmt: Double?
-    /// Months between your rent cheques (missing = 3). A share goes into the jar each 1st.
+    /// Months between your rent cheques (missing = 3). A share goes into the jar each month, on
+    /// `rentSaveDay`.
     var rentEvery: Int?
     /// One of your rent cheques' dates ("yyyy-MM-dd"); the others fall every `rentEvery` months
-    /// before and after it, on the same day.
+    /// before and after it, on `rentDay`.
     var rentDate: String?
-    /// What went into the rent jar on each 1st: "yyyy-MM" → amount (0: taken back out).
+    /// The day of the month your rent cheques are dated, 1–31 (the month's last day when it's
+    /// shorter). Missing = `rentDate`'s own day.
+    var rentDay: Int?
+    /// The day of the month the share goes into the rent jar, 1–31. Missing = payday (the day
+    /// your pay comes in, `Payday.day`), so it follows the pay when that changes.
+    var rentSaveDay: Int?
+    /// What went into the rent jar for each month: "yyyy-MM" → amount (0: taken back out).
     var rentIn: [String: Double]?
-    /// The bill that is your parents' rent (one cheque a month), if any.
+    /// The bill that is your parents' rent (one cheque a month), if any. Its own `day` is the
+    /// first day of the month it can be paid.
     var parentsBill: String?
+    /// The picked bill's own day before Parents' rent's set-up moved it (its first day), so
+    /// removing Parents' rent or picking another bill puts it back. Missing = never moved.
+    var parentsBillDay: Int?
     /// The month of the first of your parents' 12 cheques ("yyyy-MM"); a new book of 12 starts
     /// every 12 months from it.
     var parentsFrom: String?
+    /// The last day of the month your parents' cheque can be paid before it's late, 1–31.
+    /// Missing = two days after the bill's day (the 1st to the 3rd for a bill on the 1st).
+    var parentsDayTo: Int?
+    /// The category that is your parents' rent (a category id): never a jar, and what's in it
+    /// counts once, with the cheques (`RentJar.parentsCat`). Missing = the bill's own category.
+    var parentsCat: String?
     /// Fix28: the account the rent jar's money waits in (an account id). Missing or "": with the
     /// everyday money, so the 30-day forecast takes the cheque off its balance. An account the
     /// forecast leaves out (savings, say): the cheque is left out too ("From the rent jar").
@@ -144,7 +161,7 @@ struct Household: Codable, Equatable {
     // MARK: Payday (Pay26)
     /// What was poured on each payday: budget month ("yyyy-MM", `Payday.key`) → the jars poured,
     /// where the left over went and the bank checklist. It records the plan only; no money moves.
-    /// The rent jar's pour is `rentIn` (that month's 1st set-aside). Missing = nothing poured yet.
+    /// The rent jar's pour is `rentIn` (that month's set-aside). Missing = nothing poured yet.
     var paydayLog: [String: PaydayRecord]?
     // MARK: Automatic logging (Auto26)
     /// The category each place was given the first time it logged itself (Just in's "Which
