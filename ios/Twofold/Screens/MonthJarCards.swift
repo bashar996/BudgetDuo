@@ -1131,7 +1131,7 @@ enum MonthJarTrying {
         return h.jarTry?[nextKey(jar)]?.cat == p.stat.cat
     }
 
-    static func take(_ store: HouseholdStore, _ jar: MonthJar) {
+    @MainActor static func take(_ store: HouseholdStore, _ jar: MonthJar) {
         guard let p = jar.tryPick else { return }
         let value: [String: Any] = ["cat": p.stat.cat, "aim": p.aim, "from": jar.key, "was": p.count]
         let fields: [AnyHashable: Any] = ["jarTry.\(nextKey(jar))": value]
