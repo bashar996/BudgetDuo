@@ -152,6 +152,8 @@ enum MacPanel: Identifiable, Equatable {
     case rentSetup
     /// Budget › Parents' rent's set-up: the bill, the first of its 12 cheques, the days, the category.
     case parentsSetup
+    /// The Plan screens' panels (Round 29): Want to buy's Add and Edit, a studio cheque.
+    case plan(MacPlanForm)
 
     var id: String {
         switch self {
@@ -170,6 +172,7 @@ enum MacPanel: Identifiable, Equatable {
         case .importStatement(let a): return "import-\(a ?? "")"
         case .rentSetup: return "rent-setup"
         case .parentsSetup: return "parents-setup"
+        case .plan(let f): return "plan-" + f.id
         }
     }
 }
@@ -341,6 +344,7 @@ struct MacPanelHost: View {
         case .importStatement(let a): ImportPanel(acct: a)
         case .rentSetup: MacRentSetupPanel()
         case .parentsSetup: MacParentsSetupPanel()
+        case .plan(let f): MacPlanFormPanel(form: f)
         }
     }
 }
