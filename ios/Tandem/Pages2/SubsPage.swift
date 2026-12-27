@@ -699,7 +699,7 @@ struct MacSubsPage: View {
     private func listColumn(_ L: Ledger, _ rows: [MacSubRow], height: CGFloat, narrow: Bool) -> some View {
         let on: [MacSubRow] = rows.filter(\.on)
         let gap: CGFloat = narrow ? 8 : 12
-        let tileH: CGFloat = max(128, (height - 200 - 14 - gap) / 2)
+        let tileH: CGFloat = max(128, (height - 200 - 14 - 26 - gap) / 2)
         let shown: String? = current(rows)?.id
         return VStack(alignment: .leading, spacing: 14) {
             lineCard(L, rows, picked: shown)
@@ -709,6 +709,17 @@ struct MacSubsPage: View {
                            action: (label: "Add a subscription", run: { editing = MacSubEdit(bill: nil) }))
                     .glassCard(padding: 23)
             } else {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Yours · \(on.count) on".uppercased())
+                    Spacer(minLength: 8)
+                    Text("W · M · Y").help("Weekly, monthly, yearly").accessibilityHidden(true)
+                }
+                .font(.geist(11, .medium)).tracking(em: 0.08, size: 11)
+                .foregroundStyle(Tok.sub)
+                .lineLimit(1)
+                .padding(.horizontal, 6).padding(.top, 2).padding(.bottom, -4)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: 4), spacing: gap) {
                     ForEach(rows) { r in
                         MacRenewTile(row: r, L: L, on: shown == r.id, height: tileH, narrow: narrow) { pick(r.id) }
@@ -779,7 +790,7 @@ struct MacSubsPage: View {
         if let r = current(rows) {
             VStack(spacing: 14) {
                 MacRenewPicked(row: r, L: L, narrow: narrow)
-                MacRenewCheck(row: r, L: L, short: short)
+                MacRenewCheck(row: r, L: L, short: short, pin: { picked = r.id })
                     .id(r.id)
                 MacRenewYear(row: r, L: L)
                 nextCard(L, r)

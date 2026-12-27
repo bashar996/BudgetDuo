@@ -400,7 +400,7 @@ struct MacBillsPage: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         ForEach(Array(bills.enumerated()), id: \.element.id) { k, c in
-                            row(c, first: k == 0, L, wide: false)
+                            row(c, first: k == 0, L)
                         }
                     }
                 }
@@ -596,7 +596,7 @@ struct MacBillsPage: View {
                 .accessibilityLabel((counted.isEmpty && inc > 0 ? L.money.f(inc) + " coming in" : L.money.f(out) + " going out") + " that day")
             if !pay.isEmpty { salaries(pay, L) }
             ForEach(Array(list.enumerated()), id: \.element.id) { k, c in
-                row(c, first: k == 0 && pay.isEmpty, L, wide: false)
+                row(c, first: k == 0 && pay.isEmpty, L)
             }
             if list.isEmpty && pay.isEmpty {
                 Text("Nothing goes out on \(DateKit.dayLabel(iso)).").font(.geist(14)).foregroundStyle(Tok.sub)
@@ -648,7 +648,7 @@ struct MacBillsPage: View {
     private func rowsCard(_ rows: [MacBillCharge], _ L: Ledger) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { k, c in
-                row(c, first: k == 0, L, wide: false)
+                row(c, first: k == 0, L)
             }
         }
         .padding(.vertical, 2).padding(.leading, 12).padding(.trailing, 10)
@@ -659,7 +659,7 @@ struct MacBillsPage: View {
     /// The coin, the name over "Fri 18 · AED 389" ("Fri 18 · Skipped in December" for a skipped
     /// one); then Pay (hold, or Return with focus) or, when paid, the tick that undoes it
     /// (nothing when skipped). Click for its details; right-click for more.
-    private func row(_ c: MacBillCharge, first: Bool, _ L: Ledger, wide: Bool) -> some View {
+    private func row(_ c: MacBillCharge, first: Bool, _ L: Ledger) -> some View {
         let amount: String = L.money.f(c.amt)
         let loan: String = c.bill.debtId == nil ? "" : " · loan"
         let skippedText: String = BillSkip.label(ym: c.ym)
@@ -687,7 +687,7 @@ struct MacBillsPage: View {
             .buttonStyle(PressStyle(scale: 0.98))
             .background {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Tok.cap.opacity(on && wide ? 0.14 : 0))
+                    .fill(Tok.cap.opacity(on ? 0.14 : 0))
                     .padding(.horizontal, -8).padding(.vertical, -4)
             }
             .macHover(radius: 14, inset: 8)
@@ -1225,48 +1225,11 @@ struct MacBillsMonth {
     }
 }
 
-// MARK: - Calendar
+// MARK: - Shared bits
 
-/// The budget month's calendar: a Sunday-first grid with a column for each week's weight, then
-/// the legend. Each day is a square with its number and one coin, bigger when more goes out
-/// (√ of the day's total against the heaviest day). Today has a 2pt ring, days gone by are
-/// dimmer, a payday is dashed mint with a "+". Every day can be clicked (only its charges show,
-/// and a new bill lands on it); the picked day has a lime ring. The week column: the week's total
-/// over a bar (paid soft lime, to pay lavender); the heaviest week ahead turns amber.
-@MainActor
-struct MacBillCalendar: View {
-    struct Day: Identifiable {
-        let iso: String
-        let day: Int
-        /// "Jan" on the 1st of a month after the period's first day.
-        let monthMark: String?
-        let count: Int
-        let paidAmt: Double
-        let dueAmt: Double
-        /// nil when nothing goes out.
-        let look: MacBillCoin.Look?
-        /// Every charge that day is a subscription.
-        let square: Bool
-        let emoji: String
-        let today: Bool
-        let past: Bool
-        let payday: Bool
-        let aria: String
-        var id: String { iso }
-        var total: Double { paidAmt + dueAmt }
-    }
-
-    var days: [Day]
-    var todayIso: String
-    /// The lit day (day of the month), nil when every day shows.
-    var picked: Int?
-    var money: Money
-    var onPick: (Int) -> Void
-
-    nonisolated static let coinMin: CGFloat = 16
-    nonisolated static let coinMax: CGFloat = 34
-    static let weekWidth: CGFloat = 54
-
+/// What the Bills page's rows, coins and details share (the calendar itself is
+/// `MacDaysCalendar`, Planning/MacBillsKit.swift).
+enum MacBillCalendar {
     /// The hairline between rows.
     static let rowLine = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.08)
     /// Bar and badge tracks.
@@ -1291,263 +1254,9 @@ struct MacBillCalendar: View {
         return s + "k"
     }
 
-    /// Geist at a fixed size, for the small type inside the grid.
-    nonisolated static func fixed(_ size: CGFloat, _ weight: GeistWeight = .regular) -> Font {
+    /// Geist at a fixed size, for small type in coins and badges.
+    static func fixed(_ size: CGFloat, _ weight: GeistWeight = .regular) -> Font {
         .custom(weight.rawValue, fixedSize: size)
-    }
-
-    private struct WeekSum {
-        var paid: Double = 0
-        var due: Double = 0
-        var last: String = ""
-        var total: Double { paid + due }
-    }
-
-    /// The grid's rows: blanks before the first day (Sunday first) and after the last.
-    private var rows: [[Day?]] {
-        guard let first = days.first else { return [] }
-        let weekday: Int = DateKit.cal.component(.weekday, from: DateKit.date(first.iso))
-        var cells: [Day?] = Array(repeating: nil, count: max(0, weekday - 1))
-        for d in days { cells.append(d) }
-        while cells.count % 7 != 0 { cells.append(nil) }
-        var out: [[Day?]] = []
-        var k = 0
-        while k < cells.count {
-            out.append(Array(cells[k..<(k + 7)]))
-            k += 7
-        }
-        return out
-    }
-
-    private func weekSum(_ row: [Day?]) -> WeekSum {
-        var w = WeekSum()
-        for case let d? in row {
-            w.paid += d.paidAmt
-            w.due += d.dueAmt
-            w.last = d.iso
-        }
-        return w
-    }
-
-    /// The week ahead (not over yet) with the most still to pay.
-    private func hotWeek(_ weeks: [WeekSum]) -> Int? {
-        var best: Int?
-        var most: Double = 0
-        for (i, w) in weeks.enumerated() where w.last >= todayIso && w.due > most {
-            most = w.due
-            best = i
-        }
-        return best
-    }
-
-    var body: some View {
-        let rows = self.rows
-        let weeks: [WeekSum] = rows.map { weekSum($0) }
-        let maxWk: Double = max(1, weeks.map(\.total).max() ?? 1)
-        let maxDay: Double = max(1, days.map(\.total).max() ?? 1)
-        let hot: Int? = hotWeek(weeks)
-        let wk: CGFloat = MacBillCalendar.weekWidth
-        return VStack(alignment: .leading, spacing: 0) {
-            weekdays(wk)
-            VStack(spacing: 5) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-                    HStack(spacing: 5) {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, d in
-                            cell(d, maxDay: maxDay)
-                        }
-                        weekCell(weeks[i], index: i, maxWk: maxWk, hot: i == hot)
-                            .frame(width: wk)
-                    }
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Bill calendar")
-            legend
-        }
-        .glassCard(padding: 12)
-    }
-
-    private func weekdays(_ wk: CGFloat) -> some View {
-        HStack(spacing: 5) {
-            ForEach(Array(["S", "M", "T", "W", "T", "F", "S"].enumerated()), id: \.offset) { _, w in
-                Text(w).font(.geist(11)).foregroundStyle(Tok.sub)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-            }
-            Color.clear.frame(width: wk, height: 1)
-        }
-        .frame(height: 14)
-        .padding(.bottom, 4)
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private func cell(_ d: Day?, maxDay: Double) -> some View {
-        if let d {
-            let on: Bool = picked == d.day
-            let ratio: CGFloat = CGFloat((d.total / maxDay).squareRoot())
-            Button { onPick(d.day) } label: {
-                MacBillDayFace(day: d, selected: on, ratio: ratio)
-            }
-            .buttonStyle(PressStyle(scale: 0.96))
-            .macRingHover(radius: 13)
-            .help(d.aria + (on ? " · click again for every day" : ""))
-            .accessibilityLabel(d.aria)
-            .accessibilityAddTraits(on ? .isSelected : [])
-            .accessibilityHint(on ? "Shows every day again" : "Shows only this day")
-        } else {
-            Color.clear
-                .aspectRatio(1, contentMode: .fit)
-                .accessibilityHidden(true)
-        }
-    }
-
-    private func weekCell(_ w: WeekSum, index: Int, maxWk: Double, hot: Bool) -> some View {
-        let pf: CGFloat = CGFloat(w.paid / maxWk)
-        let uf: CGFloat = CGFloat(w.due / maxWk)
-        var aria: String = "Week \(index + 1): \(money.f(w.total)), \(money.f(w.due)) still to pay"
-        if hot { aria += ", the heaviest week ahead" }
-        let hotText: Color = .dyn(0xF3E56B, 0x7A5F00)
-        let warm = LinearGradient(colors: [Color(hex: 0xF6EE9A), Color(hex: 0xF3C86B)], startPoint: .leading, endPoint: .trailing)
-        let cool = LinearGradient(colors: [Color(hex: 0xCDB0FF), Color(hex: 0x8C6BD8)], startPoint: .leading, endPoint: .trailing)
-        return VStack(alignment: .leading, spacing: 5) {
-            Text(MacBillCalendar.short(w.total, money))
-                .font(.geist(12, .semibold))
-                .foregroundStyle(hot ? hotText : Tok.sub)
-                .lineLimit(1).minimumScaleFactor(0.7)
-            GeometryReader { g in
-                HStack(spacing: 0) {
-                    Rectangle().fill(Color(hex: 0xD8F59A, opacity: 0.45))
-                        .frame(width: g.size.width * min(1, pf))
-                    Rectangle().fill(hot ? warm : cool)
-                        .frame(width: g.size.width * min(1, uf))
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(height: 6)
-            .background(MacBillCalendar.track)
-            .clipShape(Capsule())
-        }
-        .padding(.leading, 4)
-        .frame(maxHeight: .infinity)
-        .help(aria)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(aria)
-    }
-
-    private var legend: some View {
-        MacBillFlow(spacing: 14, lineSpacing: 6) {
-            legendItem(MacBillCoin(look: .paid, size: 14), "Paid")
-            legendItem(MacBillCoin(look: .due, size: 14), "Due")
-            legendItem(MacBillCoin(look: .late, size: 14, still: true), "Late")
-            if days.contains(where: { $0.look == .skipped }) {
-                legendItem(MacBillCoin(look: .skipped, size: 14), "Skipped")
-            }
-            legendItem(MacBillCoin(look: .due, square: true, size: 14), "Subscription")
-            legendItem(MacBillCoin(look: .payday, size: 14), "Payday")
-        }
-        .padding(.top, 10)
-        .padding(.horizontal, 4)
-        .accessibilityHidden(true)
-    }
-
-    private func legendItem(_ coin: MacBillCoin, _ name: String) -> some View {
-        HStack(spacing: 6) {
-            coin
-            Text(name).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
-        }
-    }
-}
-
-/// One square day: faint glass (dimmer gone by), today's 2pt ring, a payday's dashed mint, the
-/// number top left, the coin, and the picked day's lime ring outside a 2pt gap.
-private struct MacBillDayFace: View {
-    let day: MacBillCalendar.Day
-    let selected: Bool
-    let ratio: CGFloat
-
-    private static let radius: CGFloat = 13
-
-    var body: some View {
-        Color.clear
-            .aspectRatio(1, contentMode: .fit)
-            .background { box }
-            .overlay {
-                GeometryReader { g in
-                    coin(g.size.width)
-                        .offset(y: 2.5)
-                        .frame(width: g.size.width, height: g.size.height)
-                }
-            }
-            .overlay(alignment: .topLeading) { number }
-            .overlay(alignment: .topTrailing) {
-                if day.payday {
-                    Text("+").font(MacBillCalendar.fixed(11, .semibold)).foregroundStyle(Tok.cap)
-                        .padding(.top, 1).padding(.trailing, 5)
-                }
-            }
-            .overlay {
-                if selected { ring }
-            }
-            .contentShape(RoundedRectangle(cornerRadius: MacBillDayFace.radius, style: .continuous))
-    }
-
-    private var box: some View {
-        let shape = RoundedRectangle(cornerRadius: MacBillDayFace.radius, style: .continuous)
-        let fill: Color
-        if day.payday {
-            fill = .dyn(0x9FE8CF, 0x9FE8CF, night: 0.08, paper: 0.18)
-        } else if day.past {
-            fill = .dyn(0xFFFFFF, 0xFFFFFF, night: 0.015, paper: 0.3)
-        } else {
-            fill = .dyn(0xFFFFFF, 0xFFFFFF, night: 0.035, paper: 0.55)
-        }
-        return ZStack {
-            shape.fill(fill)
-            if day.payday {
-                shape.strokeBorder(Color.dyn(0x9FE8CF, 0x2B8C6B, night: 0.75, paper: 0.7),
-                                   style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
-            } else if day.today {
-                shape.strokeBorder(Tok.text, lineWidth: 2)
-            } else {
-                shape.strokeBorder(Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.08), lineWidth: 1)
-            }
-        }
-    }
-
-    private var number: some View {
-        let label: String = day.monthMark.map { "\(day.day) \($0)" } ?? "\(day.day)"
-        return Text(label)
-            .font(MacBillCalendar.fixed(10, day.today ? .semibold : .medium))
-            .foregroundStyle(day.today ? Tok.text : Tok.sub)
-            .opacity(day.past ? 0.55 : 1)
-            .lineLimit(1)
-            .padding(.leading, 6).padding(.top, 2)
-    }
-
-    @ViewBuilder
-    private func coin(_ w: CGFloat) -> some View {
-        if let look = day.look {
-            let hi: CGFloat = min(MacBillCalendar.coinMax, (w * 0.73).rounded())
-            let lo: CGFloat = min(MacBillCalendar.coinMin, (w * 0.36).rounded(), hi)
-            let px: CGFloat = (lo + (hi - lo) * ratio).rounded()
-            MacBillCoin(look: look, square: day.square, size: px, emoji: px >= 20 ? day.emoji : "",
-                        count: day.count, tick: look == .paid)
-        } else if day.payday {
-            MacBillCoin(look: .payday, size: 24, emoji: "💰", emojiSize: 13)
-        }
-    }
-
-    private var ring: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: MacBillDayFace.radius + 2, style: .continuous)
-                .strokeBorder(Tok.bg, lineWidth: 2)
-                .padding(-2)
-            RoundedRectangle(cornerRadius: MacBillDayFace.radius + 4, style: .continuous)
-                .strokeBorder(Color.dyn(0xD8F59A, 0x2B8C6B), lineWidth: 2)
-                .padding(-4)
-        }
-        .allowsHitTesting(false)
     }
 }
 

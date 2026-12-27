@@ -11,7 +11,9 @@ import SwiftUI
 // - `MacRenewYear`: what it comes to in a year, a dot a month.
 // On the iPhone only yearly ones get a reminder (`RenewalCheck`); on the Mac the board asks
 // about whichever one is picked, so the question works for every cycle: Keep is kept for that
-// renewal (`Household.renewKept`), Cancel ends it the day before (`RenewalCheck.stopBefore`).
+// renewal (`Household.renewKept`), Cancel ends it the day before (`RenewalCheck.stopBefore`,
+// written alone with `setBillStop`). It's never asked about an overdue charge or one already set
+// to stop after next, and only monthly and yearly ones are put forward by themselves.
 
 enum MacRenewPlan {
     /// The renewal the question is about: the next charge still to pay, as if it hadn't been
@@ -41,12 +43,22 @@ enum MacRenewPlan {
         return s > today
     }
 
-    /// Renewing within the check's 7 days, still to answer, not put off till tomorrow: soonest
-    /// first (the toolbar's "1 renews soon").
+    /// The renewal "Still using this?" can be about, or nil: not paused, not ended, not overdue
+    /// (Cancel must never end it before a charge that's already due), and not already set to
+    /// stop after next (`stopAfter` on the renewal itself: that answer is already given).
+    static func askable(_ r: MacSubRow, _ L: Ledger) -> String? {
+        guard !r.paused, let rn = renewal(r.bill, L), rn >= L.todayIso else { return nil }
+        if let s = r.bill.stopAfter, s == rn { return nil }
+        return rn
+    }
+
+    /// Renewing within the check's 7 days, still to answer, not put off till tomorrow, soonest
+    /// first (the toolbar's "1 renews soon" and the one asked about first). Monthly and yearly
+    /// only: a weekly one would always be renewing.
     static func soon(_ rows: [MacSubRow], _ L: Ledger) -> [MacSubRow] {
         rows.filter { (r: MacSubRow) -> Bool in
-            guard r.on, let n = r.next, RenewalCheck.isDue(today: L.todayIso, renewal: n) || n < L.todayIso else { return false }
-            guard let rn = renewal(r.bill, L), state(r.bill, renewal: rn, L) == .ask else { return false }
+            guard r.on, r.cycle != .week, let rn = askable(r, L), RenewalCheck.isDue(today: L.todayIso, renewal: rn) else { return false }
+            guard state(r.bill, renewal: rn, L) == .ask else { return false }
             return !snoozed(r.id, today: L.todayIso)
         }
     }
@@ -204,22 +216,25 @@ struct MacRenewTile: View {
     var pick: () -> Void
 
     var body: some View {
-        let soon: Bool = row.on && (row.next.map { L.daysUntil($0) <= RenewalCheck.lead } ?? false)
+        let late: Bool = row.next.map { $0 < L.todayIso } ?? false
+        // Red: it ends after the next charge, or a charge is overdue. Amber countdown: a monthly
+        // or yearly one renewing within the week (a weekly one always would be).
+        let red: Bool = row.on && (row.ending || late)
+        let soon: Bool = row.on && !red && row.cycle != .week
+            && (row.next.map { L.daysUntil($0) <= RenewalCheck.lead } ?? false)
         let corner: String = soon ? MacRenewPlan.inDays(row.next ?? L.todayIso, L) : word
         Button(action: pick) {
             VStack(spacing: 5) {
                 Text(row.icon).font(.system(size: narrow ? 46 : 64))
                     .lineLimit(1).fixedSize()
                 HStack(spacing: 5) {
-                    Text(L.money.num(row.price)).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
+                    Text(L.money.num(row.bill.amt)).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
                         .strikethrough(row.ended)
                         .lineLimit(1).minimumScaleFactor(0.7)
-                    if row.cycle != .month {
-                        Text(row.cycle.badge).font(.geist(10, .semibold)).foregroundStyle(MacSubTok.badgeInk(row.cycle))
-                            .frame(width: 18, height: 18)
-                            .background(Circle().fill(MacSubTok.badge(row.cycle)))
-                            .help(row.cycle.title)
-                    }
+                    Text(row.cycle.badge).font(.geist(10, .semibold)).foregroundStyle(MacSubTok.badgeInk(row.cycle))
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(MacSubTok.badge(row.cycle)))
+                        .help(row.cycle.title)
                 }
                 Text(row.bill.name).font(.geist(13)).foregroundStyle(Tok.sub)
                     .lineLimit(2).multilineTextAlignment(.center)
@@ -235,7 +250,8 @@ struct MacRenewTile: View {
                                                                   startPoint: .leading, endPoint: .trailing)))
                         .padding(10)
                 } else if !corner.isEmpty {
-                    Text(corner).font(.geist(12)).foregroundStyle(Tok.sub)
+                    Text(corner).font(.geist(12, red ? .semibold : .regular)).foregroundStyle(red ? Tok.hot : Tok.sub)
+                        .lineLimit(1)
                         .padding(.top, 12).padding(.trailing, 13)
                 }
             }
@@ -257,11 +273,14 @@ struct MacRenewTile: View {
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 
-    /// The next charge's day (or ⏸, Ended, Ends) when it isn't close.
+    /// The next charge's day (or ⏸, Ended, Ends, Due, a weekday this week) when no countdown shows.
     private var word: String {
         if row.paused { return "⏸" }
         guard let n = row.next else { return "Ended" }
-        if row.ending { return "Ends " + MacSubPlan.short(n) }
+        if row.ending { return "Ends" }
+        if n < L.todayIso { return "Due" }
+        if n == L.todayIso { return "Today" }
+        if row.cycle == .week && L.daysUntil(n) < 7 { return MacSubPlan.weekday(n) }
         return MacSubPlan.short(n)
     }
 }
@@ -276,32 +295,45 @@ struct MacRenewPicked: View {
 
     var body: some View {
         let sub: String = line
+        let amt: Double = row.bill.amt
+        let next: Double = row.price
+        let changed: Bool = abs(next - amt) >= 0.005
+        let note: String = (next > amt ? "▲ " : "▼ ") + L.money.num(next) + " from the next charge"
         VStack(spacing: 0) {
             MacRenewCoin(icon: row.icon, color: MacSubTok.tint(row.slot), size: narrow ? 104 : 132)
                 .shadow(color: MacSubTok.tint(row.slot).opacity(0.55), radius: 20, y: 14)
                 .padding(.bottom, 16)
             Text(row.bill.name).font(.geist(18, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
-            Text(L.money.num(row.price)).font(.geist(narrow ? 40 : 46, .semibold)).tracking(em: -0.04, size: 46)
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .contentTransition(.numericText())
-                .padding(.top, 10)
-            Text(sub).font(.geist(13)).foregroundStyle(Tok.sub)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(L.money.num(amt)).font(.geist(narrow ? 40 : 46, .semibold)).tracking(em: -0.04, size: 46)
+                    .contentTransition(.numericText())
+                Text("/" + row.cycle.word).font(.geist(15, .medium)).foregroundStyle(Tok.sub)
+            }
+            .lineLimit(1).minimumScaleFactor(0.6)
+            .padding(.top, 10)
+            Text(sub).font(.geist(13)).foregroundStyle(row.ending ? Tok.hot : Tok.sub)
                 .lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.top, 8)
+            if changed {
+                Text(note).font(.geist(12, .semibold)).foregroundStyle(MacSubTok.amber)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.top, 4)
+            }
         }
         .frame(maxWidth: .infinity)
         .mkCard(vertical: 22, horizontal: 18)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(row.bill.name), \(L.money.f(row.price)) \(MacRenewPlan.per(row.cycle)), \(sub)")
+        .accessibilityLabel("\(row.bill.name), \(L.money.f(amt)) \(MacRenewPlan.per(row.cycle)), \(sub)"
+                            + (changed ? ", \(L.money.f(next)) from the next charge" : ""))
     }
 
-    /// "a month · renews Dec 15", "ends Dec 15", "paused", "ended".
+    /// "renews Dec 15", "Ends after Dec 15", "paused", "ended".
     private var line: String {
-        if row.paused { return MacRenewPlan.per(row.cycle) + " · paused" }
+        if row.paused { return "paused" }
         guard let n = row.next else { return "ended" }
-        if row.ending { return MacRenewPlan.per(row.cycle) + " · last charge " + MacSubPlan.short(n) }
-        if let s = row.bill.stopAfter, s.count == 10, s < n { return "ends " + MacSubPlan.short(s) }
-        return MacRenewPlan.per(row.cycle) + " · renews " + MacSubPlan.short(n)
+        if row.ending { return "Ends after " + MacSubPlan.short(n) }
+        if n < L.todayIso { return "due since " + MacSubPlan.short(n) }
+        return "renews " + MacSubPlan.short(n)
     }
 }
 
@@ -312,8 +344,12 @@ struct MacRenewCheck: View {
     var row: MacSubRow
     var L: Ledger
     var short: Bool
+    /// Keeps this subscription picked once it's answered, so the answer and its Undo stay.
+    var pin: () -> Void = {}
     @Environment(HouseholdStore.self) private var store
     @Environment(\.accessibilityReduceMotion) private var reduce
+    /// The hold on this page ended it (only then is there an Undo that puts `priorStop` back).
+    @State private var endedHere = false
     /// The two cancel steps show (nothing is saved until the hold).
     @State private var cancelling = false
     /// "I cancelled it" ticked (step 1).
@@ -331,12 +367,21 @@ struct MacRenewCheck: View {
             } else if let r = MacRenewPlan.renewal(b, L) {
                 switch MacRenewPlan.state(b, renewal: r, L) {
                 case .cancelled:
-                    answered("🫙", L.money.num(row.price) + " back in the jar", "Ends " + MacSubPlan.short(b.stopAfter ?? r),
-                             undo: { undoEnd(b) })
+                    let title: String = L.money.num(row.price) + " back in the jar"
+                    let when: String = "Ends " + MacSubPlan.short(b.stopAfter ?? r)
+                    if endedHere && b.stopAfter == RenewalCheck.stopBefore(r) {
+                        answered("🫙", title, when, undo: { undoEnd(b) })
+                    } else {
+                        answered("🫙", title, when, undo: nil)
+                    }
                 case .kept:
                     answered("👍", "Keeping it", "Renews " + MacSubPlan.short(r), undo: { undoKeep(b) })
                 case .ask:
-                    if isSnoozed {
+                    if b.stopAfter == r {
+                        answered("✋", "Last charge " + MacSubPlan.short(r), "Stop after next is on", undo: nil)
+                    } else if r < L.todayIso {
+                        answered("⏳", "Charge due", "Due since " + MacSubPlan.short(r) + " · mark it paid below", undo: nil)
+                    } else if isSnoozed {
                         answered("🌙", "Asking tomorrow", "Renews " + MacSubPlan.short(r), undo: { clearSnooze() })
                     } else if cancelling {
                         steps(b, r)
@@ -365,12 +410,14 @@ struct MacRenewCheck: View {
                     .accessibilityLabel("Keep \(b.name)")
                     .accessibilityHint("\(per) a month stays in the Subscriptions jar. Not asked again until the next renewal")
                 choice("✂️", "Cancel", colors: [0xFFE3DE, 0xF9B9BC, 0xEE9298]) {
+                    pin()
                     MacMotion.run(reduce, Motion.quick) { cancelling = true; did = false }
                 }
                 .accessibilityLabel("Cancel \(b.name)")
                 .accessibilityHint("Two steps: cancel with the company, then end it here")
             }
             GlowButton("🌙 Ask me tomorrow", full: true, height: 42, fontSize: 15) {
+                pin()
                 snoozed = tomorrow
                 MacRenewPlan.setSnooze(b.id, tomorrow)
             }
@@ -468,6 +515,7 @@ struct MacRenewCheck: View {
     // MARK: Changes (field-level: `renewKept.<id>`, and the bill's own `stopAfter`)
 
     private func keep(_ b: Bill, _ r: String) {
+        pin()
         store.updateHousehold(["renewKept.\(b.id)": r])
         clearSnooze()
         AccessibilityNotification.Announcement("Keeping \(b.name)").post()
@@ -478,21 +526,24 @@ struct MacRenewCheck: View {
     }
 
     /// Ends it here: its last day is the day before the renewal, so the renewal never charges.
+    /// Only `stopAfter` is written.
     private func end(_ b: Bill, _ r: String) {
+        guard r >= L.todayIso else { return }
+        pin()
         priorStop = b.stopAfter
-        var nb = b
-        nb.stopAfter = RenewalCheck.stopBefore(r)
-        store.save(nb)
+        endedHere = true
+        store.setBillStop(b.id, RenewalCheck.stopBefore(r))
         clearSnooze()
         cancelling = false
         AccessibilityNotification.Announcement("\(b.name) ends \(RenewalCheck.spoken(r))").post()
     }
 
+    /// Puts back what `stopAfter` was before this page's hold (never an older stop).
     private func undoEnd(_ b: Bill) {
-        var nb = b
-        nb.stopAfter = priorStop
-        store.save(nb)
+        guard endedHere else { return }
+        store.setBillStop(b.id, priorStop)
         priorStop = nil
+        endedHere = false
     }
 
     private func clearSnooze() {

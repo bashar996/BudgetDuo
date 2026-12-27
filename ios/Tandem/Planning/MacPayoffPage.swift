@@ -7,7 +7,8 @@ import SwiftUI
 ///   and a dashed outline on to its normal end; the faster end (⚡, solid lime) and the normal
 ///   end (🏁, dashed) as lines; years along the bottom. Click a row (or Tab to it and press
 ///   Space) to show that debt on the right.
-/// - Extra a month: − / slider / + (0 to 2,000 in steps of 250, as on the iPhone); "Use this"
+/// - Extra a month: − / slider / + (0 to 2,000 in steps of 250, as on the iPhone; a saved extra
+///   above 2,000 widens the range and steps down by 250 from it); "Use this"
 ///   saves it (`setExtra`), until then it's only tried (`router.payoffDraft`).
 /// - Right: the picked debt (what's left, its rate, faster and normal end), where the money
 ///   moves, and Pay first (Highest % / Smallest, saved at once with `setStrategy`).
@@ -134,6 +135,7 @@ private struct MacPayoffBoard: View {
     private func extraCard(_ tl: PayoffTimeline) -> some View {
         let v: Double = draft
         let changed: Bool = router.payoffDraft != nil
+        let top: Double = max(2000, L.extraPayment)
         let shown: String = v > 0.5 ? "+" + L.money.num(v) : "0"
         let spoken: String = L.money.f(v) + " extra a month, debt-free by " + MKDebtLook.when(tl.faster.months, L)
         return HStack(spacing: narrow ? 12 : 20) {
@@ -149,9 +151,9 @@ private struct MacPayoffBoard: View {
             RoundButton(icon: "minus", label: "250 less", size: 38) { setDraft(v - 250) }
                 .disabled(v <= 0).opacity(v <= 0 ? 0.4 : 1)
                 .help("250 less a month")
-            MKSlider(value: v, top: 2000, step: 250, label: "Extra each month", spoken: spoken) { setDraft($0) }
+            MKSlider(value: v, top: top, step: 250, label: "Extra each month", spoken: spoken) { setDraft($0) }
             RoundButton(icon: "plus", label: "250 more", size: 38) { setDraft(v + 250) }
-                .disabled(v >= 2000).opacity(v >= 2000 ? 0.4 : 1)
+                .disabled(v >= top).opacity(v >= top ? 0.4 : 1)
                 .help("250 more a month")
             GlowButton(changed ? "Use this" : "✓ Our plan", kind: .primary, compact: true, height: 38, fontSize: 14, hPad: 18) {
                 store.setExtra(v)
@@ -166,8 +168,9 @@ private struct MacPayoffBoard: View {
         .mkCard()
     }
 
+    /// 0 to 2,000 (or up to the saved extra when it's more), in the steps given.
     private func setDraft(_ v: Double) {
-        let x: Double = max(0, min(2000, v))
+        let x: Double = max(0, min(max(2000, L.extraPayment), v))
         MacMotion.run(reduce, Motion.settle) {
             router.payoffDraft = abs(x - L.extraPayment) < 0.5 ? nil : x
         }

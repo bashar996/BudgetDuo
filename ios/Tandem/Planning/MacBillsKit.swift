@@ -7,7 +7,9 @@ import SwiftUI
 // - Spending: each day gone by a tile coloured by what was spent from the jars that day
 //   (`SpendHeat`: steps at 60, 150, 320 and 480) with its amount on it, so colour never carries
 //   the meaning alone; days to come show their bills, faded; the week's spending beside it.
-// - Under the grid, both: the average a day by weekday as seven bars.
+// - Under the grid, both: the average a day by weekday as seven bars, then the key (Bills: the
+//   kinds of coin this month has; Spending: Quiet to Heavy). Bills also dims the days gone by,
+//   keeps a payday's "+" when bills cover its coin, and badges a day of 3 or more charges.
 // Every day is a button (Tab reaches it; Space picks it). Reduce Motion: nothing moves.
 
 enum MacDaysMode: Equatable { case bills, spending }
@@ -129,8 +131,8 @@ struct MacDaysCalendar: View {
         VStack(spacing: 0) {
             header
             GeometryReader { g in
-                let barsH: CGFloat = narrow ? 38 : 54
-                let gridH: CGFloat = max(1, g.size.height - barsH - 12)
+                let barsH: CGFloat = narrow ? 34 : 50
+                let gridH: CGFloat = max(1, g.size.height - barsH - 12 - 28)
                 let rh: CGFloat = (gridH - gap * CGFloat(max(0, rows.count - 1))) / CGFloat(max(1, rows.count))
                 let cw: CGFloat = (g.size.width - weekW - gap * 7) / 7
                 VStack(spacing: gap) {
@@ -150,6 +152,8 @@ struct MacDaysCalendar: View {
                     Spacer(minLength: 0)
                     bars(cw: cw)
                         .frame(height: barsH)
+                    legend
+                        .frame(height: 22)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(mode == .bills ? "Bill calendar" : "Spending calendar")
@@ -219,6 +223,48 @@ struct MacDaysCalendar: View {
             .accessibilityHidden(w == nil || (w?.total ?? 0) < 0.5)
     }
 
+    /// The key. Bills: Paid, Due, Late, Skipped, Subscription and Payday, the kinds this month
+    /// has (as the old calendar did, Skipped only when there is one). Spending: Quiet to Heavy.
+    @ViewBuilder
+    private var legend: some View {
+        if mode == .bills {
+            let looks: [MacBillCoin.Look] = cells.flatMap { $0.coins.map(\.look) }
+            let subs: Bool = cells.contains { $0.coins.contains { $0.square } }
+            let payday: Bool = cells.contains { $0.payday }
+            MacBillFlow(spacing: 14, lineSpacing: 6) {
+                if looks.contains(.paid) { legendItem(MacBillCoin(look: .paid, size: 14), "Paid") }
+                if looks.contains(.due) { legendItem(MacBillCoin(look: .due, size: 14), "Due") }
+                if looks.contains(.late) { legendItem(MacBillCoin(look: .late, size: 14, still: true), "Late") }
+                if looks.contains(.skipped) { legendItem(MacBillCoin(look: .skipped, size: 14), "Skipped") }
+                if subs { legendItem(MacBillCoin(look: .due, square: true, size: 14), "Subscription") }
+                if payday { legendItem(MacBillCoin(look: .payday, size: 14), "Payday") }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
+        } else {
+            let sizes: [CGFloat] = [9, 12, 15, 18, 21]
+            HStack(spacing: 8) {
+                Text("Quiet")
+                ForEach(0..<5, id: \.self) { i in
+                    RoundedRectangle(cornerRadius: 5, style: .continuous).fill(MacSpendHeat.fill(i + 1))
+                        .frame(width: sizes[i], height: sizes[i])
+                }
+                Text("Heavy")
+                Spacer(minLength: 0)
+            }
+            .font(.geist(12)).foregroundStyle(Tok.sub)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Colour key, quiet to heavy: " + SpendHeat.rangeNames.joined(separator: ", ") + ". Each day also shows its amount")
+        }
+    }
+
+    private func legendItem(_ coin: MacBillCoin, _ name: String) -> some View {
+        HStack(spacing: 6) {
+            coin
+            Text(name).font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
+        }
+    }
+
     /// The average a day for each weekday, under its column.
     private func bars(cw: CGFloat) -> some View {
         let mx: Double = byWeekday.max() ?? 0
@@ -260,8 +306,10 @@ private struct MacDaysFace: View {
         let heat: Bool = mode == .spending && cell.spent != nil
         let level: Int = MacSpendHeat.level(cell.spent ?? 0)
         let fullTile: Bool = heat && (cell.spent ?? 0) > 0.5 && level >= 4
+        // Bills: days gone by are dimmer (the old calendar's look); Spending keeps its tiles bright.
+        let dim: Bool = mode == .bills && cell.past
         return ZStack {
-            shape.fill(MKLook.fill)
+            shape.fill(MKLook.fill.opacity(dim ? 0.45 : 1))
                 .overlay(shape.strokeBorder(MKLook.line, lineWidth: 1))
             if heat {
                 if let s = cell.spent, s > 0.5 { tile(s, level: level) }
@@ -274,13 +322,21 @@ private struct MacDaysFace: View {
             Text(cell.mark.map { "\(cell.day) \($0)" } ?? "\(cell.day)")
                 .font(.geist(12, .semibold))
                 .foregroundStyle(fullTile ? Color.white : Tok.text)
+                .opacity(dim ? 0.55 : 1)
                 .lineLimit(1)
                 .padding(.leading, 9).padding(.top, 7)
         }
         .overlay(alignment: .topTrailing) {
-            if mode == .bills && cell.paidAll && !cell.coins.isEmpty {
-                MKCheck(size: 18).padding(6)
+            HStack(spacing: 3) {
+                // A payday that also has bills keeps its "+" (the bills' coins cover the mint one).
+                if mode == .bills && cell.payday && !cell.coins.isEmpty {
+                    Text("+").font(.geist(13, .semibold)).foregroundStyle(Tok.cap)
+                }
+                if mode == .bills && cell.paidAll && !cell.coins.isEmpty {
+                    MKCheck(size: 18)
+                }
             }
+            .padding(6)
         }
         .overlay {
             if cell.today {
@@ -329,10 +385,11 @@ private struct MacDaysFace: View {
         if !cell.coins.isEmpty {
             let shown: [MacDaysCoin] = Array(cell.coins.prefix(2))
             HStack(spacing: shown.count > 1 ? -10 * scale : 0) {
-                ForEach(shown) { c in
+                ForEach(Array(shown.enumerated()), id: \.element.id) { k, c in
                     let z: CGFloat = (30 + min(26, CGFloat(c.amount.squareRoot()) * 0.42)) * scale
-                    MacBillCoin(look: c.look, square: c.square, size: min(z, w - 12), emoji: c.emoji,
-                                count: shown.count == 1 ? cell.count : 1)
+                    // The count badge: one coin standing for several, or 3 and more on two coins.
+                    let badge: Int = shown.count == 1 ? cell.count : (k == shown.count - 1 && cell.count >= 3 ? cell.count : 1)
+                    MacBillCoin(look: c.look, square: c.square, size: min(z, w - 12), emoji: c.emoji, count: badge)
                 }
             }
             .offset(y: 6)

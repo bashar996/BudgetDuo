@@ -200,7 +200,10 @@ final class MacRouter {
     var settleUndo: SettleRecord?
 
     /// A sidebar page (also ⌘1…⌘9): always its own top, closing any sub-page.
-    func go(_ p: MacPage) { page = p; subs = []; if p != .activity { activityAccount = nil } }
+    func go(_ p: MacPage) {
+        page = p; subs = []; if p != .activity { activityAccount = nil }
+        payoffDraft = nil; payoffPick = nil
+    }
 
     // MARK: Sub-pages
 
@@ -224,6 +227,8 @@ final class MacRouter {
     func back() {
         guard !subs.isEmpty else { return }
         subs.removeLast()
+        // Leaving Debts' sub-pages: the extra being tried on Payoff timeline is dropped.
+        if subs.isEmpty { payoffDraft = nil; payoffPick = nil }
     }
 
     /// There is somewhere to go back to (a sub-page is showing).
