@@ -8,6 +8,7 @@ import { addDays, addM, dim, isoOf, ymOf } from '../lib/dates'
 import { billDue, cycleStartOf, dayIndex, periodKey, periodLabel, periodRange, rangeLabel } from '../lib/period'
 import { fmt, num, sum } from '../lib/money'
 import { payoff, type PayoffPlan } from './payoff'
+import { isSkipped } from './billSkip'
 
 export interface Row {
   id: string
@@ -26,8 +27,9 @@ export interface Row {
   ratio: number
 }
 
-/** A bill in the selected period: `due` is its date there, `pm` the calendar month its `paid` flag is keyed by. */
-export interface BillRow extends Bill { d: number; due: string; pm: string; isPaid: boolean }
+/** A bill in the selected period: `due` is its date there, `pm` the calendar month its `paid` flag is keyed by.
+ *  `isSkipped`: that month is skipped (billSkip.ts): neither due, late nor paid. Never with `isPaid`. */
+export interface BillRow extends Bill { d: number; due: string; pm: string; isPaid: boolean; isSkipped: boolean }
 export interface DebtLine {
   id: string; name: string; balance: number; apr: number; min: number; card?: Account; loan?: boolean
   /** "yyyy-MM" of the last installment as agreed (loans and card plans) */
@@ -173,10 +175,13 @@ export function makeLedger(data: Data, ym: string, today = new Date()) {
 
   /** A paid-off loan's bill stops coming due (months it was paid still show). */
   const ended = (b: Bill) => !!b.debtId && !!loanBy[b.debtId] && loanBy[b.debtId].st.balance <= 0.005
-  // Each bill's due date inside the period; its paid flag stays keyed by that date's calendar month.
-  const billsM: BillRow[] = data.bills.map((b) => { const due = billDue(b.day, ym, start), pm = due.slice(0, 7); return { ...b, due, pm, d: Number(due.slice(8, 10)), isPaid: !!b.paid?.[pm] } })
-    .filter((b) => !ended(b) || b.isPaid).sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0))
-  const unpaid = ym >= curYm ? sum(billsM.filter((b) => !b.isPaid), (b) => b.amt) : 0
+  // Each bill's due date inside the period; its paid and skip flags stay keyed by that date's calendar month.
+  const billsM: BillRow[] = data.bills.map((b) => {
+    const due = billDue(b.day, ym, start), pm = due.slice(0, 7)
+    return { ...b, due, pm, d: Number(due.slice(8, 10)), isPaid: !!b.paid?.[pm], isSkipped: isSkipped(b, pm) }
+  }).filter((b) => !ended(b) || b.isPaid).sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : 0))
+  // A skipped month isn't still due.
+  const unpaid = ym >= curYm ? sum(billsM.filter((b) => !b.isPaid && !b.isSkipped), (b) => b.amt) : 0
   const safe = tAvail - tSpent - unpaid
   const leftAssign = income - tLimit - goalsMo
 
@@ -218,7 +223,7 @@ export function makeLedger(data: Data, ym: string, today = new Date()) {
   // The faster plan: freed payments and the extra go to the next debt.
   const debtFaster = simDebt(allDebts, extra, strat, calYm, true)
 
-  // Bills and pay over the next n days (from real today).
+  // Bills and pay over the next n days (from real today). A skipped month isn't coming (the next one is).
   const events = (n: number): CashEvent[] => {
     const out: CashEvent[] = []
     for (let i = 0; i <= n; i++) {
@@ -226,7 +231,7 @@ export function makeLedger(data: Data, ym: string, today = new Date()) {
       data.bills.forEach((b) => {
         if (ended(b)) return
         const bd = Math.min(b.day, dm)
-        if (!b.paid?.[m] && (bd === dd || (i === 0 && bd < dd))) out.push({ i, d, name: b.name, amt: -b.amt, late: bd < dd })
+        if (!b.paid?.[m] && !isSkipped(b, m) && (bd === dd || (i === 0 && bd < dd))) out.push({ i, d, name: b.name, amt: -b.amt, late: bd < dd })
       })
       if (i > 0) H.incomes.forEach((x) => { if (x.amt > 0 && Math.min(x.day, dm) === dd) out.push({ i, d, name: whoName[x.who] + '’s salary', amt: x.amt, inc: true }) })
     }

@@ -5,6 +5,7 @@ import type { Account, Asset, Bill, Data, Debt, Goal, Household, Planned, Trip, 
 import { allCategories, catOr, LOCKED } from './catalog'
 import { installmentOf, isPlan, isSimple, loanState, planChargesDue, planEntryId, planFeeDate, planState } from './loans'
 import { loanPayments } from './ledger'
+import { paidFields } from './billSkip'
 import { dim, isoD, isoOf, pad } from '../lib/dates'
 
 type Draft<T extends { id: string }> = Omit<T, 'id'> & { id?: string }
@@ -65,14 +66,17 @@ export function makeActions(be: Backend, getData: () => Data | null) {
 
     // Bills: the entry ID is fixed per bill and month, so paying twice can't double-count.
     // `ym` is the CALENDAR month of the due date (BillRow.pm), not the budget-month key.
+    // Paying a month also deletes its skip (billSkip.ts: a paid month is paid).
     togglePaid(b: Bill, ym: string, acct: string) {
       const paid = !!b.paid?.[ym]
       const txId = 'bill-' + b.id + '-' + ym
-      const ops: Op[] = [{ kind: 'patch', col: 'bills', id: b.id, fields: { ['paid.' + ym]: !paid } }]
+      const ops: Op[] = [{ kind: 'patch', col: 'bills', id: b.id, fields: paidFields(ym, !paid) }]
       if (paid) ops.push({ kind: 'del', col: 'tx', id: txId })
       else ops.push(put('tx', { ...billTx(b, ym, acct) }))
       commit(...ops)
     },
+    /** A whole-document write: pass the bill as read (spread), so fields the iPhone writes (`skip`,
+     *  icon, typed amounts …) stay. */
     saveBill(b: Draft<Bill>) { commit(put('bills', { ...b, paid: b.paid ?? {} }, false)) },
     deleteBill(id: string) { commit({ kind: 'del', col: 'bills', id }) },
 
@@ -194,8 +198,10 @@ export function makeActions(be: Backend, getData: () => Data | null) {
       let billId: string | null = null
       if (inBills && !simple) {
         billId = old?.id ?? be.newId('bills')
+        // The old bill's other fields (a skipped month, the iPhone's icon …) stay: this is a
+        // whole-document write.
         ops.push(put('bills', {
-          id: billId, name: l.name, amt: Math.round(inst * 100) / 100, day: Number(l.firstDue!.slice(8, 10)) || 1,
+          ...(old ?? {}), id: billId, name: l.name, amt: Math.round(inst * 100) / 100, day: Number(l.firstDue!.slice(8, 10)) || 1,
           cat: cat('debt'), sub: false, paid: old?.paid ?? {}, debtId: id,
         }, false))
       } else if (old) ops.push({ kind: 'del', col: 'bills', id: old.id })
@@ -224,7 +230,7 @@ export function makeActions(be: Backend, getData: () => Data | null) {
         const ym = (loanState(l, loanPayments(D.tx, l.id), today).nextDue ?? today).slice(0, 7)
         if (!bill.paid?.[ym]) {
           const t = billTx(bill, ym, mainAcct(D))
-          commit({ kind: 'patch', col: 'bills', id: bill.id, fields: { ['paid.' + ym]: true } }, put('tx', { ...t }))
+          commit({ kind: 'patch', col: 'bills', id: bill.id, fields: paidFields(ym, true) }, put('tx', { ...t }))
           return t
         }
       }
@@ -323,7 +329,7 @@ export function makeActions(be: Backend, getData: () => Data | null) {
     restoreTx(t: Tx) {
       const ops: Op[] = [put('tx', { ...t })]
       if (t.billId && getData()?.bills.some((b) => b.id === t.billId))
-        ops.push({ kind: 'patch', col: 'bills', id: t.billId, fields: { ['paid.' + billPaidKey(t)]: true } })
+        ops.push({ kind: 'patch', col: 'bills', id: t.billId, fields: paidFields(billPaidKey(t), true) })
       commit(...ops)
     },
 
@@ -347,7 +353,7 @@ export function makeActions(be: Backend, getData: () => Data | null) {
         ops.push(op)
         res.ids.push(op.id)
         if (bill) {
-          ops.push({ kind: 'patch', col: 'bills', id: bill.id, fields: { ['paid.' + e.bill!.ym]: true } })
+          ops.push({ kind: 'patch', col: 'bills', id: bill.id, fields: paidFields(e.bill!.ym, true) })
           res.bills.push({ id: bill.id, ym: e.bill!.ym })
         }
       }

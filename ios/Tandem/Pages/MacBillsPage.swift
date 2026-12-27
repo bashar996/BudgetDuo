@@ -10,12 +10,18 @@ import SwiftUI
 // - Medium window: the calendar beside the list; a charge's details take the list's place
 //   ("‹ All bills" or Esc). Narrow: one column.
 // - The calendar: one coin a day, bigger when more goes out; lavender due, red late, faded with a
-//   tick paid, a rounded square for subscriptions, a dashed mint payday, a count badge. The week
-//   column weighs each week; the heaviest week ahead is amber. Click a day to see only it (and add
-//   a bill on it), click it again (or Esc) for every day (`router.billDay`).
+//   tick paid, grey and faint skipped, a rounded square for subscriptions, a dashed mint payday,
+//   a count badge. The week column weighs each week; the heaviest week ahead is amber. Click a
+//   day to see only it (and add a bill on it), click it again (or Esc) for every day
+//   (`router.billDay`).
 // Subscriptions follow their cycle (`MacSubPlan`): weekly every 7 days from `anchor` (paid when
 // the entry "bill-{id}-{yyyy-MM-dd}" exists), yearly on the anchor's month and day, monthly on
 // `day`; paused ones (and paid-off loans) show only charges already paid; none after `stopAfter`.
+// Fix 16 (Skip a month, skipped on the iPhone; `BillSkip`): a skipped month is neither due, late
+// nor paid. It leaves the ring, what's to go, the bar, the late pill, the week column and the day's
+// total, sits under "⏸ Skipped" at the end of the list ("Skipped in December", no Pay) and as a
+// faded coin on the calendar, and comes back next month by itself. No Skip here; "Bring back
+// December" (its details, right-click) undoes one, and a paid month is paid whatever skip says.
 @MainActor
 struct MacBillsPage: View {
     @Environment(HouseholdStore.self) private var store
@@ -195,29 +201,37 @@ struct MacBillsPage: View {
         let list: [MacBillCharge] = M.byDay[iso] ?? []
         let d: Int = Int(iso.suffix(2)) ?? 1
         let mark: String? = (!first && d == 1) ? DateKit.monthName(String(iso.prefix(7)), short: true) : nil
+        // Fix 16: a skipped payment counts for nothing; a day of only skipped ones is faded.
+        let live: [MacBillCharge] = list.filter { !$0.skipped }
         var paidAmt = 0.0
         var dueAmt = 0.0
-        for c in list {
+        for c in live {
             if c.paid { paidAmt += c.amt } else { dueAmt += c.amt }
         }
-        let late: Bool = list.contains { $0.late }
-        let due: Bool = list.contains { !$0.paid }
+        let late: Bool = live.contains { $0.late }
+        let due: Bool = live.contains { !$0.paid }
         var look: MacBillCoin.Look? = nil
-        if !list.isEmpty {
+        if !live.isEmpty {
             if late { look = .late } else if due { look = .due } else { look = .paid }
+        } else if !list.isEmpty {
+            look = .skipped
         }
         let square: Bool = !list.isEmpty && list.allSatisfy { $0.bill.sub }
-        let top: MacBillCharge? = list.max { $0.amt < $1.amt }
+        let top: MacBillCharge? = (live.isEmpty ? list : live).max { $0.amt < $1.amt }
         let payday: Bool = MacBillCalendar.isPayday(iso, L)
         let today: Bool = iso == L.todayIso
         var aria: String = DateKit.monthName(String(iso.prefix(7))) + " \(d)"
         if today { aria += ", today" }
-        if !list.isEmpty {
-            aria += ", \(list.count) charge" + (list.count == 1 ? "" : "s") + ", " + L.money.f(paidAmt + dueAmt)
+        if !live.isEmpty {
+            aria += ", \(live.count) charge" + (live.count == 1 ? "" : "s") + ", " + L.money.f(paidAmt + dueAmt)
             aria += late ? ", late" : (due ? ", due" : ", paid")
         }
+        let skippedNames: [String] = list.filter { $0.skipped }.map { $0.bill.name }
+        if !skippedNames.isEmpty { aria += ", skipped: " + skippedNames.joined(separator: ", ") }
         if payday { aria += ", payday" }
-        return MacBillCalendar.Day(iso: iso, day: d, monthMark: mark, count: list.count, paidAmt: paidAmt, dueAmt: dueAmt,
+        // The badge counts what's paid or due; a day of only skipped ones shows one faded coin.
+        let count: Int = live.isEmpty ? min(list.count, 1) : live.count
+        return MacBillCalendar.Day(iso: iso, day: d, monthMark: mark, count: count, paidAmt: paidAmt, dueAmt: dueAmt,
                                    look: look, square: square, emoji: top?.icon ?? "", today: today,
                                    past: iso < L.todayIso, payday: payday, aria: aria)
     }
@@ -289,7 +303,8 @@ struct MacBillsPage: View {
 
     @ViewBuilder
     private func monthList(_ L: Ledger, _ M: MacBillsMonth, wide: Bool) -> some View {
-        let unpaid: [MacBillCharge] = M.charges.filter { !$0.paid }
+        let unpaid: [MacBillCharge] = M.charges.filter { !$0.paid && !$0.skipped }
+        let skipped: [MacBillCharge] = M.charges.filter { $0.skipped }
         let late: [MacBillCharge] = unpaid.filter { $0.late }
         let soon: [MacBillCharge] = unpaid.filter { !$0.late && L.daysUntil($0.iso) <= 7 }
         let later: [MacBillCharge] = unpaid.filter { !$0.late && L.daysUntil($0.iso) > 7 }
@@ -297,6 +312,8 @@ struct MacBillsPage: View {
         group("⚠️", "Late", late, L, wide: wide)
         group("⏳", "Next 7 days", soon, L, wide: wide)
         group("🗓️", "Later in \(L.monthName)", later, L, wide: wide)
+        // Fix 16: skipped this month (no total: nothing goes out).
+        group("⏸", "Skipped", skipped, L, wide: wide, total: false)
         if unpaid.isEmpty && !L.bills.isEmpty {
             softCard(paid.isEmpty ? "Nothing to pay in \(L.monthName)." : "Everything for \(L.monthName) is paid.")
         }
@@ -310,9 +327,10 @@ struct MacBillsPage: View {
     }
 
     @ViewBuilder
-    private func group(_ icon: String, _ title: String, _ rows: [MacBillCharge], _ L: Ledger, wide: Bool) -> some View {
+    private func group(_ icon: String, _ title: String, _ rows: [MacBillCharge], _ L: Ledger, wide: Bool,
+                       total: Bool = true) -> some View {
         if !rows.isEmpty {
-            MacBillsLay(icon: icon, title: title, sum: L.money.f(rows.reduce(0.0) { $0 + $1.amt }))
+            MacBillsLay(icon: icon, title: title, sum: total ? L.money.f(rows.reduce(0.0) { $0 + $1.amt }) : "")
             rowsCard(rows, L, wide: wide)
         }
     }
@@ -332,9 +350,11 @@ struct MacBillsPage: View {
     }
 
     private func dayHead(_ iso: String, _ list: [MacBillCharge], _ pay: [Income], _ L: Ledger) -> some View {
-        let out: Double = list.reduce(0.0) { $0 + $1.amt }
+        // Skipped charges (fix 16) add nothing to the day.
+        let counted: [MacBillCharge] = list.filter { !$0.skipped }
+        let out: Double = counted.reduce(0.0) { $0 + $1.amt }
         let inc: Double = pay.reduce(0.0) { $0 + $1.amt }
-        let big: String = (list.isEmpty && inc > 0) ? "+" + L.money.f(inc) : L.money.f(out)
+        let big: String = (counted.isEmpty && inc > 0) ? "+" + L.money.f(inc) : L.money.f(out)
         return HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Cap(DateKit.dayLabel(iso) + " · " + when(iso, L))
@@ -403,12 +423,15 @@ struct MacBillsPage: View {
         .background { GlassCardBackground() }
     }
 
-    /// The coin, the day over its weekday, the name over the amount; then Pay (hold) or, when
-    /// paid, the tick that undoes it. Right-click for more.
+    /// The coin, the day over its weekday, the name over the amount ("Skipped in December" for a
+    /// skipped one); then Pay (hold) or, when paid, the tick that undoes it (nothing when
+    /// skipped). Right-click for more.
     private func row(_ c: MacBillCharge, first: Bool, _ L: Ledger, wide: Bool) -> some View {
         let amount: String = L.money.f(c.amt)
         let loan: String = c.bill.debtId == nil ? "" : " · loan installment"
+        let skippedText: String = BillSkip.label(ym: c.ym)
         var aria: String = "\(c.bill.name), \(c.weekday) \(c.day), \(amount)"
+        if c.skipped { aria = "\(c.bill.name), \(c.weekday) \(c.day), \(skippedText)" }
         if c.late { aria += ", late" } else if c.paid { aria += ", paid" }
         if c.bill.sub { aria += ", subscription" }
         let on: Bool = selected == c.id
@@ -427,7 +450,8 @@ struct MacBillsPage: View {
                     .frame(width: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c.bill.name).font(.geist(15, .medium)).lineLimit(1)
-                        Text(amount + loan).font(.geist(13, .medium)).foregroundStyle(Tok.sub).lineLimit(1)
+                        Text(c.skipped ? skippedText : amount + loan).font(.geist(13, .medium))
+                            .foregroundStyle(Tok.sub).lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -447,7 +471,7 @@ struct MacBillsPage: View {
             .accessibilityAddTraits(on ? .isSelected : [])
             if c.paid {
                 undoButton(c, L)
-            } else {
+            } else if !c.skipped {
                 HoldButton("Pay", doneTitle: "Paid", done: false, holdingTitle: "Keep holding", compact: true,
                            voiceLabel: "\(c.bill.name), \(amount)", height: 44, fontSize: 14, hPad: 25,
                            onConfirm: { pay(c, L) })
@@ -467,7 +491,11 @@ struct MacBillsPage: View {
     @ViewBuilder
     private func menu(_ c: MacBillCharge, _ L: Ledger) -> some View {
         Button("Edit…") { edit(c.bill) }
-        Button(c.paid ? "Mark unpaid" : "Mark paid") { pay(c, L) }
+        if c.skipped {
+            Button("Bring back \(DateKit.monthName(c.ym))") { unskip(c) }
+        } else {
+            Button(c.paid ? "Mark unpaid" : "Mark paid") { pay(c, L) }
+        }
         if c.bill.sub {
             Button("Manage in Subscriptions") { manage(c.bill) }
         }
@@ -541,7 +569,11 @@ struct MacBillsPage: View {
         detailCard(c, L)
             .rise(0)
             .id(c.id)
-        payHold(c, L)
+        if c.skipped {
+            bringBack(c)
+        } else {
+            payHold(c, L)
+        }
         historyCard(c, L, M)
             .rise(1)
         actions(c)
@@ -551,7 +583,8 @@ struct MacBillsPage: View {
             .padding(.horizontal, 4)
     }
 
-    /// The 76pt coin (ticked when paid), the name, the amount, the late pill, the chips.
+    /// The 76pt coin (ticked when paid), the name, the amount (grey when skipped), the late pill
+    /// or "⏸ Skipped in December", the chips.
     private func detailCard(_ c: MacBillCharge, _ L: Ledger) -> some View {
         let chips: [String] = chipTexts(c, L)
         return VStack(spacing: 0) {
@@ -561,11 +594,17 @@ struct MacBillsPage: View {
                 .multilineTextAlignment(.center)
                 .padding(.top, 12)
             Text(L.money.f(c.amt)).font(.geist(30, .semibold)).tracking(em: -0.02, size: 30)
+                .foregroundStyle(c.skipped ? Tok.sub : Tok.text)
                 .lineBox(1.1, size: 30)
                 .lineLimit(1).minimumScaleFactor(0.6)
                 .padding(.top, 2)
             if c.late {
                 MacBillsLatePill(text: "Late")
+                    .padding(.top, 10)
+            }
+            if c.skipped {
+                Text("⏸ " + BillSkip.label(ym: c.ym)).font(.geist(14, .medium)).foregroundStyle(Tok.sub)
+                    .lineLimit(1).minimumScaleFactor(0.85)
                     .padding(.top, 10)
             }
             MacBillFlow(spacing: 6, lineSpacing: 6, center: true) {
@@ -616,6 +655,17 @@ struct MacBillsPage: View {
                           height: c.paid ? 48 : 52, fontSize: c.paid ? 14 : 15,
                           onConfirm: { pay(c, L) }, onUndo: { pay(c, L) })
             .help(c.paid ? "Click to undo the payment" : "Press and hold to log the payment")
+    }
+
+    /// Fix 16: a skipped month's details have this in Hold to pay's place (no Skip on the Mac;
+    /// the iPhone skips). It writes only that month's key (`setBillSkipped`).
+    private func bringBack(_ c: MacBillCharge) -> some View {
+        let month: String = DateKit.monthName(c.ym)
+        return Button { unskip(c) } label: { Text("Bring back \(month)") }
+            .buttonStyle(GlowStyle(compact: true, full: true, height: 48, fontSize: 14))
+            .macRingHover()
+            .help("Make \(month)'s payment due again")
+            .accessibilityHint("Makes \(c.bill.name) due again for \(month)")
     }
 
     /// "Last 3 months": each month's coin over "389 · Nov". Only months with a record show.
@@ -776,6 +826,15 @@ struct MacBillsPage: View {
         }
     }
 
+    /// Fix 16: brings a skipped month back (due, or late once its day has gone by).
+    private func unskip(_ c: MacBillCharge) {
+        let month: String = DateKit.monthName(c.ym)
+        withAnimation(Motion.pick(reduce, Motion.quick)) {
+            store.setBillSkipped(c.bill.id, ym: c.ym, false)
+        }
+        AccessibilityNotification.Announcement("\(c.bill.name) is back for \(month)").post()
+    }
+
     private func unpay(_ c: MacBillCharge, _ L: Ledger) {
         if let t = c.payment {
             router.delete(t, store)
@@ -794,6 +853,8 @@ struct MacBillCharge: Identifiable {
     let iso: String
     let paid: Bool
     let late: Bool
+    /// Fix 16: this month's payment is skipped (`BillSkip`): neither paid, due nor late.
+    let skipped: Bool
     /// Paid: what was logged; due: the price (a subscription's next price when it's set).
     let amt: Double
     /// Paid with an entry of its own (weekly subscriptions).
@@ -803,7 +864,9 @@ struct MacBillCharge: Identifiable {
 
     var id: String { bill.id + "|" + iso }
     var day: Int { Int(iso.suffix(2)) ?? bill.day }
-    var look: MacBillCoin.Look { paid ? .paid : (late ? .late : .due) }
+    var look: MacBillCoin.Look { paid ? .paid : (skipped ? .skipped : (late ? .late : .due)) }
+    /// "yyyy-MM": the calendar month its `paid` and `skip` keys use.
+    var ym: String { String(iso.prefix(7)) }
     var icon: String { MacSubPlan.icon(bill) }
     /// "Fri"
     var weekday: String { MacSubPlan.weekday(iso) }
@@ -875,7 +938,7 @@ struct MacBillsMonth {
     }
 
     /// A bill's charges this budget month. Paused subscriptions and paid-off loans keep only the
-    /// charges already paid.
+    /// charges already paid. A skipped one stays, marked `skipped` (`BillSkip.state`).
     private static func chargesOf(_ b: Bill, _ L: Ledger, _ ids: [String: Tx], _ dated: [String: Tx]) -> [MacBillCharge] {
         let weekly: Bool = isWeekly(b)
         let stopped: Bool = L.billEnded(b) || (b.sub && (b.paused ?? false))
@@ -886,7 +949,9 @@ struct MacBillsMonth {
             let paid: Bool = weekly ? (t != nil) : (b.paid[String(iso.prefix(7))] ?? false)
             if stopped && !paid { continue }
             let amt: Double = paid ? (t?.amt ?? b.amt) : price
-            out.append(MacBillCharge(bill: b, iso: iso, paid: paid, late: !paid && iso < L.todayIso,
+            // Fix 16: a skipped month (never a weekly charge; a paid month is paid).
+            let state: BillSkip.ChargeState = BillSkip.state(b, iso: iso, paid: paid, weekly: weekly, today: L.todayIso)
+            out.append(MacBillCharge(bill: b, iso: iso, paid: paid, late: state == .late, skipped: state == .skipped,
                                      amt: amt, weekly: weekly, payment: t))
         }
         return out
@@ -898,7 +963,8 @@ struct MacBillsMonth {
     }
 
     var paidTotal: Double { charges.filter { $0.paid }.reduce(0.0) { $0 + $1.amt } }
-    var dueTotal: Double { charges.filter { !$0.paid }.reduce(0.0) { $0 + $1.amt } }
+    /// Skipped charges (fix 16) count nowhere: not paid, not to go, not late.
+    var dueTotal: Double { charges.filter { !$0.paid && !$0.skipped }.reduce(0.0) { $0 + $1.amt } }
     var lateTotal: Double { charges.filter { $0.late }.reduce(0.0) { $0 + $1.amt } }
     var lateCount: Int { charges.filter { $0.late }.count }
 
@@ -1142,6 +1208,9 @@ struct MacBillCalendar: View {
             legendItem(MacBillCoin(look: .paid, size: 14), "Paid")
             legendItem(MacBillCoin(look: .due, size: 14), "Due")
             legendItem(MacBillCoin(look: .late, size: 14, still: true), "Late")
+            if days.contains(where: { $0.look == .skipped }) {
+                legendItem(MacBillCoin(look: .skipped, size: 14), "Skipped")
+            }
             legendItem(MacBillCoin(look: .due, square: true, size: 14), "Subscription")
             legendItem(MacBillCoin(look: .payday, size: 14), "Payday")
         }
@@ -1253,10 +1322,12 @@ private struct MacBillDayFace: View {
 // MARK: - Coin
 
 /// A glass coin lit from the top left. Due: lavender glow; paid: lime, faded, with a tick; late:
-/// pink with a slow pulse (still with Reduce Motion); payday: mint. A subscription is a rounded
-/// square. A count badge when there's more than one charge.
+/// pink with a slow pulse (still with Reduce Motion); payday: mint; skipped (fix 16, as the
+/// iPhone's `BillCalendar.Coin`): the due colours without their colour or glow, faint (40%,
+/// Paper 50%). A subscription is a rounded square. A count badge when there's more than one
+/// charge.
 struct MacBillCoin: View {
-    enum Look { case due, paid, late, payday }
+    enum Look { case due, paid, late, payday, skipped }
 
     var look: Look
     var square = false
@@ -1303,8 +1374,8 @@ struct MacBillCoin: View {
         .overlay(alignment: .bottomTrailing) {
             if tick { tickMark.offset(x: 5, y: 5) }
         }
-        .saturation(look == .paid ? 0.7 : 1)
-        .opacity(look == .paid ? (paper ? 0.7 : 0.55) : 1)
+        .saturation(look == .paid ? 0.7 : (look == .skipped ? 0 : 1))
+        .opacity(look == .paid ? (paper ? 0.7 : 0.55) : (look == .skipped ? (paper ? 0.5 : 0.4) : 1))
         .onAppear {
             guard pulses else { return }
             withAnimation(.easeInOut(duration: 1.2).repeatForever(autoreverses: true)) { lit = true }
@@ -1336,7 +1407,7 @@ struct MacBillCoin: View {
     static func gradient(_ look: Look, _ size: CGFloat) -> RadialGradient {
         let c: (UInt32, UInt32, UInt32, CGFloat)
         switch look {
-        case .due: c = (0xF6EEFF, 0xCDB0FF, 0x8C6BD8, 0.48)
+        case .due, .skipped: c = (0xF6EEFF, 0xCDB0FF, 0x8C6BD8, 0.48)
         case .paid: c = (0xF1FFD6, 0xD8F59A, 0x8FE3F0, 0.5)
         case .late: c = (0xFFE4E5, 0xF5A0A4, 0xD35E67, 0.5)
         case .payday: c = (0xE9FFF6, 0x9FE8CF, 0x3FA889, 0.5)
@@ -1361,7 +1432,7 @@ struct MacBillCoin: View {
             return [BoxShadow(Color(hex: 0xCDB0FF, opacity: 0.55), blur: 12),
                     .inner(Color.black.opacity(0.18), y: -2),
                     .inner(Color.white.opacity(0.35), spread: 2)]
-        case .paid:
+        case .paid, .skipped:
             return []
         case .late:
             return [BoxShadow(Color(hex: 0xF5A0A4, opacity: 0.65), blur: 14)]
@@ -1515,7 +1586,7 @@ private struct MacBillsLay: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(icon + " " + title.uppercased()).lineLimit(1)
             Spacer(minLength: 8)
-            Text(sum).lineLimit(1)
+            if !sum.isEmpty { Text(sum).lineLimit(1) }
         }
         .font(.geist(11, .medium))
         .tracking(em: 0.08, size: 11)

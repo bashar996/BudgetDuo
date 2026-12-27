@@ -69,6 +69,47 @@ final class BillSkipTests: XCTestCase {
         XCTAssertTrue(items.filter { $0.late }.isEmpty)
     }
 
+    // The Mac's Bills page (`MacBillsMonth`) works each charge out with `BillSkip.state`.
+
+    func testASkippedChargeIsNeitherPaidDueNorLate() {
+        let b = bill("Phone", day: 5, skip: ["2026-12": true])
+        // Its day has gone by, and it still isn't late.
+        XCTAssertEqual(BillSkip.state(b, iso: "2026-12-05", paid: false, weekly: false, today: todayIso), .skipped)
+        // The next month comes back by itself.
+        XCTAssertEqual(BillSkip.state(b, iso: "2027-01-05", paid: false, weekly: false, today: todayIso), .due)
+    }
+
+    func testAChargeWithoutASkipIsLateOnceItsDayHasGone() {
+        let b = bill("Internet", day: 5)
+        XCTAssertEqual(BillSkip.state(b, iso: "2026-12-05", paid: false, weekly: false, today: todayIso), .late)
+        XCTAssertEqual(BillSkip.state(b, iso: todayIso, paid: false, weekly: false, today: todayIso), .due)
+        XCTAssertEqual(BillSkip.state(b, iso: "2026-12-18", paid: false, weekly: false, today: todayIso), .due)
+    }
+
+    func testAPaidChargeIsPaidWhateverSkipSays() {
+        let b = bill("Phone", day: 18, paid: ["2026-12": true], skip: ["2026-12": true])
+        XCTAssertEqual(BillSkip.state(b, iso: "2026-12-18", paid: true, weekly: false, today: todayIso), .paid)
+        // A weekly charge paid with its own entry, whatever the month's flags say.
+        let w = bill("Gym", day: 1, skip: ["2026-12": true], sub: true)
+        XCTAssertEqual(BillSkip.state(w, iso: "2026-12-03", paid: true, weekly: true, today: todayIso), .paid)
+    }
+
+    func testAWeeklyChargeIsNeverSkipped() {
+        let w = bill("Gym", day: 1, skip: ["2026-12": true], sub: true)
+        XCTAssertEqual(BillSkip.state(w, iso: "2026-12-03", paid: false, weekly: true, today: todayIso), .late)
+        XCTAssertEqual(BillSkip.state(w, iso: "2026-12-17", paid: false, weekly: true, today: todayIso), .due)
+    }
+
+    func testSkipReadsOnBillsThatCantSkip() {
+        // canSkip only decides where Skip is offered; a skip that's there (a loan's bill, a
+        // monthly subscription) still reads.
+        let loan = bill("Car", day: 20, skip: ["2026-12": true], debtId: "car")
+        let sub = bill("Music", day: 2, skip: ["2026-12": true], sub: true)
+        XCTAssertFalse(BillSkip.canSkip(loan))
+        XCTAssertEqual(BillSkip.state(loan, iso: "2026-12-20", paid: false, weekly: false, today: todayIso), .skipped)
+        XCTAssertEqual(BillSkip.state(sub, iso: "2026-12-02", paid: false, weekly: false, today: todayIso), .skipped)
+    }
+
     func testTheNextBillOnTheLockScreenSkipsIt() {
         let L = ledger([bill("Phone", day: 18, amt: 350, skip: ["2026-12": true]), bill("Water", day: 22, amt: 120)])
         XCTAssertEqual(WidgetNumbers.nextBill(L)?.name, "Water")
