@@ -105,7 +105,7 @@ describe('bill writes keep the skip', () => {
       id: 'car', name: 'Car loan', principal: 60000, rate: 4, termMonths: 36, firstDue: '2026-06-26',
       billId: 'carBill', balance: 60000, apr: 4, min: 1771,
     }
-    const extra = { skip: { '2026-12': true }, icon: '🚗' } as Partial<Bill>
+    const extra = { skip: { '2026-12': true }, icon: '🚗', amts: { '2026-12': 900 }, amtBefore: 1500, nextAmt: 1800 } as Partial<Bill>
     const { act, get } = setup(data([bill('carBill', 26, 1771, { debtId: 'car', paid: { '2026-11': true }, ...extra })], [loan]))
     act.saveLoan({ ...loan, name: 'Family car' }, true)
     const b = get().bills.find((x) => x.id === 'carBill') as Bill & { icon?: string }
@@ -113,5 +113,10 @@ describe('bill writes keep the skip', () => {
     expect(b.skip).toEqual({ '2026-12': true })
     expect(b.icon).toBe('🚗')
     expect(b.paid).toEqual({ '2026-11': true })
+    // Typed amounts go, so the new installment wins (as the iPhone's saveLoan does).
+    const raw = b as Bill & Record<string, unknown>
+    expect(raw.amts).toBeUndefined()
+    expect(raw.amtBefore).toBeUndefined()
+    expect(raw.nextAmt).toBeUndefined()
   })
 })

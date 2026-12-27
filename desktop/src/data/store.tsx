@@ -199,10 +199,12 @@ export function makeActions(be: Backend, getData: () => Data | null) {
       if (inBills && !simple) {
         billId = old?.id ?? be.newId('bills')
         // The old bill's other fields (a skipped month, the iPhone's icon …) stay: this is a
-        // whole-document write.
+        // whole-document write. Typed amounts (`amts`, `amtBefore`, `nextAmt`) go, so the loan's
+        // installment wins, as when the iPhone saves a loan.
         ops.push(put('bills', {
           ...(old ?? {}), id: billId, name: l.name, amt: Math.round(inst * 100) / 100, day: Number(l.firstDue!.slice(8, 10)) || 1,
           cat: cat('debt'), sub: false, paid: old?.paid ?? {}, debtId: id,
+          amts: undefined, amtBefore: undefined, nextAmt: undefined,
         }, false))
       } else if (old) ops.push({ kind: 'del', col: 'bills', id: old.id })
       ops.unshift(put('debts', { ...doc, billId, apr: l.rate ?? l.apr ?? 0, min: inst, balance: simple ? l.balance : l.principal! }))
