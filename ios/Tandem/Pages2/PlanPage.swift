@@ -130,7 +130,7 @@ private struct MacPlanBoard: View {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { k, it in
                         let coin: String? = AheadPicks.coin(for: it.id, in: pays)?.id
                         MacPlanUpRow(item: it, L: L, first: k == 0, on: coin != nil && coin == shown,
-                                     open: opener(it)) {
+                                     open: opener(it), onChart: coin != nil) {
                             if let coin { pick(coin == shown ? nil : coin) }
                         }
                     }
@@ -612,20 +612,38 @@ private struct MacPlanUpRow: View {
     var first: Bool
     var on: Bool
     var open: (label: String, run: () -> Void)?
+    /// It's on the 30-day chart (a row further out, "Through February", isn't): a click picks its
+    /// coin; otherwise a click opens its page, and pay further out is only a note.
+    var onChart: Bool = true
     var action: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
-            Button(action: action) { content }
-                .buttonStyle(.press)
-                .help(item.note)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(aria)
-                .accessibilityHint(on ? "Hides it on the line" : "Shows it on the line")
-                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-                .accessibilityActions {
-                    if let open { Button(open.label, action: open.run) }
-                }
+            if onChart {
+                Button(action: action) { content }
+                    .buttonStyle(.press)
+                    .help(item.note)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(aria)
+                    .accessibilityHint(on ? "Hides it on the line" : "Shows it on the line")
+                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityActions {
+                        if let open { Button(open.label, action: open.run) }
+                    }
+            } else if let open {
+                Button(action: open.run) { content }
+                    .buttonStyle(.press)
+                    .help(item.note + " · " + open.label)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(aria)
+                    .accessibilityHint(open.label)
+                    .accessibilityAddTraits(.isButton)
+            } else {
+                content
+                    .help(item.note)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(aria)
+            }
             if on, let open {
                 Button(action: open.run) {
                     LineGlyph(name: "chevron.right", size: 15, weight: 2.4).foregroundStyle(Tok.sub)

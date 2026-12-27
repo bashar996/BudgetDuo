@@ -487,12 +487,11 @@ enum MacGoalPhotos {
 
 // MARK: Where a page opens
 
-/// Which thing (Want to buy) or goal (Goals) a page opens on when another page sends you there:
+/// Which thing (Want to buy) or cheque (Studio cheques) a page opens on when another page sends you there:
 /// read once when the page shows, then cleared. Sub-pages take no arguments, so it waits here.
 @MainActor
 enum MacPlanPick {
     static var want: String?
-    static var goal: String?
     static var cheque: String?
 
     static func take(_ v: inout String?) -> String? {

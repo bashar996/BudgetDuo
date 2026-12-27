@@ -80,10 +80,11 @@ private struct MacGoalsBoard: View {
                 left(L, cur)
                 right(L, cur)
             }
-            .onAppear {
-                if let id = MacPlanPick.take(&MacPlanPick.goal) { selected = id }
-            }
             .onChange(of: cur?.id) { _, _ in amount = nil }
+            // A goal deleted (here, in its panel or on a phone): its Undo goes with it.
+            .onChange(of: L.goals.map(\.id)) { old, new in
+                if !Set(old).subtracting(new).isEmpty { undo = nil }
+            }
             .fileImporter(isPresented: $choosing, allowedContentTypes: [.image]) { result in usePhoto(result) }
             .confirmationDialog("Delete this goal?", isPresented: deleting, titleVisibility: .visible,
                                 presenting: deleteId.flatMap { id in L.goals.first { $0.id == id } }) { g in
@@ -165,15 +166,17 @@ private struct MacGoalsBoard: View {
     private func tile(_ g: Goal, _ L: Ledger, height: CGFloat, on: Bool) -> some View {
         let saved = L.saved(g)
         let pct: Int = GoalArt.percent(saved: saved, target: g.target)
+        let badge: String = MacGoalsBoard.badge(g, saved: saved, L.money)
         let pic: GoalPicture = MacGoalPhotos.picture(g, store)
         return Button { pick(g.id) } label: {
-            MacGoalTile(name: g.name, percent: pct, picture: pic, photo: MacGoalPhotos.photo(g, pic, store),
+            MacGoalTile(name: g.name, badge: badge, picture: pic, photo: MacGoalPhotos.photo(g, pic, store),
                         fill: GoalArt.fill(saved: saved, target: g.target), height: height, on: on, compact: narrow)
         }
         .buttonStyle(PressStyle(scale: 0.98))
         .macPlanHover()
         .help(g.name + " · right-click for more")
-        .accessibilityLabel("\(g.name), \(pct)% full, \(L.money.f(saved)) of \(L.money.f(g.target))")
+        .accessibilityLabel(g.target > 0 ? "\(g.name), \(pct)% full, \(L.money.f(saved)) of \(L.money.f(g.target))"
+                            : "\(g.name), \(L.money.f(saved)) saved, no target yet")
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityHint("Shows this goal on the right")
         .contextMenu {
@@ -198,12 +201,14 @@ private struct MacGoalsBoard: View {
             let pic: GoalPicture = MacGoalPhotos.picture(g, store)
             let fill: Double = GoalArt.fill(saved: saved, target: g.target)
             let pct: Int = GoalArt.percent(saved: saved, target: g.target)
+            let badge: String = MacGoalsBoard.badge(g, saved: saved, L.money)
             VStack(spacing: 14) {
-                MacGoalBigPicture(picture: pic, photo: MacGoalPhotos.photo(g, pic, store), fill: fill, percent: pct)
+                MacGoalBigPicture(picture: pic, photo: MacGoalPhotos.photo(g, pic, store), fill: fill, badge: badge)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .frame(minHeight: 160)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(g.name), \(pic.label), \(pct)% full, \(L.money.f(saved)) of \(L.money.f(g.target))")
+                    .accessibilityLabel(g.target > 0 ? "\(g.name), \(pic.label), \(pct)% full, \(L.money.f(saved)) of \(L.money.f(g.target))"
+                                        : "\(g.name), \(pic.label), \(L.money.f(saved)) saved, no target yet")
                     .accessibilityAddTraits(.isImage)
                 detail(L, g, saved: saved, pic: pic)
             }
@@ -225,7 +230,11 @@ private struct MacGoalsBoard: View {
     private func detail(_ L: Ledger, _ g: Goal, saved: Double, pic: GoalPicture) -> some View {
         let m = L.money
         let left: Double = max(0, g.target - saved)
-        let when: String = readyWord(g, L, left: left)
+        // A goal with no target (0) is never "reached": it just keeps what goes in.
+        let open: Bool = g.target <= 0
+        let when: String = open ? "no target yet" : readyWord(g, L, left: left)
+        let spoken: String = open ? "\(g.name): \(m.f(saved)) saved, no target yet"
+            : (left > 0 ? "\(g.name): \(m.f(saved)) saved, \(m.f(left)) \(when)" : "\(g.name): \(m.f(saved)) saved, goal reached")
         return VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -237,7 +246,7 @@ private struct MacGoalsBoard: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .trailing, spacing: 3) {
-                    Text(m.num(left)).font(.geist(21, .semibold)).tracking(em: -0.02, size: 21)
+                    Text(open ? "—" : m.num(left)).font(.geist(21, .semibold)).tracking(em: -0.02, size: 21)
                         .foregroundStyle(Tok.text)
                         .lineLimit(1).minimumScaleFactor(0.6)
                         .contentTransition(.numericText())
@@ -245,7 +254,7 @@ private struct MacGoalsBoard: View {
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(left > 0 ? "\(g.name): \(m.f(saved)) saved, \(m.f(left)) \(when)" : "\(g.name): \(m.f(saved)) saved, goal reached")
+            .accessibilityLabel(spoken)
             hold(L, g, saved: saved)
             picker(g, pic)
             HStack(spacing: 8) {
@@ -263,6 +272,11 @@ private struct MacGoalsBoard: View {
         .macPlanCard(vertical: 18, horizontal: 18)
     }
 
+    /// The pill on a picture: its percent, or what's in it when it has no target (0).
+    static func badge(_ g: Goal, saved: Double, _ m: Money) -> String {
+        g.target > 0 ? "\(GoalArt.percent(saved: saved, target: g.target))%" : m.num(saved)
+    }
+
     /// "to go · Jul 2027": by its monthly amount, else the month it's needed by.
     private func readyWord(_ g: Goal, _ L: Ledger, left: Double) -> String {
         if g.target > 0 && left <= 0 { return "reached" }
@@ -274,12 +288,14 @@ private struct MacGoalsBoard: View {
         return "to go"
     }
 
-    /// − the amount + and "Hold to add" (never past the goal), or a note once it's reached.
+    /// − the amount + and "Hold to add" (never past the goal), or a note once it's reached. A goal
+    /// with no target (0) has no "past": its monthly amount (or 500) goes in, as much as you like.
     @ViewBuilder
     private func hold(_ L: Ledger, _ g: Goal, saved: Double) -> some View {
         let m = L.money
-        let cap: Double = GoalArt.holdAmount(g, saved: saved)
-        let left: Double = max(0, g.target - saved)
+        let open: Bool = g.target <= 0
+        let cap: Double = open ? (g.monthly > 0 ? g.monthly : GoalArt.defaultStep) : GoalArt.holdAmount(g, saved: saved)
+        let left: Double = open ? Double.greatestFiniteMagnitude : max(0, g.target - saved)
         let value: Double = min(amount ?? cap, left)
         if cap > 0 && value > 0 {
             HStack(spacing: 10) {
@@ -453,6 +469,8 @@ private struct MacGoalsBoard: View {
     private func delete(_ g: Goal, _ L: Ledger) {
         store.deleteGoal(g.id)
         if L.household.roundUpPot == g.id { store.setRoundUpPot(nil) }
+        // Its Undo (taking a deposit back out of a goal that's gone) goes with it.
+        undo = nil
         if selected == g.id { selected = nil }
         deleteId = nil
     }
@@ -536,7 +554,8 @@ private struct MacGoalsBoard: View {
 /// bottom, the ring 6 out when it's the one picked.
 private struct MacGoalTile: View {
     var name: String
-    var percent: Int
+    /// "42%", or what's in it when it has no target.
+    var badge: String
     var picture: GoalPicture
     var photo: NSImage?
     var fill: Double
@@ -552,7 +571,7 @@ private struct MacGoalTile: View {
                 HStack(spacing: 6) {
                     Text(name).font(.geist(compact ? 14 : 16, .semibold)).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(percent)%").font(.geist(compact ? 17 : 22, .semibold)).tracking(em: -0.02, size: compact ? 17 : 22)
+                    Text(badge).font(.geist(compact ? 17 : 22, .semibold)).tracking(em: -0.02, size: compact ? 17 : 22)
                         .lineLimit(1).fixedSize()
                 }
                 .foregroundStyle(Color.white)
@@ -583,12 +602,13 @@ private struct MacGoalBigPicture: View {
     var picture: GoalPicture
     var photo: NSImage?
     var fill: Double
-    var percent: Int
+    /// "42%", or what's in it when it has no target.
+    var badge: String
 
     var body: some View {
         MacGoalArtView(picture: picture, photo: photo, fill: fill, radius: 32)
             .overlay(alignment: .topLeading) {
-                Text("\(percent)%").font(.geist(24, .semibold)).tracking(em: -0.03, size: 24)
+                Text(badge).font(.geist(24, .semibold)).tracking(em: -0.03, size: 24)
                     .foregroundStyle(Color.white)
                     .padding(.horizontal, 13).padding(.vertical, 7)
                     .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(hex: 0x080E0C, opacity: 0.72)))

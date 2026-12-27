@@ -122,6 +122,8 @@ struct TxPreset: Equatable {
     var billId: String?
     var debtId: String?
     var debtPart: String?
+    /// Want to buy: the thing this spend buys (saving the entry puts it on the Bought list).
+    var want: WantBuy?
 }
 
 /// Income, bill, planned buy or trip/event: the four small forms ItemPanel handles.
