@@ -317,7 +317,7 @@ struct MacBKGlassJar: View {
     var picked = false
     var targeted = false
     var line: Double? = nil
-    /// The liquid shows at this level even when empty (Payday's jars fill to 84%).
+    /// Anything left shows as at least a sliver (Budget); false shows the level as it is (Payday).
     var minLiquid = true
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
