@@ -148,6 +148,8 @@ enum MacPanel: Identifiable, Equatable {
     case asset(String?)
     case settings
     case importStatement(acct: String?)
+    /// The Plan screens' panels (Round 29): Want to buy's Add and Edit, a studio cheque.
+    case plan(MacPlanForm)
 
     var id: String {
         switch self {
@@ -164,6 +166,7 @@ enum MacPanel: Identifiable, Equatable {
         case .asset(let i): return "asset-\(i ?? "new")"
         case .settings: return "settings"
         case .importStatement(let a): return "import-\(a ?? "")"
+        case .plan(let f): return "plan-" + f.id
         }
     }
 }
@@ -329,6 +332,7 @@ struct MacPanelHost: View {
         case .asset(let i): AssetPanel(id: i)
         case .settings: SettingsPanel()
         case .importStatement(let a): ImportPanel(acct: a)
+        case .plan(let f): MacPlanFormPanel(form: f)
         }
     }
 }
