@@ -23,7 +23,6 @@ import SwiftUI
 struct MacBudgetPage: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(MacRouter.self) private var router
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduce
     @AppStorage("tandem.budget.weekMode") private var modeRaw = MacBlendMode.spread.rawValue
     /// The bills as a checklist under the line.
@@ -465,14 +464,14 @@ struct MacBudgetPage: View {
         Button("Show its entries") { showEntries(j) }
         if canGive(j) {
             Menu("Move \(m.num(MacBlend.step)) to") {
-                ForEach(B.jars.filter { canTake($0) && $0.id != j.id }) { o in
+                ForEach(movable(B).filter { canTake($0) && $0.id != j.id }) { o in
                     Button(o.name) { move(L, B, from: j, to: o) }
                 }
             }
         }
         if canTake(j) {
             Menu("Move \(m.num(MacBlend.step)) in from") {
-                ForEach(B.jars.filter { canGive($0) && $0.id != j.id }) { o in
+                ForEach(movable(B).filter { canGive($0) && $0.id != j.id }) { o in
                     Button(o.name) { move(L, B, from: o, to: j) }
                 }
                 if B.buffer >= MacBlend.step {
@@ -1313,15 +1312,22 @@ struct MacBudgetPage: View {
         j.cats.max(by: { $0.limit < $1.limit })?.id
     }
 
+    /// Every jar money can move between, the weekly jar first (the same jars a drag can use).
+    private func movable(_ B: MacBlend) -> [MacBlendJar] {
+        (B.weekly.map { [$0] } ?? []) + B.jars
+    }
+
     /// Other jars with room to spare: after the move at least half of what their remaining days
-    /// need stays; roomiest first, at most three. Not pocket money, not the Subscriptions jar,
-    /// not one of this jar's categories, and the category needs 100 of limit to give.
+    /// need stays; roomiest first, at most three. The weekly jar counts (unless it holds this
+    /// jar's category); not pocket money, not the Subscriptions jar, not one of this jar's
+    /// categories, and the category needs 100 of limit to give.
     private func donors(_ B: MacBlend, for j: MacBlendJar) -> [MacBlendJar] {
         let rest = 1 - B.monthFrac
         let step = MacBlend.step
-        let ok: [MacBlendJar] = B.jars.filter { (o: MacBlendJar) -> Bool in
+        let ok: [MacBlendJar] = movable(B).filter { (o: MacBlendJar) -> Bool in
             guard o.id != j.id, !o.personal, o.id != MacBlend.subsId else { return false }
             guard !j.cats.contains(where: { $0.id == o.id }) else { return false }
+            guard !o.cats.contains(where: { c in j.cats.contains { $0.id == c.id } }) else { return false }
             guard o.cats.contains(where: { $0.limit >= step }) else { return false }
             return o.left - step >= o.avail * rest * 0.5
         }
@@ -1643,8 +1649,6 @@ struct MacBudgetPage: View {
             }
         }
     }
-
-    /// The picked category's limit card: limit ± 50, the 3-month average, move money in, rename,
 
     // MARK: A bill
 

@@ -1059,9 +1059,16 @@ enum MacBKRent {
         store.updateHousehold(["rentDay": max(1, min(31, day))])
     }
 
-    /// Months between cheques (`rentEvery`).
-    static func setEvery(_ store: HouseholdStore, _ n: Int) {
-        store.updateHousehold(["rentEvery": max(1, min(12, n))])
+    /// Months between cheques (`rentEvery`), written with the next cheque as the new anchor
+    /// (`rentDate`, and its day as `rentDay`), as the set-up does, so the cheque that's next
+    /// stays next and only the ones after it move.
+    static func setEvery(_ store: HouseholdStore, _ h: Household, today: String, _ n: Int) {
+        var fields: [AnyHashable: Any] = ["rentEvery": max(1, min(12, n))]
+        if let next = RentJar.state(h, today: today)?.next {
+            fields["rentDate"] = next
+            fields["rentDay"] = RentJar.chequeDay(h)
+        }
+        store.updateHousehold(fields)
     }
 }
 

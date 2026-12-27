@@ -394,8 +394,8 @@ struct MacRentJarPage: View {
                 MacBKStepper(label: "A cheque every", value: MacBKRent.months(j.every), say: MacBKRent.months(j.every),
                              less: "Fewer months", more: "More months",
                              canLess: j.every > MacBKRent.choices[0], canMore: j.every < 12,
-                             minus: { MacBKRent.setEvery(store, MacBKRent.every(after: j.every, up: false)) },
-                             plus: { MacBKRent.setEvery(store, MacBKRent.every(after: j.every, up: true)) })
+                             minus: { MacBKRent.setEvery(store, h, today: L.todayIso, MacBKRent.every(after: j.every, up: false)) },
+                             plus: { MacBKRent.setEvery(store, h, today: L.todayIso, MacBKRent.every(after: j.every, up: true)) })
             }
             MacBKRow(label: "Cheque", compact: true) {
                 Button { router.open(.rentSetup) } label: {
