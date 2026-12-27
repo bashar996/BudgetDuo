@@ -550,6 +550,8 @@ struct PaydayView: View {
                 }
             }
         }
+        // Fix 27: green while the pay covers the jars (Pay26Duo), amber while it's short (Fix28Pay).
+        .environment(\.pageGlow, hasPay && n.short ? PageGlow.payShort : PageGlow.payOnTrack)
         .coordinateSpace(PayGeo.space)
         .onPreferenceChange(PayJarFrames.self) { v in jarFrames = v }
         .onPreferenceChange(PayCoinFrame.self) { v in coinFrame = v }

@@ -3,31 +3,52 @@ import CoreGraphics
 
 /// Which board the Today backdrop copies: the open Duo's left half (Duo5Home "Overview",
 /// 445×626), the folded cover with the slim rail (Cover5, 466×678: the room drawn 400 wide,
-/// the rail's strip on its right) or the cover without a rail (upright: the earlier Cover5,
-/// 466×678, the room the full width). Same room, slightly different walls.
+/// the rail's strip on its right), the cover without a rail (ordinary iPhones: the earlier
+/// Cover5, 466×678, the room the full width) or the Duo held upright (Safe25Up, 626×900 with the
+/// 44pt status bar at its top; fix 33i). Same room, slightly different walls.
 enum TodaySceneKind {
-    case duo, cover, coverRail
+    case duo, cover, coverRail, upright
 
     /// The board's frame, in points.
-    var box: CGSize { self == .duo ? CGSize(width: 445, height: 626) : CGSize(width: 466, height: 678) }
+    var box: CGSize {
+        switch self {
+        case .duo: return CGSize(width: 445, height: 626)
+        case .upright: return CGSize(width: 626, height: 900)
+        case .cover, .coverRail: return CGSize(width: 466, height: 678)
+        }
+    }
     /// Where the green glow sits (fraction of the height): `radial-gradient(55% 40% at 50% 40%)`.
-    var glowY: CGFloat { self == .duo ? 0.40 : 0.31 }
+    var glowY: CGFloat {
+        switch self {
+        case .duo: return 0.40
+        case .upright: return 0.29
+        case .cover, .coverRail: return 0.31
+        }
+    }
     /// The stars' box (`.stars`).
     var stars: CGRect {
         switch self {
         case .duo: return CGRect(x: 111, y: 0, width: 222, height: 280)
         case .cover: return CGRect(x: 116, y: 0, width: 233, height: 234)
         case .coverRail: return CGRect(x: 100, y: 0, width: 200, height: 234)
+        case .upright: return CGRect(x: 156, y: 0, width: 313, height: 264)
         }
     }
     /// The fade to the page colour at the bottom: its height.
-    var fade: CGFloat { self == .duo ? 256 : 366 }
+    var fade: CGFloat {
+        switch self {
+        case .duo: return 256
+        case .upright: return 470
+        case .cover, .coverRail: return 366
+        }
+    }
     /// The pedestal's top edge light (`<ellipse>`): centre and radii.
     var rim: (cx: CGFloat, cy: CGFloat, rx: CGFloat) {
         switch self {
         case .duo: return (222.5, 351, 131)
         case .cover: return (233, 293, 137)
         case .coverRail: return (200, 293, 118)
+        case .upright: return (313, 331, 184)
         }
     }
     /// The walls' gradient width and the pedestal's gradient top / bottom (objectBoundingBox).
@@ -36,6 +57,7 @@ enum TodaySceneKind {
         case .duo: return 151
         case .cover: return 158
         case .coverRail: return 136
+        case .upright: return 213
         }
     }
     /// Where the right wall's top edge starts (it carries on up into `lead`).
@@ -44,6 +66,7 @@ enum TodaySceneKind {
         case .duo: return 298
         case .cover: return 312
         case .coverRail: return 268
+        case .upright: return 419
         }
     }
     /// The right wall's right edge: the room's edge (400 with the rail; the rail's strip shows
@@ -54,6 +77,7 @@ enum TodaySceneKind {
         case .duo: return (345, 475)
         case .cover: return (287, 428)
         case .coverRail: return (286, 428)
+        case .upright: return (324, 494)
         }
     }
 
@@ -70,6 +94,12 @@ enum TodaySceneKind {
             p.addCurve(to: pt(122, 161), control1: pt(106, 53), control2: pt(152, 105))
             p.addCurve(to: pt(109, 315), control1: pt(95, 219), control2: pt(143, 263))
             p.addLine(to: pt(0, 350))
+        } else if self == .upright {
+            // M0 0 H213 C166 59 238 119 192 182 C149 248 223 297 170 356 L0 396 Z
+            p.move(to: pt(0, 0)); p.addLine(to: pt(213, 0))
+            p.addCurve(to: pt(192, 182), control1: pt(166, 59), control2: pt(238, 119))
+            p.addCurve(to: pt(170, 356), control1: pt(149, 248), control2: pt(223, 297))
+            p.addLine(to: pt(0, 396))
         } else {
             p.move(to: pt(0, 0)); p.addLine(to: pt(158, 0))
             p.addCurve(to: pt(143, 161), control1: pt(124, 53), control2: pt(177, 105))
@@ -93,6 +123,12 @@ enum TodaySceneKind {
             p.addCurve(to: pt(288, 175), control1: pt(296, 58), control2: pt(252, 117))
             p.addCurve(to: pt(308, 327), control1: pt(316, 228), control2: pt(276, 277))
             p.addLine(to: pt(400, 365))
+        } else if self == .upright {
+            // M626 0 H419 C463 66 394 132 451 198 C495 257 432 314 482 370 L626 412 Z
+            p.move(to: pt(626, 0)); p.addLine(to: pt(419, 0))
+            p.addCurve(to: pt(451, 198), control1: pt(463, 66), control2: pt(394, 132))
+            p.addCurve(to: pt(482, 370), control1: pt(495, 257), control2: pt(432, 314))
+            p.addLine(to: pt(626, 412))
         } else {
             p.move(to: pt(466, 0)); p.addLine(to: pt(312, 0))
             p.addCurve(to: pt(336, 175), control1: pt(345, 58), control2: pt(294, 117))
@@ -114,6 +150,11 @@ enum TodaySceneKind {
             p.move(to: pt(60, 300))
             p.addCurve(to: pt(340, 298), control1: pt(116, 282), control2: pt(284, 282))
             p.addLine(to: pt(360, 428)); p.addLine(to: pt(40, 428))
+        } else if self == .upright {
+            // M94 338 C182 320 444 320 532 336 L563 494 L63 494 Z
+            p.move(to: pt(94, 338))
+            p.addCurve(to: pt(532, 336), control1: pt(182, 320), control2: pt(444, 320))
+            p.addLine(to: pt(563, 494)); p.addLine(to: pt(63, 494))
         } else {
             p.move(to: pt(70, 300))
             p.addCurve(to: pt(396, 298), control1: pt(135, 282), control2: pt(331, 282))

@@ -196,6 +196,8 @@ struct WantListView: View {
                     page(L, lists)
                 }
             }
+            // Fix 27: Want to buy's own light, on the list and a thing's page.
+            .environment(\.pageGlow, .want)
             .onAppear {
                 if gone { leaveItem() }
                 tidy(L)

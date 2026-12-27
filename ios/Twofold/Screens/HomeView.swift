@@ -3,7 +3,7 @@ import UIKit
 
 /// Today. Open Duo (Duo5Home): the coins, numbers and Log spending are the still scene on the
 /// left half (OverviewScene, below); this view is the right half's cards, scrolling on their
-/// own: Just in (Today26, when something logged itself), settle up (hold to settle), Spent
+/// own: Just in (Today26, when something needs an answer), settle up (hold to settle), Spent
 /// today, Coming up (hold to pay), This month and Insights, with Start here and the invite on top
 /// until they're done, on the money date its card first (Date25) and on payday the payday card
 /// (Pay26). Folded and ordinary iPhones (Cover5, the slim rail on the right) and upright: the room
@@ -65,8 +65,10 @@ struct TodayView: View {
     /// The cover's 466×678 board (the whole screen, the rail's strip included), scaled to the
     /// screen's width; vertical positions follow the same scale, kept between 0.8 and 1.1 so
     /// nothing crowds or drifts apart. With the rail (Cover5) the page is the screen less the
-    /// rail's 72pt, and the room runs on behind the rail. Upright (no rail) the room is the
-    /// earlier, symmetric cover across the full width.
+    /// rail's 72pt, and the room runs on behind the rail. Ordinary iPhones (no rail) get the
+    /// earlier, symmetric cover across the full width. The Duo held upright (fix 33i, Safe25Up's
+    /// 626×900 board, scaled to the width) has the taller room, 24pt sides and the 260 × 56
+    /// Log spending.
     private func folded(_ L: Ledger) -> some View {
         GeometryReader { g in
             let w: CGFloat = g.size.width
@@ -74,24 +76,25 @@ struct TodayView: View {
             let top: CGFloat = g.safeAreaInsets.top
             let sx: CGFloat = screen / 466
             let sy: CGFloat = min(1.1, max(0.8, sx))
+            let upright: Bool = !railShown && w >= ShellPosture.uprightWidth
+            let side: CGFloat = upright ? 24 : 16
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    TodayCover(L: L, width: w, sx: sx, sy: sy, rail: railShown)
+                    TodayCover(L: L, width: w, sx: sx, sy: sy, rail: railShown, upright: upright)
                     VStack(alignment: .leading, spacing: 14) {
                         nextBill(L)
                         monthJarCard(L)
                         setupCards(L)
                         cards(L, folded: true)
                     }
-                    // Cover5: the card from 16 to 80 off the right edge (8 before the rail).
-                    .padding(.leading, 16)
-                    .padding(.trailing, railShown ? 8 : 16)
+                    // Cover5: the card from 16 to 80 off the right edge (8 before the rail);
+                    // Safe25Up: 24 from each side.
+                    .padding(.leading, side)
+                    .padding(.trailing, railShown ? 8 : side)
                 }
                 .padding(.bottom, 24 + barInset)
                 .background(alignment: .topLeading) {
-                    TodayBackdrop(kind: railShown ? .coverRail : .cover, lead: top)
-                        .frame(width: screen, height: 678 * sy + top)
-                        .offset(y: -top)
+                    backdrop(screen: screen, top: top, sy: sy, upright: upright)
                 }
             }
             .scrollIndicators(.hidden)
@@ -104,6 +107,23 @@ struct TodayView: View {
         .ignoresSafeArea(.container, edges: .top)
         .foregroundStyle(Tok.text)
         .toolbar(.hidden, for: .navigationBar)
+    }
+
+    /// The room behind the cover. Upright on the Duo, Safe25Up's board (its 44pt status bar
+    /// lined up with the top of the safe area) at the page's width.
+    @ViewBuilder
+    private func backdrop(screen: CGFloat, top: CGFloat, sy: CGFloat, upright: Bool) -> some View {
+        if upright {
+            let s: CGFloat = TodayCover.uprightScale(screen)
+            let lead: CGFloat = max(0, top - 44 * s)
+            TodayBackdrop(kind: .upright, lead: lead)
+                .frame(width: screen, height: 900 * s + lead)
+                .offset(y: -top)
+        } else {
+            TodayBackdrop(kind: railShown ? .coverRail : .cover, lead: top)
+                .frame(width: screen, height: 678 * sy + top)
+                .offset(y: -top)
+        }
     }
 
     /// The next bill on the cover: date tile, name, "Next bill · AED 33", Hold to pay.
@@ -162,8 +182,8 @@ struct TodayView: View {
     /// the board has no card for) sits before Insights, which talk about the same month. On
     /// the money date the money date's card comes first.
     @ViewBuilder private func cards(_ L: Ledger, folded: Bool) -> some View {
-        // Just in (Today26Duo): what logged itself today and what it asks; only when there's
-        // something (JustInScreens.swift).
+        // Just in (Today26Duo): what it asks; only when something needs an answer
+        // (JustInScreens.swift).
         TodayJustInCard(L: L).rise(0)
         // The money date (Date25), on the day: first, with Start.
         if MoneyDate.isDay(L.todayIso, L.household) { TodayMoneyDateCard(L: L).rise(0) }
@@ -600,6 +620,8 @@ private struct TodayPlus: Shape {
 private struct TodayLogButton: View {
     var L: Ledger
     var large: Bool
+    /// The pill's least width; nil: 250 (large) or 230. Safe25Up: 260.
+    var minWidth: CGFloat? = nil
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
 
@@ -612,7 +634,7 @@ private struct TodayLogButton: View {
                 Text("Log spending").font(.geist(large ? 17 : 16, .semibold))
             }
             // Width and height less the pill's own 26pt sides.
-            .frame(minWidth: (large ? 250 : 230) - 52, minHeight: large ? 56 : 52)
+            .frame(minWidth: (minWidth ?? (large ? 250 : 230)) - 52, minHeight: large ? 56 : 52)
         }
         .buttonStyle(GlowStyle(kind: .primary))
         .glowPulse(nothingToday)
@@ -694,7 +716,8 @@ private struct TodaySpentRow: View {
                     HStack(spacing: 6) {
                         Text(tx.name).font(.geist(15)).foregroundStyle(Tok.text).lineLimit(1)
                         if pending {
-                            Text("waiting to sync").font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
+                            // Fix 33k: the cloud, as on Activity's rows.
+                            Text("☁️ waiting to sync").font(.geist(12)).foregroundStyle(Tok.sub).lineLimit(1)
                         }
                     }
                     GeometryReader { g in
@@ -878,6 +901,10 @@ private struct TodayStartHere: View {
 /// behind the scroll content (TodayBackdrop). With the rail the room is 400 of the 466 (coins
 /// centred at 200), Safe today and Log spending are centred in the 394 left of the rail and the
 /// header ends 84 from the right; without it (upright) everything is centred in the page.
+/// The Duo held upright (fix 33i) follows Safe25Up instead (626 wide, its 44pt status bar at the
+/// top of the safe area, scaled to the width): the header 8 down and 24 in from each side, the
+/// coins centred at 278, Safe today from 448 (486 wide), Log spending 260 × 56 16 under it, the
+/// next bill's card 14 under that.
 @MainActor
 private struct TodayCover: View {
     var L: Ledger
@@ -886,44 +913,60 @@ private struct TodayCover: View {
     var sx: CGFloat
     var sy: CGFloat
     var rail: Bool
+    /// The Duo held upright: Safe25Up's taller scene.
+    var upright = false
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
+
+    /// Safe25Up's 626pt board to the page's width.
+    static func uprightScale(_ width: CGFloat) -> CGFloat { min(1.15, max(0.85, width / 626)) }
 
     var body: some View {
         let w = width
         let k = min(sx, sy)
+        let s: CGFloat = TodayCover.uprightScale(w)
+        // Safe25Up's y (status bar included) on the page.
+        let uy = { (y: CGFloat) -> CGFloat in (y - 44) * s }
         // Where the coins stand, and the band the numbers and Log spending centre in.
         let coinX: CGFloat = rail ? 200 * sx : w / 2
         let band: CGFloat = rail ? 394 * sx : w
-        // Safe25Fold: the block runs 20 in from the left to 16 before the band's end; Safe25Up:
-        // a centred column about 486 wide.
-        let safeWidth: CGFloat = rail ? max(0, band - 36) : max(0, min(w - 40, 486))
+        // Safe25Fold: the block runs 20 in from the left to 16 before the band's end; the
+        // cover and Safe25Up: a centred column about 486 wide.
+        let column: CGFloat = upright ? min(w - 48, 486 * s) : min(w - 40, 486)
+        let safeWidth: CGFloat = rail ? max(0, band - 36) : max(0, column)
+        let glow: CGSize = upright ? CGSize(width: 236 * s, height: 71 * s) : CGSize(width: 192 * k, height: 58 * k)
+        let shade: CGSize = upright ? CGSize(width: 165 * s, height: 17 * s) : CGSize(width: 134 * k, height: 13 * k)
+        let pair: CGFloat = upright ? 283 * s : 230 * k
+        let glowY: CGFloat = upright ? uy(324.5) : 289 * sy
+        let shadeY: CGFloat = upright ? uy(340.5) : 300.5 * sy
+        let pairY: CGFloat = upright ? uy(278.5) : 250.5 * sy
+        let sceneH: CGFloat = upright ? uy(448) : 312 * sy
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 TodayCoinGlow()
-                    .frame(width: 192 * k, height: 58 * k)
-                    .position(x: coinX, y: 289 * sy)
+                    .frame(width: glow.width, height: glow.height)
+                    .position(x: coinX, y: glowY)
                 TodayCoinShadow()
-                    .frame(width: 134 * k, height: 13 * k)
-                    .position(x: coinX, y: 300.5 * sy)
-                CoinPair(width: 230 * k)
-                    .position(x: coinX, y: 250.5 * sy)
+                    .frame(width: shade.width, height: shade.height)
+                    .position(x: coinX, y: shadeY)
+                CoinPair(width: pair)
+                    .position(x: coinX, y: pairY)
                 header
-                    .padding(.leading, 22)
-                    .padding(.trailing, rail ? 12 : 22)
-                    .padding(.top, 20)
+                    .padding(.leading, upright ? 24 : 22)
+                    .padding(.trailing, rail ? 12 : (upright ? 24 : 22))
+                    .padding(.top, upright ? 8 : 20)
                     .frame(width: w, alignment: .leading)
             }
-            .frame(width: w, height: 312 * sy, alignment: .topLeading)
+            .frame(width: w, height: sceneH, alignment: .topLeading)
             // Safe today (Safe25), then Log spending 16 under it; the next bill's card follows.
             SafeTodaySlot(L: L)
                 .frame(width: safeWidth)
                 .frame(width: band)
-            TodayLogButton(L: L, large: false)
+            TodayLogButton(L: L, large: upright, minWidth: upright ? 260 : nil)
                 .frame(width: band)
                 .padding(.top, 16)
         }
-        .padding(.bottom, 20)
+        .padding(.bottom, upright ? 14 : 20)
         .frame(width: w, alignment: .topLeading)
     }
 

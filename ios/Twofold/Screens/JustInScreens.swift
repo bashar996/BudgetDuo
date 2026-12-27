@@ -1,7 +1,8 @@
 import SwiftUI
 
 // Today › Just in (Auto26Duo, Auto26DuoMiss, Auto26DuoTwin, Auto26Fold, Auto26FoldMiss, Auto26Up and
-// their Paper twins) and its card on Today (Today26Duo). The parsing and the rules are in
+// their Paper twins) and its card on Today (Today26Duo, only when something needs an answer; on
+// quiet days the way in is Settings › Automatic logging). The parsing and the rules are in
 // Model/AutoLog.swift; the Shortcuts actions and this phone's queue in App/AutoLogEngine.swift.
 //
 // One payment at a time, as a ball: its place's emoji (🏪 for a new place), the amount and AED,
@@ -251,7 +252,8 @@ struct JustInView: View {
     private func page(_ L: Ledger) -> some View {
         let asks: [JustInAsk] = JustIn.asks(store, inbox, now: now)
         let hero: JustInAsk? = done == nil ? asks.first : nil
-        return SplitPage(title: "Just in", cap: "Today", route: .justIn, spacing: 14) {
+        // The caption names where Back goes: Today, or Automatic logging when opened from there.
+        return SplitPage(title: "Just in", cap: router.titleUnder(.justIn, or: "Today"), route: .justIn, spacing: 14) {
             pill(L, hero)
         } list: {
             leftPart(L, hero, more: asks.count)
@@ -1350,8 +1352,10 @@ struct JustInRow: View {
 
 // MARK: - Today's card (Today26Duo)
 
-/// On Today: what logged itself, and what Just in asks ("1 new place · 3 logged themselves
-/// today"). Shows only when something logged itself today or something is asked. Opens Just in.
+/// On Today: what Just in asks, and how many logged themselves today ("1 new place · 3 logged
+/// themselves today"). Shows only when something needs an answer: on a quiet day, when things
+/// only logged themselves, Today stays quiet (Just in is also on Settings › Automatic
+/// logging). Opens Just in.
 @MainActor
 struct TodayJustInCard: View {
     var L: Ledger
@@ -1364,12 +1368,12 @@ struct TodayJustInCard: View {
         let _: Int = inbox.tick
         let asks: [JustInAsk] = JustIn.asks(store, inbox, now: Date())
         let today: Int = JustIn.autoToday(L).count
-        if !asks.isEmpty || today > 0 {
-            card(asks, today)
+        if let first = asks.first {
+            card(first, asks, today)
         }
     }
 
-    private func card(_ asks: [JustInAsk], _ today: Int) -> some View {
+    private func card(_ first: JustInAsk, _ asks: [JustInAsk], _ today: Int) -> some View {
         let jars: Int = asks.filter { (a: JustInAsk) -> Bool in
             if case .jar = a { return true }
             return false
@@ -1377,26 +1381,23 @@ struct TodayJustInCard: View {
         let title: String
         let emoji: String
         var badge: String = "💬"
-        switch asks.first {
-        case .amount(let i)?:
+        switch first {
+        case .amount(let i):
             title = "How much at \(i.merchant.map(AutoLog.displayName) ?? "your card")?"
             emoji = "💳"
             badge = JustIn.badge(i.source)
-        case .jar(let t)?:
+        case .jar(let t):
             title = jars == 1 ? "1 new place" : "\(jars) new places"
             emoji = "🏪"
             badge = JustIn.badge(JustIn.source(t.via))
-        case .twin(_, let t)?:
+        case .twin(_, let t):
             title = "Counted once at \(t.name)"
             emoji = Catalog.emoji(t.cat)
             badge = "💬"
-        case .card(let t, _)?:
+        case .card(let t, _):
             title = "Which card at \(t.name)?"
             emoji = "💳"
             badge = JustIn.badge(JustIn.source(t.via))
-        case nil:
-            title = today == 1 ? "1 logged itself" : "\(today) logged themselves"
-            emoji = "✓"
         }
         let sub: String = today == 0 ? "Nothing else logged itself today"
             : today == 1 ? "1 logged itself today" : "\(today) logged themselves today"

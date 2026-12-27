@@ -87,6 +87,8 @@ struct StudioChequesView: View {
         Group {
             if let L = store.ledger() {
                 page(L)
+                    // Fix 27: Studio cheques' own light (on the page only, not the sheet).
+                    .environment(\.pageGlow, .studio)
             } else {
                 Color.clear
             }

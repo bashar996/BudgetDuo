@@ -115,6 +115,8 @@ struct BillsView: View {
                         .toolbar(.hidden, for: .navigationBar)
                 }
             }
+            // Fix 27: the usual green, at 42% (Fix28Bill), on the panes and a charge's page.
+            .environment(\.pageGlow, .green)
             .confirmationDialog("Delete \(deleting?.name ?? "this bill")?",
                                 isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                                 titleVisibility: .visible, presenting: deleting) { b in
@@ -362,8 +364,15 @@ struct BillsView: View {
         let wd: Int = DateKit.cal.component(.weekday, from: DateKit.date(iso)) - 1
         let weekday: String = DateKit.weekdays[max(0, min(6, wd))]
         let note: String? = sizes.hasWeeks ? nil : weekNote(d, days, L)
-        return CalendarDayStrip(weekday: weekday, day: d, aria: dayAria(iso, L), items: items,
-                                empty: "Nothing due", note: note) { id in
+        // Fix 33f: the day's total under the date.
+        // Skipped charges (fix 16) add nothing to the day.
+        let counted: [BillCharge] = list.filter { !$0.skipped }
+        let sum: Double = counted.reduce(0.0) { $0 + $1.amt }
+        let total: String? = counted.isEmpty ? nil : L.money.num(sum)
+        var aria: String = dayAria(iso, L)
+        if !counted.isEmpty { aria += ", " + L.money.f(sum) + " going out" }
+        return CalendarDayStrip(weekday: weekday, day: d, aria: aria, items: items,
+                                empty: "Nothing due", note: note, total: total, iso: iso) { id in
             openCharge(id)
         }
     }
@@ -423,7 +432,7 @@ struct BillsView: View {
 
     // MARK: List side
 
-    /// Open Duo: the right pane's title (12pt caption over 22pt), then the picked charge (the
+    /// Open Duo: the right pane's title (12pt caption over 26pt), then the picked charge (the
     /// next one to pay until one is picked).
     @ViewBuilder
     private func rightPane(_ L: Ledger, _ M: BillsMonth) -> some View {
@@ -441,7 +450,7 @@ struct BillsView: View {
     private func paneTitle(cap: String, title: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Cap(cap)
-            Text(title).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22)
+            Text(title).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
         }
@@ -548,14 +557,19 @@ struct BillsView: View {
     }
 
     /// ".brow8" (8pt above and below): the 34pt coin (36 folded and upright), the day (15pt
-    /// semibold) over its weekday (10pt caps), the name (15pt medium) over the amount (13pt),
-    /// 10 apart; then Pay (hold, 44 × 76) or, when paid, the 44pt tick that undoes it.
+    /// semibold) over its weekday (10pt caps), the name (15pt medium) over the amount (13pt;
+    /// a late one adds "· Late by 1 day" in words, in the warning colour), 10 apart; then Pay
+    /// (hold, 44 × 76) or, when paid, the 44pt tick that undoes it. Open Duo: the row shown on
+    /// the right has Fix28Bill's ".lb.on" ring (10 out each side, 18 corners, the faint wash
+    /// and a 1.5pt mint edge).
     private func row(_ c: BillCharge, first: Bool, on: Bool, _ L: Ledger) -> some View {
         let amount: String = L.money.f(c.amt)
         let skippedText: String = BillSkip.label(ym: String(c.iso.prefix(7)))
+        let lateDays: Int = max(1, Period.daysBetween(c.iso, L.todayIso))
+        let lateBy: String? = c.late ? "Late by " + MSKit.count(lateDays, "day") : nil
         var aria: String = "\(c.bill.name), \(c.weekday) \(c.day), \(amount)"
         if c.skipped { aria = "\(c.bill.name), \(c.weekday) \(c.day), \(skippedText)" }
-        if c.late { aria += ", late" } else if c.paid { aria += ", paid" }
+        if let lateBy { aria += ", " + lateBy.lowercased() } else if c.paid { aria += ", paid" }
         if c.bill.sub { aria += ", subscription" }
         let hint: String = wide ? "Shows it on the right. Touch and hold for more" : "Opens its page. Touch and hold for more"
         return HStack(spacing: 10) {
@@ -573,7 +587,11 @@ struct BillsView: View {
                     .frame(width: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(c.bill.name).font(.geist(15, .medium)).lineLimit(1)
-                        Text(c.skipped ? skippedText : amount).font(.geist(13, .medium)).foregroundStyle(Tok.sub).lineLimit(1)
+                        if c.skipped {
+                            Text(skippedText).font(.geist(13, .medium)).foregroundStyle(Tok.sub).lineLimit(1)
+                        } else {
+                            amountLine(amount, lateBy: lateBy)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -598,12 +616,36 @@ struct BillsView: View {
             }
         }
         .padding(.vertical, 8)
+        .background {
+            if on {
+                let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+                shape.fill(BillsView.pickedWash)
+                    .overlay(shape.strokeBorder(Tok.cap, lineWidth: 1.5))
+                    .padding(.horizontal, -10)
+                    .transition(.opacity)
+            }
+        }
         .overlay(alignment: .top) {
-            if !first {
+            if !first && !on {
                 Rectangle().fill(BillsView.rowLine).frame(height: 1)
             }
         }
     }
+
+    /// The row's second line: the amount, and for a late one "· Late by 2 days" in words.
+    private func amountLine(_ amount: String, lateBy: String?) -> some View {
+        let base: Text = Text(amount).foregroundStyle(Tok.sub)
+        var line: Text = base
+        if let lateBy {
+            let words: Text = Text(" · " + lateBy).foregroundStyle(Tok.hot)
+            line = base + words
+        }
+        return line.font(.geist(13, .medium))
+            .lineLimit(1).minimumScaleFactor(0.85)
+    }
+
+    /// Fix28Bill `--zw`: the picked row's wash.
+    private static let pickedWash = Color.dyn(0xFFFFFF, 0x16201B, night: 0.06, paper: 0.06)
 
     @ViewBuilder
     private func menu(_ c: BillCharge, _ L: Ledger) -> some View {

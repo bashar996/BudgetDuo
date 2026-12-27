@@ -53,6 +53,38 @@ final class MonthJarTests: XCTestCase {
         XCTAssertTrue(j?.layers.isEmpty ?? false)
     }
 
+    func testABillCategoryIsAStoneEvenWithoutABill() {
+        var h = household(["housing": 3000, "groceries": 2800, "utilities": 600])
+        // Groceries moved to the bills, Utilities moved to a spending jar.
+        h.catJar = ["groceries": "bill", "utilities": "home"]
+        let t: [Tx] = [
+            tx("2026-11-26", "Landlord", "housing", 3000),
+            tx("2026-11-28", "Maintenance", "housing", 200),
+            tx("2026-12-01", "Lulu", "groceries", 400),
+            tx("2026-12-02", "DEWA", "utilities", 350),
+            tx("2026-12-03", "Netflix", "subs", 50),
+            tx("2026-12-04", "Karak", "dining", 30),
+            tx("2026-12-05", "Haircut", "allowA", 60),
+        ]
+        let j = MonthJarBuilder.build(key: "2026-12", household: h, tx: t, today: "2027-01-02")
+        // Housing (one stone for the category) and Groceries are stones.
+        XCTAssertEqual(j?.stones.map(\.id), ["cat:housing", "cat:groceries"])
+        XCTAssertEqual(j?.stones.map(\.amount), [3200, 400])
+        XCTAssertEqual(j?.stones.first?.name, "Housing")
+        XCTAssertEqual(j?.billsTotal, 3600)
+        // Utilities (moved to a jar), Subscriptions (its own jar) and pocket money stay sand.
+        XCTAssertEqual(Set(j?.layers.map(\.id) ?? []), ["utilities", "subs", "dining", "allowA"])
+        XCTAssertEqual(j?.jarsTotal, 490)
+        XCTAssertEqual(j?.total, 4090)
+        // Housing went over its limit, but a stone category has no entries of its own to use fewer times.
+        let housing = j?.jars.first { $0.cat == "housing" }
+        XCTAssertEqual(housing?.spent, 3200)
+        XCTAssertEqual(housing?.count, 0)
+        XCTAssertNil(j?.tryPick)
+        // Top places are the sand only.
+        XCTAssertFalse(j?.places.contains { $0.name == "Landlord" } ?? true)
+    }
+
     func testLayersBiggestAtTheBottomOverSixTheSmallestJoinOtherJars() {
         let h = household()
         let t: [Tx] = [

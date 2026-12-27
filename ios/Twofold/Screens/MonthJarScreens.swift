@@ -20,7 +20,8 @@ import SwiftUI
 // The big jar: height is what was spent, on one scale across the shelf. Stones are the bills and
 // debt payments (sized by what they cost), sand is one wavy layer per jar (biggest at the
 // bottom), the dashed line is last month (live: up to the same day). The sand rises in once
-// when the card shows and the lid drops on (a live month's lid floats above, tilted); Reduce
+// when the card shows, a stream of sand falling in from the neck while it rises (1.7 s), and
+// the lid drops on (a live month's lid floats above, tilted); Reduce
 // Motion shows the finished jar, still.
 // Not on the boards: the stones are laid out by size (the boards place four by hand), a picked
 // bills chip shows the bills (stones) as its tokens, and a month with no entries shows a short
@@ -358,6 +359,34 @@ private struct MonthJarSway: ViewModifier {
     }
 }
 
+/// The stream of sand that falls in once while the layers rise (Month27: 8 × 250 from the neck,
+/// x 129, sand tone 1 at 90%, held for 70% of 1.7 s, then gone). Only when the pour starts while
+/// it's on screen; never with Reduce Motion.
+private struct MonthJarStream: View {
+    let k: CGFloat
+    let poured: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var falling = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4 * k, style: .continuous)
+            .fill(Color(hex: 0xF0B95E))
+            .frame(width: 8 * k, height: 250 * k)
+            .offset(x: 129 * k, y: 60 * k)
+            .opacity(falling ? 0.9 : 0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .onChange(of: poured) { (was: Bool, now: Bool) in
+                guard !was, now, !reduce else { return }
+                falling = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_190_000_000)
+                    withAnimation(.linear(duration: 0.51)) { falling = false }
+                }
+            }
+    }
+}
+
 // MARK: Lid and tag
 
 /// The lilac lid (x 26–240, y 20–62, 13 corners, a line at 47 and 12 ridges).
@@ -482,6 +511,7 @@ private struct MonthJarFigure: View {
                 .offset(y: down ? 340 * k : 0)
                 .animation(pour, value: poured)
                 .mask { MonthJarBodyShape() }
+            MonthJarStream(k: k, poured: poured)
             front(paper: paper)
             MonthJarLidArt(k: k)
                 .rotationEffect(.degrees(lidTurn), anchor: lidAnchor)

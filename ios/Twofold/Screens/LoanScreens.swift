@@ -561,8 +561,8 @@ enum PayCardPalette {
 /// A credit card drawn as a payment card (".pcard"): 20pt corners, the diagonal gradient with a
 /// sheen (115°, white .18 → 0 at 42%), a 1pt light under the top edge and a soft drop shadow.
 /// Three rows, spaced apart so the chip never sits under the name or the amount: the name
-/// (14pt semibold, one line) with the "Owed AED 3,150" tag (11pt + 18pt semibold, a glass
-/// capsule 24pt high); the gold chip (34 × 26) and the two network circles; the masked number
+/// (14pt semibold, one line) with the tag: "Owed" (11pt) right-aligned above "AED 3,150" (18pt
+/// semibold); the gold chip (34 × 26) and the two network circles; the masked number
 /// (monospaced 15pt, .12em) with the due line (11pt) and the 5pt limit bar. `height` high in
 /// the list (Debt7's ".pcard.mini" is 136pt); `big` (the details) keeps the 1.586 card ratio,
 /// at most 360pt wide, 18 × 20 inside, a 19pt number and a 40 × 30 chip. `selected` draws the
@@ -620,18 +620,18 @@ struct PayCardFace: View {
                     .lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 1)
-                HStack(alignment: .center, spacing: 0) {
+                // Fix 33b: "Owed" (11pt) above the amount (18/600), right-aligned, 2pt apart.
+                VStack(alignment: .trailing, spacing: 2) {
                     Text(tagLabel).font(.geist(11, .medium)).foregroundStyle(Self.ink.opacity(0.75))
+                        .lineBox(1.2, size: 11)
                     Text(tagValue).font(.geist(18, .semibold)).foregroundStyle(Self.ink)
-                        .lineLimit(1)
-                        .padding(.top, 2)
+                        .lineBox(1.15, size: 18)
                 }
-                .padding(.horizontal, 10)
-                .frame(height: 24)
-                .background(Capsule().fill(Color.dyn(0xFFFFFF, 0x16201B, night: 0.08, paper: 0.07)))
+                .lineLimit(1)
                 .fixedSize()
+                .accessibilityElement(children: .combine)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             HStack(alignment: .center) {
                 let cs = RoundedRectangle(cornerRadius: 6, style: .circular)
                 cs.fill(LinearGradient(colors: [Color(hex: 0xE9D49A), Color(hex: 0xB8964F)],
@@ -646,7 +646,7 @@ struct PayCardFace: View {
                 .frame(width: 38, height: 24, alignment: .leading)
             }
             .accessibilityHidden(true)
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(last4.isEmpty ? "••••" : "•••• " + last4)

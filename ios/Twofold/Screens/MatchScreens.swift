@@ -105,6 +105,8 @@ struct MatchBankView: View {
                 Color.clear
             }
         }
+        // Fix 27: Match your bank's own light (Match25Duo).
+        .environment(\.pageGlow, .match)
         .keyboardDoneBar()
         .sensoryFeedback(.success, trigger: logs)
         .onDisappear { saveOnLeave() }
