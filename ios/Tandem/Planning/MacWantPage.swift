@@ -124,23 +124,11 @@ private struct MacWantBoard: View {
             .onAppear {
                 if let id = MacPlanPick.take(&MacPlanPick.want) { selected = id }
                 tidy(L)
-                MacWantMoves.landed(store)
             }
-            .onChange(of: Set(store.tx.map(\.id))) { _, _ in MacWantMoves.landed(store) }
             .onChange(of: MacWantDesk.shared.pick) { _, id in
                 guard let id else { return }
                 MacWantDesk.shared.pick = nil
                 pick(id)
-            }
-            .onChange(of: router.panel == nil) { _, closed in
-                // Log spending closed without saving: stop waiting (a save lands well within this).
-                guard closed, MacWantDesk.shared.buying != nil else { return }
-                let ask = MacWantDesk.shared.asks
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(2))
-                    MacWantMoves.landed(store)
-                    if MacWantDesk.shared.asks == ask { MacWantDesk.shared.buying = nil }
-                }
             }
         }
     }
@@ -1096,17 +1084,12 @@ struct MacWantPileBlock: View {
 
 // MARK: Moves
 
-/// What Want to buy shares with its side panels: the Undo bar and the buy waiting on Log spending.
+/// What Want to buy shares with its side panels: the Undo bar and the thing to show after Add.
 @MainActor
 @Observable
 final class MacWantDesk {
     static let shared = MacWantDesk()
     var undo: MacPlanUndo?
-    /// What Log spending is buying from the list (saving the entry puts it on the Bought list).
-    var buying: WantBuy?
-    /// The entries there were when Log spending opened for it.
-    var before: Set<String> = []
-    var asks = 0
     /// A thing to show on the right (one just added).
     var pick: String?
 }
@@ -1121,27 +1104,14 @@ enum MacWantMoves {
         desk.undo = MacPlanUndo(text: text, hint: hint, run: run)
     }
 
-    /// Log spending, filled in with the thing (its price, name and jar); saving it puts the thing on
-    /// the Bought list (`landed`).
+    /// Log spending, filled in with the thing (its price, name and jar) and carrying it, so saving
+    /// that entry puts the thing on the Bought list (TxPanel calls `bought`). Closing it without
+    /// saving changes nothing.
     static func buy(_ w: WantBuy, _ L: Ledger, _ store: HouseholdStore, _ router: MacRouter) {
         let cat: String = L.catOr(w.cat)
         var item: WantBuy = w
         item.cat = cat
-        desk.buying = item
-        desk.before = Set(store.tx.map(\.id))
-        desk.asks += 1
-        router.add(TxPreset(type: .expense, name: w.name, amt: w.amt >= 0.005 ? w.amt : nil, cat: cat))
-    }
-
-    /// The entry Log spending saved for the thing it's buying, once it's here: the Bought record.
-    static func landed(_ store: HouseholdStore) {
-        guard let w = desk.buying else { return }
-        let fresh: [Tx] = store.tx.filter { !desk.before.contains($0.id) && $0.type == .expense }
-        guard !fresh.isEmpty else { return }
-        let t: Tx? = fresh.first { $0.name == w.name } ?? (fresh.count == 1 ? fresh.first : nil)
-        guard let t else { return }
-        desk.buying = nil
-        bought(w, entry: t, store)
+        router.add(TxPreset(type: .expense, name: w.name, amt: w.amt >= 0.005 ? w.amt : nil, cat: cat, want: item))
     }
 
     /// The Bought record (what was logged, on the entry's day); it comes off Waiting or Saving up.
@@ -1304,9 +1274,12 @@ enum MacWantMoves {
     /// Add › Save up.
     static func addSaving(name: String, icon: String, price: Double, cat: String, months: Int,
                           _ L: Ledger, _ store: HouseholdStore) {
-        let p: Planned = WantList.newSaving(name: name, icon: icon, amt: price, cat: cat, months: months,
+        var p: Planned = WantList.newSaving(name: name, icon: icon, amt: price, cat: cat, months: months,
                                             nowYm: L.calendarYm, me: store.me)
+        // Its id made here, so the page can show it at once (as Wait first does).
+        p.id = WantList.newId("p")
         store.writeWants(save: p)
+        MacWantDesk.shared.pick = p.id
         AccessibilityNotification.Announcement("Saving up for \(name)").post()
     }
 }

@@ -596,7 +596,11 @@ struct TxPanel: View {
         let existing: Tx? = tx.flatMap { t in store.tx.first { $0.id == t.id } } ?? tx
         let n = note.trimmingCharacters(in: .whitespaces)
         let linked = type == .expense && debtId != nil
-        let t = Tx(id: tx?.id ?? "", date: DateKit.iso(date), name: nm, cat: catId, amt: (amt * 100).rounded() / 100, who: who, type: type,
+        // Want to buy (Round 29): a new spend opened for a thing on the list puts it on the Bought
+        // list once saved, under this entry's id (as the iPhone's `EntryDraft.want`).
+        let want: WantBuy? = (tx == nil && type == .expense) ? preset?.want : nil
+        let newId: String = tx?.id ?? (want != nil ? store.newTxId() : "")
+        let t = Tx(id: newId, date: DateKit.iso(date), name: nm, cat: catId, amt: (amt * 100).rounded() / 100, who: who, type: type,
                    note: n.isEmpty ? nil : n, billId: billId, acct: acct, to: isX ? to : nil, pot: isX ? pot : nil,
                    potDir: isX ? potDir : nil, createdAt: existing?.createdAt,
                    debtId: linked ? debtId : nil, debtPart: linked ? (debtPart ?? "installment") : nil,
@@ -614,6 +618,7 @@ struct TxPanel: View {
         let g: Goal? = isX ? goal(L) : nil
         let saved: MacSavedNote = MacSaved.makeNote(for: t, L, old: existing, potName: g?.name, potOut: potDir == .out)
         store.save(t)
+        if let want { MacWantMoves.bought(want, entry: t, store) }
         // No Undo after logging (the owner's rule). A Delete, Import or Settle Undo still showing
         // stays; the bar waits until it's gone.
         MacSaved.shared.show(saved, ask: ask)
