@@ -257,9 +257,9 @@ struct MacRentJarPage: View {
 
     /// The month whose share Hold to add puts in: the oldest missed, else today's, else the next
     /// one still to come.
-    private func target(_ j: RentJarState) -> RentMonth? {
-        j.toPut ?? j.months.first { $0.state == .coming }
-    }
+    /// A missed or due month only, as on the iPhone: a month still to come goes in on its own day
+    /// (payday's pour), so Payday and the bank list never disagree.
+    private func target(_ j: RentJarState) -> RentMonth? { j.toPut }
 
     /// "TO GO", when the next share goes in ("💰 Dec 25" on payday), what's still to put in, and
     /// Hold to add (or "✓ Ready for the cheque").
@@ -294,7 +294,7 @@ struct MacRentJarPage: View {
                     .help("Hold, or press Return, to put \(DateKit.monthName(r.ym))'s \(m.f(r.share)) in the jar")
                     .accessibilityHint("Puts the share in the rent jar. Twofold doesn't move money.")
             } else {
-                Text("Every month's share is in.").font(.geist(13)).foregroundStyle(Tok.sub)
+                Text("Up to date. The next share goes in on \(day(j.nextShare)).").font(.geist(13)).foregroundStyle(Tok.sub)
                     .frame(maxWidth: .infinity, minHeight: 48)
             }
             if onTrack(j) {
