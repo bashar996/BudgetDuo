@@ -609,13 +609,14 @@ private enum MacAhead {
     }
 
     /// Unpaid bills on their day each month (this month's late ones today, "Overdue"). A bill
-    /// that shows a loan's installment is a debt row under the loan's name ("32 of 60").
+    /// that shows a loan's installment is a debt row under the loan's name ("32 of 60"). Fix 16:
+    /// a month skipped (`BillSkip`, on the iPhone) isn't coming, as in `MoneyAhead`; the next is.
     private static func bills(_ L: Ledger, _ ms: [String], _ end: String) -> [MacAheadItem] {
         var out: [MacAheadItem] = []
         let today = L.todayIso
         for b in L.bills where !L.billEnded(b) {
             let loan: Debt? = b.debtId.flatMap { id in L.debts.first { $0.id == id } }
-            for m in ms where !(b.paid[m] ?? false) {
+            for m in ms where !(b.paid[m] ?? false) && !BillSkip.isSkipped(b, ym: m) {
                 let due = day(m, b.day)
                 // Late only after its last day (`Ledger.payBy`: your parents' rent's window).
                 let late: Bool = L.isLate(b, due: due)

@@ -39,4 +39,20 @@ enum BillSkip {
     static func label(ym: String) -> String {
         "Skipped in " + DateKit.monthName(ym)
     }
+
+    /// Where one charge on Bills stands (the Mac's Bills page works its charges out with it).
+    enum ChargeState: Equatable {
+        case paid, skipped, late, due
+    }
+
+    /// The charge of `b` on `iso` ("yyyy-MM-dd"), `paid` or not, as of `today` ("yyyy-MM-dd").
+    /// Paid wins; then a skipped month (`isSkipped`, keyed by the calendar month of `iso`) is
+    /// neither late nor due; else it's late once its day has gone by. A weekly subscription's
+    /// charge (`weekly`, paid with its own entry) is never skipped. Any bill can read as skipped
+    /// here, whatever `canSkip` says: that only decides where Skip is offered.
+    static func state(_ b: Bill, iso: String, paid: Bool, weekly: Bool, today: String) -> ChargeState {
+        if paid { return .paid }
+        if !weekly && isSkipped(b, ym: String(iso.prefix(7))) { return .skipped }
+        return iso < today ? .late : .due
+    }
 }

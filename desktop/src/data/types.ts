@@ -104,6 +104,9 @@ export interface Bill {
   id: string; day: number; name: string; amt: number; cat: string; sub: boolean; paid: Record<string, boolean>
   /** Set when the bill shows a loan's installment (paying it pays the loan). */
   debtId?: string | null
+  /** "YYYY-MM" → that month's payment is skipped (set on the iPhone): neither due, late nor paid.
+   *  A month that's paid counts as paid whatever this says (billSkip.ts). */
+  skip?: Record<string, boolean>
 }
 
 /** households/{code}/goals/{id}; saved = startSaved + pot moves */
