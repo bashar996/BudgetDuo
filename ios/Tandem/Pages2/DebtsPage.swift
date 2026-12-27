@@ -81,8 +81,7 @@ struct MacDebtsPage: View {
 
     private func page(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            header(L)
-                .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 6)
+            header(L).padding(.top, 8)
             GeometryReader { g in
                 if g.size.width >= 780 {
                     split(L, width: g.size.width)
@@ -93,13 +92,15 @@ struct MacDebtsPage: View {
         }
     }
 
-    /// The caption and title, "2 loans · 3 cards" and Add.
+    /// The caption and title, "2 loans · 3 cards" and Add: in the window's toolbar.
     private func header(_ L: Ledger) -> some View {
-        HStack(alignment: .bottom, spacing: 14) {
-            PageTitle(cap: "More", title: "Debts").frame(maxWidth: .infinity, alignment: .leading)
+        Color.clear.frame(height: 0).macToolbar(cap: "More", title: "Debts") { headTools(L) }
+    }
+
+    private func headTools(_ L: Ledger) -> some View {
+        HStack(alignment: .center, spacing: 14) {
             if let note = headNote(L) {
                 Text(note).font(.geist(13)).foregroundStyle(Tok.sub).lineLimit(1)
-                    .padding(.bottom, 4)
             }
             Menu { addItems } label: {
                 MacDebtPillLabel(text: "Add", icon: "plus", kind: .primary, height: 38, fontSize: 13, hPad: 14)
@@ -494,6 +495,7 @@ struct MacDebtsPage: View {
             cardDetail(L.cards[k], L, index: k).id(L.cards[k].id)
         } else if !Self.isEmpty(L) {
             payoffCard(L).padding(.bottom, 12).rise(0)
+            MacSubCard(.payoff, note: "Faster and normal end, a bar per debt").padding(.bottom, 12).rise(0)
             orderCard(L).padding(.bottom, 12).rise(1)
         }
     }

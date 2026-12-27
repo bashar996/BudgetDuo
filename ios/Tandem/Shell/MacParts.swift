@@ -3,8 +3,10 @@ import SwiftUI
 // Small Mac-only scaffolds shared by every page and panel. The look itself (glass cards,
 // glow pills, hold to confirm, chips, rows) comes from Twofold/UI/Glass.swift.
 
-/// A page in the main area: caption + title, optional trailing controls, then content in
-/// a scroll view on the page glow.
+/// A page in the main area: its caption and title go in the window's toolbar (`.macToolbar`);
+/// its trailing controls sit at the top right of the content (they can be too many for the
+/// toolbar in the smallest window), and the content scrolls under the toolbar on the page glow.
+/// (The new planning screens use `MacScreen`, which fills the window's height.)
 struct MacPageFrame<Trailing: View, Content: View>: View {
     var title: String
     var cap: String? = nil
@@ -14,17 +16,21 @@ struct MacPageFrame<Trailing: View, Content: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .bottom, spacing: 12) {
-                    PageTitle(cap: cap, title: title).frame(maxWidth: .infinity, alignment: .leading)
-                    trailing
+                if Trailing.self != EmptyView.self {
+                    HStack(spacing: 12) {
+                        Spacer(minLength: 0)
+                        trailing
+                    }
                 }
                 content
             }
-            .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 40)
+            .padding(.leading, MacScreenMetrics.leading).padding(.trailing, MacScreenMetrics.trailing)
+            .padding(.top, 8).padding(.bottom, 40)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.automatic)
         .foregroundStyle(Tok.text)
+        .macToolbar(cap: cap, title: title)
     }
 }
 

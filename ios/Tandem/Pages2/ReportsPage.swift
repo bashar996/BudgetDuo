@@ -148,6 +148,7 @@ struct MacReportsPage: View {
         MacPageFrame(title: "Reports", cap: "Trends and breakdowns", trailing: {
             if let L = store.ledger() {
                 HStack(spacing: 8) {
+                    MacSubChip(.monthJar)
                     GlowButton("Download report", icon: "arrow.down.doc", kind: .glass, compact: true) {
                         m2SaveFile(name: "twofold-report-\(L.ym).html", text: M2Report(L).html(L), type: .html)
                     }

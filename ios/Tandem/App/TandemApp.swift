@@ -28,9 +28,9 @@ struct TandemApp: App {
 
 // MARK: Menu commands
 
-/// ⌘N Log spending (also the sidebar's plus), ⇧⌘I import a statement, ⇧⌘E Export for planning,
-/// ⌘1…⌘9 the first nine pages, ⌘F search entries, ⌘, Settings. (On the Export page, ⌘S is
-/// its Save… button.)
+/// ⌘N Log spending (also the toolbar's + Log, which has no shortcut of its own), ⇧⌘I import a
+/// statement, ⇧⌘E Export for planning, ⌘[ Back from a sub-page, ⌘1…⌘9 the first nine pages,
+/// ⌘F search entries, ⌘, Settings. (On the Export page, ⌘S is its Save… button.)
 @MainActor
 struct TandemCommands: Commands {
     @FocusedValue(\.macRouter) private var router: MacRouter?
@@ -53,6 +53,11 @@ struct TandemCommands: Commands {
                 .disabled(router == nil)
         }
         CommandMenu("Go") {
+            // Back from a sub-page (Payday, Rent jar, Buyout test…) to where it was opened from.
+            Button("Back") { router?.back() }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(router?.canGoBack != true)
+            Divider()
             // The tabs, then More's pages (Bills and Subscriptions first), as in the sidebar.
             ForEach(Array(MacPage.allCases.enumerated()), id: \.offset) { pair in
                 if pair.element == MacPage.firstMore { Divider() }

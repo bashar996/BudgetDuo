@@ -89,7 +89,7 @@ struct MacPlanPage: View {
         let items = MacAhead.items(L, fc, through: end)
         let weeks = MacAhead.weeks(L, items)
         let out: Double = items.filter { $0.amt < 0 }.reduce(0.0) { $0 - $1.amt }
-        MacAheadHead(cap: capLine(L), title: "Plan ahead", size: 28)
+        Color.clear.frame(height: 0).macToolbar(cap: capLine(L), title: "Plan ahead")
         MacAheadLay(title: "Coming up") {
             MacAheadLayText("\(L.money.f(out)) going out")
                 .contentTransition(.numericText())
@@ -199,6 +199,7 @@ struct MacPlanPage: View {
                 .padding(.top, 6)
         }
         forYouTwo(L)
+        HStack(spacing: 12) { MacSubCard(.want); MacSubCard(.studio) }.padding(.top, 12).rise(3)
         MacAheadForecastCard(L: L, fc: fc).padding(.top, 12).rise(3)
         MacAheadBuysCard(L: L).padding(.top, 12).rise(4)
     }

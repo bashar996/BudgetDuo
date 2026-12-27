@@ -39,7 +39,7 @@ struct MacBillsPage: View {
         if let L = store.ledger() {
             let M = MacBillsMonth(L)
             VStack(spacing: 0) {
-                header(L)
+                header(L).padding(.top, 8)
                 GeometryReader { g in
                     let w: CGFloat = g.size.width
                     let mode: Mode = w >= 1180 ? .three : (w >= 820 ? .two : .one)
@@ -72,16 +72,16 @@ struct MacBillsPage: View {
         }
     }
 
-    /// "More · December" over "Bills"; 🔁 Subscriptions and New bill on the right.
+    /// "More · December" over "Bills"; 🔁 Subscriptions and New bill: in the window's toolbar.
     private func header(_ L: Ledger) -> some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            PageTitle(cap: "More · \(L.periodName)", title: "Bills")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            MacSubPill(text: "🔁 Subscriptions", label: "Subscriptions", help: "Open Subscriptions") { router.go(.subs) }
-            GlowButton("New bill", icon: "plus", kind: .primary, compact: true) { addBill() }
-                .help(pickedIso(L).map { "Add a bill on " + DateKit.dayLabel($0) } ?? "Add a bill")
-        }
-        .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 16)
+        Color.clear.frame(height: 0)
+            .macToolbar(cap: "More · \(L.periodName)", title: "Bills") {
+                HStack(spacing: 10) {
+                    MacSubPill(text: "🔁 Subscriptions", label: "Subscriptions", help: "Open Subscriptions") { router.go(.subs) }
+                    GlowButton("New bill", icon: "plus", kind: .primary, compact: true, height: 38, fontSize: 14) { addBill() }
+                        .help(pickedIso(L).map { "Add a bill on " + DateKit.dayLabel($0) } ?? "Add a bill")
+                }
+            }
     }
 
     @ViewBuilder

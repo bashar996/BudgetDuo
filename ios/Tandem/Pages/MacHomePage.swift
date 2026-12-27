@@ -31,6 +31,7 @@ struct MacHomePage: View {
             HStack(alignment: .top, spacing: 20) {
                 VStack(spacing: 20) {
                     hero(L).rise(1)
+                    HStack(spacing: 20) { MacSubCard(.moneyDate); MacSubCard(.payday) }.rise(2)
                     thisMonth(L).rise(3)
                     recent(L).rise(5)
                     pots(L).rise(6)

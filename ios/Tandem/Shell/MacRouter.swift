@@ -36,6 +36,77 @@ enum MacPage: String, CaseIterable, Identifiable {
     }
 }
 
+/// The pages inside a sidebar page (Round 29): each opens in its parent's place, the parent
+/// stays lit in the sidebar, and the toolbar shows Back, the name of where Back goes as a small
+/// caption, then the title. Buyout test sits inside Payoff timeline, so its Back goes there.
+/// Each one's view lives in its own file under Tandem/Planning (`MacSubPageHost` below).
+enum MacSubPage: String, CaseIterable, Identifiable, Hashable {
+    case payday, rentJar, parentsRent
+    case want, studio
+    case payoff, buyout
+    case moneyDate
+    case match
+    case monthJar
+
+    var id: String { rawValue }
+
+    /// The sidebar page it lives in (lit while it shows).
+    var parent: MacPage {
+        switch self {
+        case .payday, .rentJar, .parentsRent: return .budget
+        case .want, .studio: return .plan
+        case .payoff, .buyout: return .debts
+        case .moneyDate: return .home
+        case .match: return .accounts
+        case .monthJar: return .reports
+        }
+    }
+
+    /// Where its own Back goes when it was opened on its own: another sub-page (Buyout test →
+    /// Payoff timeline), or nil for the parent page.
+    var backTarget: MacSubPage? {
+        switch self {
+        case .buyout: return .payoff
+        default: return nil
+        }
+    }
+
+    /// The toolbar title (and the caption over a sub-page opened from this one).
+    var title: String {
+        switch self {
+        case .payday: return "Payday"
+        case .rentJar: return "Rent jar"
+        case .parentsRent: return "Parents’ rent"
+        case .want: return "Want to buy"
+        case .studio: return "Studio cheques"
+        case .payoff: return "Payoff timeline"
+        case .buyout: return "Buyout test"
+        case .moneyDate: return "Money date"
+        case .match: return "Match your bank"
+        case .monthJar: return "Month in a jar"
+        }
+    }
+
+    /// The emoji on its way-in cards, as on the boards' map.
+    var emoji: String {
+        switch self {
+        case .payday: return "💰"
+        case .rentJar: return "🏠"
+        case .parentsRent: return "🏡"
+        case .want: return "🎧"
+        case .studio: return "🏗️"
+        case .payoff: return "🏁"
+        case .buyout: return "🔄"
+        case .moneyDate: return "🥂"
+        case .match: return "🏦"
+        case .monthJar: return "⏳"
+        }
+    }
+
+    /// The way back from it when opened on its own: its Back target's chain, then itself.
+    var chain: [MacSubPage] { (backTarget?.chain ?? []) + [self] }
+}
+
 /// What a new entry starts with (any field left nil keeps the usual default).
 struct TxPreset: Equatable {
     var type: TxType?
@@ -101,6 +172,8 @@ enum MacPanel: Identifiable, Equatable {
 @Observable
 final class MacRouter {
     var page: MacPage = .home
+    /// The sub-pages open inside `page`, oldest first; the last one shows. Empty: the page itself.
+    private(set) var subs: [MacSubPage] = []
     var panel: MacPanel?
     /// A panel to return to when this one closes (e.g. a loan's detail after editing it).
     var panelBack: MacPanel?
@@ -113,7 +186,51 @@ final class MacRouter {
     var importUndo: ImportUndo?
     var settleUndo: SettleRecord?
 
-    func go(_ p: MacPage) { page = p; if p != .activity { activityAccount = nil } }
+    /// A sidebar page (also ⌘1…⌘9): always its own top, closing any sub-page.
+    func go(_ p: MacPage) { page = p; subs = []; if p != .activity { activityAccount = nil } }
+
+    // MARK: Sub-pages
+
+    /// The sub-page showing, if any.
+    var sub: MacSubPage? { subs.last }
+
+    /// Opens a sub-page in its parent. From a sub-page of the same parent it goes on top, so Back
+    /// returns there (a sub-page already in the way back is returned to instead); otherwise it
+    /// starts fresh with its own way back (Buyout test: Payoff timeline, then Debts).
+    func open(_ s: MacSubPage) {
+        if page == s.parent, !subs.isEmpty {
+            if let i = subs.firstIndex(of: s) { subs = Array(subs.prefix(through: i)) } else { subs.append(s) }
+            return
+        }
+        if page != s.parent { activityAccount = nil }
+        page = s.parent
+        subs = s.chain
+    }
+
+    /// Back (⌘[, Go › Back, the toolbar's chevron): the previous sub-page, or the parent page.
+    func back() {
+        guard !subs.isEmpty else { return }
+        subs.removeLast()
+    }
+
+    /// There is somewhere to go back to (a sub-page is showing).
+    var canGoBack: Bool { !subs.isEmpty }
+
+    /// The toolbar's title while a sub-page shows (nil: the page's own title).
+    var toolbarTitle: String? { sub?.title }
+
+    /// The small caption over it: where Back goes (the previous sub-page or the parent page).
+    var toolbarCaption: String? {
+        guard !subs.isEmpty else { return nil }
+        return subs.count > 1 ? subs[subs.count - 2].title : page.rawValue
+    }
+
+    /// Back's tooltip and VoiceOver label: "Back to Budget".
+    var backLabel: String { "Back to " + (toolbarCaption ?? page.rawValue) }
+
+    /// Identifies what the main area shows (the page, or the page and its sub-page), for its
+    /// transition.
+    var placeKey: String { page.rawValue + "/" + (sub?.rawValue ?? "") }
 
     func open(_ p: MacPanel, back: MacPanel? = nil) { panelBack = back; panel = p }
 
@@ -140,11 +257,20 @@ final class MacRouter {
     }
 }
 
-/// The page for the sidebar selection.
+/// The page for the sidebar selection, or the sub-page open inside it.
 @MainActor
 struct MacPageHost: View {
     var page: MacPage
+    var sub: MacSubPage? = nil
     var body: some View {
+        if let sub, sub.parent == page {
+            MacSubPageHost(sub: sub)
+        } else {
+            pageView
+        }
+    }
+
+    @ViewBuilder private var pageView: some View {
         switch page {
         case .home: MacHomePage()
         case .activity: MacActivityPage()
@@ -160,6 +286,26 @@ struct MacPageHost: View {
         case .plan: MacPlanPage()
         case .us: MacUsPage()
         case .export: MacExportPage()
+        }
+    }
+}
+
+/// A sub-page's view (each in its own file under Tandem/Planning).
+@MainActor
+struct MacSubPageHost: View {
+    var sub: MacSubPage
+    var body: some View {
+        switch sub {
+        case .payday: MacPaydayPage()
+        case .rentJar: MacRentJarPage()
+        case .parentsRent: MacParentsRentPage()
+        case .want: MacWantPage()
+        case .studio: MacStudioPage()
+        case .payoff: MacPayoffPage()
+        case .buyout: MacBuyoutPage()
+        case .moneyDate: MacMoneyDatePage()
+        case .match: MacMatchPage()
+        case .monthJar: MacMonthJarPage()
         }
     }
 }

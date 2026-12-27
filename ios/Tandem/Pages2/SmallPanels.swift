@@ -28,6 +28,14 @@ struct M2PanelFooter: View {
                 }
                 GlowButton(saveTitle, kind: .primary, full: true, action: onSave)
                     .keyboardShortcut(.defaultAction)
+                    .background {
+                        // ⌘↩ saves too, as in every side panel (Return already does).
+                        Button("Save", action: onSave)
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .opacity(0)
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                    }
             }
         }
     }

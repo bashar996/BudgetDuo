@@ -59,8 +59,7 @@ struct MacBudgetPage: View {
 
     private func page(_ L: Ledger, _ B: MacBlend) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            header(L)
-                .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 14)
+            header(L).padding(.top, 8)
             GeometryReader { g in
                 let listW: CGFloat = max(380, min(560, (g.size.width * 0.47).rounded()))
                 HStack(alignment: .top, spacing: 0) {
@@ -72,13 +71,16 @@ struct MacBudgetPage: View {
         .foregroundStyle(Tok.text)
     }
 
+    /// The caption and title, Payday and New category: in the window's toolbar.
     private func header(_ L: Ledger) -> some View {
-        HStack(alignment: .bottom, spacing: 12) {
-            PageTitle(cap: L.budgetStyle + " budget", title: "Budget")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            GlowButton("New category", icon: "plus", compact: true) { router.open(.category) }
-                .help("New category: its own jar, the weekly jar or a bill")
-        }
+        Color.clear.frame(height: 0)
+            .macToolbar(cap: L.budgetStyle + " budget", title: "Budget") {
+                HStack(spacing: 8) {
+                    MacSubChip(.payday)
+                    GlowButton("New category", icon: "plus", compact: true, height: 38, fontSize: 14) { router.open(.category) }
+                        .help("New category: its own jar, the weekly jar or a bill")
+                }
+            }
     }
 
     // MARK: Picking
@@ -219,6 +221,7 @@ struct MacBudgetPage: View {
             headCard(L, B).padding(.bottom, 12).rise(0)
             MacBlendLay(text: "Bills this month", trailing: billsHead(L, B)) { router.go(.bills) }
             checklist(L, B).padding(.bottom, 12).rise(1)
+            HStack(spacing: 12) { MacSubCard(.rentJar); MacSubCard(.parentsRent) }.padding(.bottom, 12).rise(1)
             MacBlendLay(text: "Spending jars", trailing: B.jars.isEmpty ? nil : L.money.f(B.allAvail))
             jarList(L, B).rise(2)
             if !B.jars.isEmpty { legend(L).rise(3) }

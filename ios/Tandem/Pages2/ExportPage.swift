@@ -810,10 +810,11 @@ struct MacExportPage: View {
 
     // MARK: Options
 
-    /// "More" over "Export for planning".
+    /// "More" over "Export for planning": in the window's toolbar.
     private var listHeader: some View {
-        PageTitle(cap: "More", title: "Export for planning")
-            .frame(maxWidth: .infinity, alignment: .leading)
+        Color.clear.frame(height: 0)
+            .frame(maxWidth: .infinity)
+            .macToolbar(cap: "More", title: "Export for planning")
     }
 
     private func listColumn(_ B: MacExportBuild, columns: Int, inline: Bool) -> some View {

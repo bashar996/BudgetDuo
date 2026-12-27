@@ -612,7 +612,7 @@ struct MacSubsPage: View {
         if let L = store.ledger() {
             let rows: [MacSubRow] = MacSubPlan.rows(L)
             VStack(spacing: 0) {
-                header
+                header.padding(.top, 8)
                 GeometryReader { g in
                     if g.size.width >= 860 {
                         wideBody(L, rows, width: g.size.width)
@@ -639,16 +639,18 @@ struct MacSubsPage: View {
         }
     }
 
-    /// "MORE" over "Subscriptions", the 📅 Bills pill and Add a subscription.
+    /// "MORE" over "Subscriptions", the 📅 Bills pill and Add a subscription: in the toolbar.
     private var header: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            PageTitle(cap: "More", title: "Subscriptions")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            MacSubPill(text: "📅 Bills", label: "Bills", help: "Open the bill calendar") { router.go(.bills) }
-            GlowButton("Add a subscription", icon: "plus", kind: .primary, compact: true) { editing = MacSubEdit(bill: nil) }
-                .help("Add a subscription")
-        }
-        .padding(.horizontal, 32).padding(.top, 24).padding(.bottom, 16)
+        Color.clear.frame(height: 0)
+            .macToolbar(cap: "More", title: "Subscriptions") {
+                HStack(spacing: 10) {
+                    MacSubPill(text: "📅 Bills", label: "Bills", help: "Open the bill calendar") { router.go(.bills) }
+                    GlowButton("Add a subscription", icon: "plus", kind: .primary, compact: true, height: 38, fontSize: 14) {
+                        editing = MacSubEdit(bill: nil)
+                    }
+                    .help("Add a subscription")
+                }
+            }
     }
 
     private func takeLink() {
