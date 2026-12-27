@@ -521,7 +521,7 @@ private struct MacDateOutCard: View {
 private struct MacDateBubble: Identifiable {
     enum Kind { case bill, debt, late, date }
     let id: String
-    /// 0…6 from today; -1 late.
+    /// 0…7 from today (as `MoneyDate.upcoming`: today and the 7 days after it); -1 late.
     let day: Int
     let icon: String
     let amount: Double
@@ -534,7 +534,7 @@ private struct MacDateNextCard: View {
     var L: Ledger
 
     var body: some View {
-        let items: [DateBillItem] = MoneyDate.upcoming(L, days: 6)
+        let items: [DateBillItem] = MoneyDate.upcoming(L)
         let late: [DateBillItem] = MoneyDate.late(L)
         let total: Double = items.reduce(0) { $0 + $1.amount }
         let bubbles: [MacDateBubble] = MacDateNextCard.bubbles(items, late: late, L)
@@ -559,12 +559,12 @@ private struct MacDateNextCard: View {
     private func road(_ bubbles: [MacDateBubble], size: CGSize) -> some View {
         let w: CGFloat = size.width, h: CGFloat = size.height
         let lineY: CGFloat = h - 26
-        let lane: CGFloat = w / 7
+        let lane: CGFloat = w / 8
         let biggest: Double = max(bubbles.filter { $0.kind != .date }.map(\.amount).max() ?? 0, 1)
         let maxD: CGFloat = min(lane * 2.1, max(40, lineY - 30), 92)
         return ZStack(alignment: .topLeading) {
             Rectangle().fill(MacEveryTok.line).frame(width: w, height: 2).position(x: w / 2, y: lineY)
-            ForEach(0..<7, id: \.self) { i in
+            ForEach(0..<8, id: \.self) { i in
                 let iso: String = Period.addDays(L.todayIso, i)
                 let has: Bool = bubbles.contains { $0.day == i }
                 if !has {
@@ -620,7 +620,7 @@ private struct MacDateNextCard: View {
     private static func bubbles(_ items: [DateBillItem], late: [DateBillItem], _ L: Ledger) -> [MacDateBubble] {
         var out: [MacDateBubble] = []
         var byDay: [Int: [DateBillItem]] = [:]
-        for it in items { byDay[max(0, min(6, L.daysUntil(it.date))), default: []].append(it) }
+        for it in items { byDay[max(0, min(7, L.daysUntil(it.date))), default: []].append(it) }
         for (day, list) in byDay {
             guard let top = list.max(by: { $0.amount < $1.amount }) else { continue }
             out.append(MacDateBubble(id: "d\(day)", day: day, icon: top.icon, amount: list.reduce(0) { $0 + $1.amount },
@@ -632,7 +632,7 @@ private struct MacDateNextCard: View {
         }
         let next: String = MoneyDate.next(after: L.todayIso, weekday: MoneyDate.weekday(L.household))
         let nd: Int = L.daysUntil(next)
-        if nd >= 0 && nd <= 6 && byDay[nd] == nil {
+        if nd >= 0 && nd <= 7 && byDay[nd] == nil {
             out.append(MacDateBubble(id: "date", day: nd, icon: "🥂", amount: 0, names: ["Next money date"], kind: .date))
         }
         return out.sorted { $0.day < $1.day }

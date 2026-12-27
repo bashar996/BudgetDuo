@@ -614,8 +614,8 @@ struct TxPanel: View {
         let g: Goal? = isX ? goal(L) : nil
         let saved: MacSavedNote = MacSaved.makeNote(for: t, L, old: existing, potName: g?.name, potOut: potDir == .out)
         store.save(t)
-        // No Undo after logging (the owner's rule): the other toasts make way for the bar.
-        router.undo = nil; router.importUndo = nil; router.settleUndo = nil
+        // No Undo after logging (the owner's rule). A Delete, Import or Settle Undo still showing
+        // stays; the bar waits until it's gone.
         MacSaved.shared.show(saved, ask: ask)
         router.close()
     }
