@@ -266,25 +266,22 @@ private struct MacMatchContent: View {
         AccessibilityNotification.Announcement("Logged \(s.name), \(L.money.f(s.amount))").post()
     }
 
-    /// Pays one charge of a bill as Bills and Subscriptions do (a subscription's new price takes
-    /// over; a weekly one logs its own entry), and returns the payment entry's id.
+    /// Pays one charge of a bill as Bills and Subscriptions do (`HouseholdStore.payBill`, which
+    /// writes the paid mark and the price fields only, never the whole bill): a subscription's new
+    /// price takes over; a weekly one gets its own entry. Returns the payment entry's id.
     static func payBill(_ b: Bill, on date: String, _ L: Ledger, _ store: HouseholdStore) -> String {
         var nb = b
+        var newPrice = false
         if b.sub, let n = b.nextAmt {
             nb.amt = n
             nb.nextAmt = nil
-            store.save(nb)
+            newPrice = true
         }
         let weekly: Bool = nb.sub && (nb.cycle ?? "month") == "week"
-        if weekly {
-            let id: String = "bill-\(nb.id)-\(date)"
-            let t = Tx(id: id, date: date, name: nb.name, cat: nb.cat, amt: nb.amt, who: .joint, type: .expense,
-                       billId: nb.id, acct: L.mainAccountId ?? "", createdAt: Date())
-            store.save(t)
-            return id
-        }
-        store.togglePaid(BillRow(bill: nb, due: date, isPaid: false), account: L.mainAccountId)
-        return "bill-\(nb.id)-\(date.prefix(7))"
+        let amount: Double = newPrice ? nb.amt : BillAmount.planned(nb, ym: String(date.prefix(7)))
+        let t: Tx = store.payBill(nb, due: date, weekly: weekly, amount: amount, date: date, account: L.mainAccountId,
+                                  saveAmounts: newPrice)
+        return t.id
     }
 
     /// Takes what a tile logged back out (with the Undo toast).
