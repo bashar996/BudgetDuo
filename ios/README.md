@@ -105,8 +105,17 @@ Repeat for the second phone (or share via TestFlight if you have the paid accoun
 1. Person 1: **Create account** → **Start new** → enter both names and the currency.
 2. Home shows an **Invite** card with an 8-character code; tap **Share**.
 3. Person 2: **Create account** → **Join with a code** → enter the code.
+   Someone who leaves (Settings → **Leave this budget**) loses access and the code stops working,
+   until the person still in the budget turns joining back on (Settings → Invite code).
+   Settings → **Delete my account** removes the sign-in; a budget nobody else is in goes with it.
 4. Work through **Start here**: add accounts, set pay (Budget → Income, or More → Us two),
    give categories a limit (Budget tab, tap a category), log a first entry (+).
+
+### When `firestore.rules` changes
+
+Publish the new rules in the Firebase console **before** installing the build that needs them. The
+older build keeps working with the newer rules. `joinClosed` and joining as the first person (after
+the one who started the budget left) need the rules from January 2027.
 
 ## iPad
 
@@ -202,6 +211,10 @@ households/{code}/events/{id}    trips and events: budget, spent
 households/{code}/assets/{id}    home, car, gold …: name, kind, value (missing = none)
 ```
 
+`members` is who can open the budget and `memberWho` says who is A and who is B; leaving takes you
+out of both and sets `joinClosed`, which turns the invite code off. A new collection under a
+household also goes in `Session.collections`, so Delete my account removes it.
+
 The household document also holds your own categories (`custom`), renamed or regrouped
 built-in categories (`catOv`: id → name and group), removed built-ins (`catDel`) and the debt
 plan settings (`strat`, `extra`), the shared settings (`budgetStyle`, `rollover`, `cushion`,
@@ -282,6 +295,14 @@ for everything ticked) → **Import n entries**, with Undo for 8 s. Activity the
 - Not supported: old binary .xls (save as .xlsx or CSV; HTML tables named .xls do work), scanned
   PDFs without text, password-protected spreadsheets. PDF reading is best effort (PDFKit's page
   text), so check the review list.
+
+## Privacy
+
+- `Twofold/Resources/PrivacyInfo.xcprivacy` is Apple's privacy manifest: why the app uses
+  UserDefaults (its own settings, and the App Group's) and what it keeps. App Store Connect refuses
+  an upload without it. Update it when the app keeps something new.
+- `Model/AppLinks.swift` has the privacy page's address, opened from Create account and Settings.
+  The page has to be online before an upload goes to Apple's review.
 
 ## Differences from the design
 

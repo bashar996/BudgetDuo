@@ -3,7 +3,7 @@ import { css, sx } from './lib/css'
 import { memoryBackend } from './data/backend'
 import { demoData, emptyData } from './data/demo'
 import {
-  createHousehold, firebaseConfig, forgetConfig, parseConfig, saveConfig, firestoreBackend, joinHousehold, leaveHousehold, logOut, niceError,
+  createHousehold, firebaseConfig, forgetConfig, parseConfig, saveConfig, firestoreBackend, joinHousehold, forgetHousehold, leaveHousehold, logOut, niceError,
   resetPassword, signIn, signUp, watchHousehold, watchHouseholdId, watchUser, type Live, type User,
 } from './data/firebase'
 import { makeActions, StoreCtx, type Ctx } from './data/store'
@@ -65,14 +65,14 @@ function HouseholdApp({ uid, hid }: { uid: string; hid: string }) {
     return (
       <Frame kicker="Twofold" title={'We couldn’t open\nyour budget.'}>
         {live.error && <Note>{live.error}</Note>}
-        <Btn onClick={() => leaveHousehold(uid)}>Start or join another</Btn>
+        <Btn onClick={() => forgetHousehold(uid)}>Start or join another</Btn>
         <Btn outline onClick={() => logOut()}>Sign out</Btn>
       </Frame>
     )
   }
   if (!live.data) return <Splash />
   const me = (live.data.household.memberWho[uid] ?? 'A') as Who
-  const ctx: Ctx = { data: live.data, act, uid, householdId: hid, me, syncing: live.syncing, demo: false, signOut: () => logOut(), leave: () => leaveHousehold(uid) }
+  const ctx: Ctx = { data: live.data, act, uid, householdId: hid, me, syncing: live.syncing, demo: false, signOut: () => logOut(), leave: () => { leaveHousehold(uid, hid).catch((e) => setError(niceError(e))) } }
   return (
     <StoreCtx.Provider value={ctx}>
       <Shell />

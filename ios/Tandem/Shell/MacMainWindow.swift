@@ -241,7 +241,7 @@ private struct MacPartners: View {
         let h = store.household
         let a: String = h?.nameA ?? "A"
         let b: String = h?.nameB ?? "B"
-        let waiting: String? = store.partnerJoined ? nil : "Waiting for " + partnerName
+        let waiting: String? = store.awaitingPartner ? "Waiting for " + partnerName : nil
         return Button { router.go(.us) } label: {
             HStack(spacing: 10) {
                 HStack(spacing: -8) {

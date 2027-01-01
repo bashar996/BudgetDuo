@@ -181,7 +181,7 @@ private struct MacMissingHousehold: View {
                 Text(e).font(.geist(13)).foregroundStyle(Tok.sub).fixedSize(horizontal: false, vertical: true)
             }
             GlowButton("Start or join another", kind: .primary, full: true) {
-                Task { await session.leaveHousehold(uid: store.uid) }
+                Task { await session.forgetHousehold(uid: store.uid) }
             }
             GlowButton("Sign out", full: true) { session.signOut() }
         }
@@ -293,6 +293,7 @@ struct MacSetupView: View {
     @State private var partner = ""
     @State private var currency = "AED"
     @State private var code = ""
+    @State private var deleting = false
 
     var body: some View {
         MacOnboardingFrame(cap: "Set up", title: joining ? "Join your\npartner." : "Start your\nshared budget.") {
@@ -317,7 +318,7 @@ struct MacSetupView: View {
                     }
                 }
             }
-            if let e = session.error {
+            if let e = session.error, !deleting {
                 Text(e).font(.geist(13, .medium)).foregroundStyle(Tok.hot).fixedSize(horizontal: false, vertical: true)
             }
             GlowButton(session.busy ? "One moment…" : joining ? "Join budget" : "Start budget", kind: .primary, full: true) { submit() }
@@ -326,6 +327,13 @@ struct MacSetupView: View {
             Button("Sign out") { session.signOut() }
                 .buttonStyle(.plain).font(.geist(14, .medium)).foregroundStyle(Tok.cap)
                 .frame(minHeight: 44)
+            if deleting {
+                DeleteAccountForm(note: "Your sign-in goes for good, with any budget that’s only yours.")
+            } else {
+                Button("Delete my account") { deleting = true }
+                    .buttonStyle(.plain).font(.geist(13, .medium)).foregroundStyle(Tok.sub)
+                    .frame(minHeight: 32)
+            }
         }
     }
 

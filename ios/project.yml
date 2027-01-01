@@ -20,6 +20,11 @@ targets:
     platform: iOS
     sources:
       - path: Twofold
+        excludes:
+          - Resources/PrivacyInfo.xcprivacy
+      # Apple's privacy manifest, named here so every XcodeGen version puts it in Resources.
+      - path: Twofold/Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - package: Firebase
         product: FirebaseCore
@@ -126,6 +131,7 @@ targets:
       - path: Twofold/UI/Glass.swift
       - path: Twofold/UI/Motion.swift
       - path: Twofold/UI/Coins.swift
+      - path: Twofold/UI/AccountParts.swift
       # Geist, copied flat into Contents/Resources (ATSApplicationFontsPath ".").
       - path: Twofold/Resources/Fonts/Geist-Regular.ttf
         buildPhase: resources

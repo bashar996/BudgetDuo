@@ -17,6 +17,8 @@ export interface Household {
   currency: string
   members: string[]
   memberWho: Record<string, Who>
+  /** Someone left: the invite code is off until the other turns it on (iPhone or Tandem › Settings). */
+  joinClosed?: boolean
   budgets: Record<string, number>
   incomes: Income[]
   checks: Record<string, boolean>

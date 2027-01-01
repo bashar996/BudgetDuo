@@ -27,6 +27,7 @@ struct SettingsView: View {
     @Environment(Session.self) private var session
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.halfPane) private var halfPane
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var nameA = ""
@@ -76,10 +77,12 @@ struct SettingsView: View {
                 }
             }
         }
-        .confirmationDialog("Leave this budget on this phone?", isPresented: $confirmLeave, titleVisibility: .visible) {
-            Button("Leave", role: .destructive) { Task { await session.leaveHousehold(uid: store.uid) } }
+        .confirmationDialog("Leave this budget?", isPresented: $confirmLeave, titleVisibility: .visible) {
+            Button("Leave", role: .destructive) {
+                Task { await session.leaveHousehold(uid: store.uid, householdId: store.householdId) }
+            }
         } message: {
-            Text("Nothing is deleted. You can join again with the invite code.")
+            Text(leaveNote)
         }
         .onAppear {
             loadNames()
@@ -88,6 +91,7 @@ struct SettingsView: View {
     }
 
     private func pick(_ item: SetItem?) {
+        session.error = nil
         if pushes {
             // Folded and upright: the item's own page (it loads the names itself when it shows).
             withAnimation(Motion.pick(reduce)) { router.open(.settingsItem(item?.rawValue ?? "")) }
@@ -109,6 +113,24 @@ struct SettingsView: View {
         !nameA.trimmingCharacters(in: .whitespaces).isEmpty && !nameB.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
+    /// The other person in the budget, or nil when it's only you.
+    private var partnerInIt: String? {
+        guard store.partnerJoined, let h = store.household else { return nil }
+        return store.me == .b ? h.nameA : h.nameB
+    }
+
+    private var leaveSub: String {
+        if let p = partnerInIt { return "Asks first. \(p) keeps it." }
+        return "Asks first. Nothing is deleted."
+    }
+
+    private var leaveNote: String {
+        if let p = partnerInIt {
+            return "\(p) keeps it, with everything in it. You can’t open it again unless \(p) turns joining back on."
+        }
+        return "Nothing is deleted. It stays yours, and the code \(store.householdId) opens it again."
+    }
+
     // MARK: List
 
     private func listPane(_ L: Ledger) -> some View {
@@ -116,7 +138,8 @@ struct SettingsView: View {
         let steps = L.setupSteps
         let done = steps.filter(\.done).count
         let partner: String = store.me == .b ? h.nameA : h.nameB
-        let note: String = store.partnerJoined ? "Shared with \(partner)" + syncWord : "Waiting for \(partner) to join"
+        let note: String = store.partnerJoined ? "Shared with \(partner)" + syncWord
+            : store.joinClosed ? "Only you" + syncWord : "Waiting for \(partner) to join"
         return VStack(alignment: .leading, spacing: 0) {
             MpOverviewCard(cap: "Signed in as", big: L.name(store.me), note: note, selected: !pushes && sel == nil) { pick(nil) }
                 .rise(0)
@@ -129,7 +152,7 @@ struct SettingsView: View {
             row(.currency, "💱", "Currency", h.currency, 5)
             row(.cushion, "🛟", "Cash cushion", Money(currency: h.currency).f(h.cushion ?? 5000), 5)
             MpGroupHead(title: "Together")
-            row(.invite, "🔗", "Invite code", store.householdId, 5)
+            row(.invite, "🔗", "Invite code", store.joinClosed ? "Joining is off" : store.householdId, 5)
             row(.names, "👥", "Names", "\(h.nameA) and \(h.nameB)", 5)
             row(.setup, "🧭", "First-time setup", "\(done) of \(steps.count) done", 5)
             MpGroupHead(title: "This phone")
@@ -140,7 +163,12 @@ struct SettingsView: View {
                 .accessibilityHint("Opens the steps to log payments from bank texts and Apple Pay")
                 .rise(5)
             row(.signOut, "🚪", "Sign out", "Your budget stays as it is", 5)
-            row(.leave, "👋", "Leave this budget", "Asks first. Nothing is deleted.", 5)
+            row(.leave, "👋", "Leave this budget", leaveSub, 5)
+            MpGroupHead(title: "Your account")
+            MpItemCard(icon: "🔒", title: "Privacy", sub: "What Twofold keeps, and who can see it") { openURL(AppLinks.privacy) }
+                .accessibilityHint("Opens the privacy page in your browser")
+                .rise(5)
+            row(.deleteAccount, "🗑️", "Delete my account", "For good. Asks for your password.", 5)
             Text("The same settings show on iPad and on Tandem for desktop.")
                 .font(.geist(12)).foregroundStyle(Tok.sub).padding(.horizontal, 4).padding(.top, 4)
                 .fixedSize(horizontal: false, vertical: true)
@@ -207,6 +235,7 @@ struct SettingsView: View {
         case .setup?: setupDetail(L)
         case .signOut?: signOutDetail
         case .leave?: leaveDetail
+        case .deleteAccount?: deleteDetail
         }
     }
 
@@ -214,10 +243,11 @@ struct SettingsView: View {
     private func overviewDetail(_ L: Ledger) -> some View {
         let h = L.household
         let partner: String = store.me == .b ? h.nameA : h.nameB
+        let sharedFact: MpFact = store.joinClosed ? MpFact(label: "Shared with", value: "Only you")
+            : MpFact(label: store.partnerJoined ? "Shared with" : "Waiting for", value: partner)
         MpHeadCard(icon: "⚙️", title: "Settings", sub: "The same on Tandem for desktop",
                    bigCap: "Signed in as", big: L.name(store.me),
-                   facts: [MpFact(label: store.partnerJoined ? "Shared with" : "Waiting for", value: partner),
-                           MpFact(label: "Currency", value: h.currency)])
+                   facts: [sharedFact, MpFact(label: "Currency", value: h.currency)])
             .rise(0)
         MpRowsCard(title: "Small things") {
             SwitchRow(title: "Roll over what’s left", sub: "Unspent budget moves to next month",
@@ -390,6 +420,15 @@ struct SettingsView: View {
 
     @ViewBuilder
     private func inviteDetail(_ L: Ledger) -> some View {
+        if store.joinClosed {
+            JoinClosedCard { store.openJoining() }.rise(0)
+        } else {
+            inviteCode(L)
+        }
+    }
+
+    @ViewBuilder
+    private func inviteCode(_ L: Ledger) -> some View {
         MpHeadCard(icon: "🔗", title: "Invite code", sub: "For a new phone or partner",
                    bigCap: "Code", big: copied ? "Copied" : store.householdId)
             .rise(0)
@@ -486,12 +525,28 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var leaveDetail: some View {
-        MpHeadCard(icon: "👋", title: "Leave this budget", sub: "This phone stops showing it",
-                   bigCap: "Nothing is deleted", big: "Join again any time")
+        let kept: String = partnerInIt.map { (p: String) -> String in p + " keeps it" } ?? "Nothing is deleted"
+        MpHeadCard(icon: "👋", title: "Leave this budget", sub: "On all your devices",
+                   bigCap: kept, big: partnerInIt == nil ? "Open it again any time" : "You lose access")
             .rise(0)
-        Button("Leave this budget") { confirmLeave = true }
+        Button(session.busy ? "One moment…" : "Leave this budget") { confirmLeave = true }
             .buttonStyle(FlowPillStyle(height: 44, fontSize: 14, hPad: 18))
-            .accessibilityHint("Asks first. You can join again with the invite code.")
+            .disabled(session.busy)
+            .accessibilityHint("Asks first. " + leaveNote)
+            .rise(1)
+        if let e = session.error {
+            Text(e).font(.geist(13, .semibold)).foregroundStyle(Tok.hot).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var deleteDetail: some View {
+        let budget: String = partnerInIt.map { (p: String) -> String in p + " keeps the budget" } ?? "The budget goes too"
+        MpHeadCard(icon: "🗑️", title: "Delete my account", sub: "You can’t undo this",
+                   bigCap: budget, big: "Gone for good")
+            .rise(0)
+        DeleteAccountForm(note: DeleteAccountForm.note(partner: partnerInIt))
+            .glassCard()
             .rise(1)
     }
 
@@ -538,7 +593,7 @@ struct SettingsView: View {
 
 /// The items in Settings' list. The raw value names the item in `Route.settingsItem`.
 private enum SetItem: String, Hashable {
-    case look, style, month, split, currency, cushion, invite, names, setup, signOut, leave
+    case look, style, month, split, currency, cushion, invite, names, setup, signOut, leave, deleteAccount
 
     var title: String {
         switch self {
@@ -553,6 +608,7 @@ private enum SetItem: String, Hashable {
         case .setup: return "First-time setup"
         case .signOut: return "Sign out"
         case .leave: return "Leave this budget"
+        case .deleteAccount: return "Delete my account"
         }
     }
 }

@@ -25,10 +25,15 @@ service cloud.firestore {
 
       allow update: if signedIn() && (
         uid() in resource.data.members ||
-        // Joining with the code: only add yourself, at most two people.
+        // Joining with the code: only add yourself, at most two people, as whichever of A and B
+        // is free. Closed once someone has left (`joinClosed`), until the one still there opens
+        // it again, so the code they know doesn't let them back in.
         (resource.data.members.size() < 2
+          && resource.data.get('joinClosed', false) != true
           && request.resource.data.members == resource.data.members.concat([uid()])
-          && request.resource.data.memberWho[uid()] == 'B'
+          && request.resource.data.memberWho[uid()] in ['A', 'B']
+          && !(request.resource.data.memberWho[uid()] in resource.data.memberWho.values())
+          && request.resource.data.memberWho.diff(resource.data.memberWho).affectedKeys().hasOnly([uid()])
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberWho']))
       );
 

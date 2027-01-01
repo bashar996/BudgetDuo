@@ -1046,7 +1046,7 @@ enum MacBKRent {
     }
 
     /// Field by field: the share goes in on payday (no day of its own) or on `day`.
-    static func setSave(_ store: HouseholdStore, payday: Bool, day: Int) {
+    @MainActor static func setSave(_ store: HouseholdStore, payday: Bool, day: Int) {
         if payday {
             store.removeHouseholdFields(["rentSaveDay"])
         } else {
@@ -1055,14 +1055,14 @@ enum MacBKRent {
     }
 
     /// The day of the month the cheques are dated (`rentDay`).
-    static func setChequeDay(_ store: HouseholdStore, _ day: Int) {
+    @MainActor static func setChequeDay(_ store: HouseholdStore, _ day: Int) {
         store.updateHousehold(["rentDay": max(1, min(31, day))])
     }
 
     /// Months between cheques (`rentEvery`), written with the next cheque as the new anchor
     /// (`rentDate`, and its day as `rentDay`), as the set-up does, so the cheque that's next
     /// stays next and only the ones after it move.
-    static func setEvery(_ store: HouseholdStore, _ h: Household, today: String, _ n: Int) {
+    @MainActor static func setEvery(_ store: HouseholdStore, _ h: Household, today: String, _ n: Int) {
         var fields: [AnyHashable: Any] = ["rentEvery": max(1, min(12, n))]
         if let next = RentJar.state(h, today: today)?.next {
             fields["rentDate"] = next
@@ -1095,7 +1095,7 @@ enum MacBKParents {
     /// paid (its first day is the bill's own day) and the category that is their rent (left out
     /// when it's the bill's own). The bill's own day before it was first moved is kept
     /// (`parentsBillDay`); another bill picked gets its day back. Your own rent isn't touched.
-    static func save(_ store: HouseholdStore, _ L: Ledger, bill id: String, from: String, dayFrom: Int, dayTo: Int, cat: String?) {
+    @MainActor static func save(_ store: HouseholdStore, _ L: Ledger, bill id: String, from: String, dayFrom: Int, dayTo: Int, cat: String?) {
         guard let b = L.bills.first(where: { $0.id == id }) else { return }
         let h: Household = L.household
         var fields: [AnyHashable: Any] = [:]
@@ -1129,7 +1129,7 @@ enum MacBKParents {
     }
 
     /// The same, from the page's own set-up rows: what's set now with one thing changed.
-    static func change(_ store: HouseholdStore, _ L: Ledger, dayFrom: Int? = nil, dayTo: Int? = nil, cat: String?? = nil) {
+    @MainActor static func change(_ store: HouseholdStore, _ L: Ledger, dayFrom: Int? = nil, dayTo: Int? = nil, cat: String?? = nil) {
         let h = L.household
         guard let b = RentJar.parentsBill(h, bills: L.bills),
               let book = RentJar.parents(h, bills: L.bills, today: L.todayIso) else { return }
@@ -1142,7 +1142,7 @@ enum MacBKParents {
 
     /// Takes Parents' rent off Budget: your own rent stays, and the bill keeps everything but a
     /// day the set-up moved, which goes back.
-    static func remove(_ store: HouseholdStore, _ L: Ledger) {
+    @MainActor static func remove(_ store: HouseholdStore, _ L: Ledger) {
         let h = L.household
         if let id = h.parentsBill, let d = h.parentsBillDay, let b = L.bills.first(where: { $0.id == id }), b.day != d {
             store.setBillDay(id, day: d)
