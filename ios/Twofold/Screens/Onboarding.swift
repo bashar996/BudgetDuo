@@ -105,6 +105,12 @@ struct AuthView: View {
             OnboardField(placeholder: "Email", text: $email, keyboard: .emailAddress, content: .emailAddress)
             OnboardField(placeholder: "Password" + (creating ? " (6+ characters)" : ""), text: $password, secure: true,
                          content: creating ? .newPassword : .password)
+            if creating {
+                Link(destination: AppLinks.privacy) {
+                    Text("Privacy: what Twofold keeps, and who can see it").font(.geist(13, .medium)).foregroundStyle(Tok.cap)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                }
+            }
             if let e = session.error {
                 OnboardError(text: e)
             }
@@ -138,6 +144,8 @@ struct HouseholdSetupView: View {
     @State private var partner = ""
     @State private var currency = "AED"
     @State private var code = ""
+    /// Delete my account is open (someone who never starts or joins a budget needs it too).
+    @State private var deleting = false
 
     var body: some View {
         OnboardingFrame(kicker: "Set up", title: joining ? "Join your\npartner." : "Start your\nshared budget.") {
@@ -162,7 +170,7 @@ struct HouseholdSetupView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Currency")
             }
-            if let e = session.error {
+            if let e = session.error, !deleting {
                 OnboardError(text: e)
             }
             GlowButton(session.busy ? "One moment…" : joining ? "Join budget" : "Start budget", kind: .primary, full: true) {
@@ -177,6 +185,16 @@ struct HouseholdSetupView: View {
             .disabled(session.busy || !ready)
             .padding(.top, 4)
             GlowButton("Sign out", full: true) { session.signOut() }
+            if deleting {
+                DeleteAccountForm(note: "Your sign-in goes for good, with any budget that’s only yours.")
+                    .padding(.top, 8)
+            } else {
+                Button { deleting = true } label: {
+                    Text("Delete my account").font(.geist(14, .medium)).foregroundStyle(Tok.sub)
+                        .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.press)
+            }
         }
     }
 

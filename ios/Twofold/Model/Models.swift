@@ -181,6 +181,10 @@ struct Household: Codable, Equatable {
     /// saved up for) → what, how much, when and the entry. Kept for the month's ✅ Bought list; see
     /// `WantList`. Missing = nothing bought yet.
     var wantBought: [String: BoughtWant]?
+    // MARK: Leaving
+    /// True after one of you left: the invite code doesn't work (firestore.rules) until the other
+    /// turns joining back on. Missing = open while there's a free seat.
+    var joinClosed: Bool?
 
     static let budgetStyles = ["Zero-based", "Category limits", "50/30/20"]
     static let splitModes = ["One joint pot", "Split shared costs"]

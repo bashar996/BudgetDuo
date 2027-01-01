@@ -35,7 +35,7 @@ struct MacUsPage: View {
 
     @ViewBuilder
     private func page(_ L: Ledger) -> some View {
-        if !store.partnerJoined {
+        if store.awaitingPartner {
             Banner(icon: "person.badge.plus", text: "\(L.household.nameB) hasn’t joined yet. Share the invite code below.",
                    action: (label: copied ? "Copied" : "Copy code", run: { copy() }))
                 .rise(0)
@@ -311,7 +311,16 @@ struct MacUsPage: View {
         .glassCard()
     }
 
+    @ViewBuilder
     private func inviteCard(_ L: Ledger) -> some View {
+        if store.joinClosed {
+            JoinClosedCard { store.openJoining() }
+        } else {
+            inviteCode(L)
+        }
+    }
+
+    private func inviteCode(_ L: Ledger) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Cap("Invite code")
             Text(store.householdId).font(.system(size: 26, weight: .semibold, design: .monospaced))

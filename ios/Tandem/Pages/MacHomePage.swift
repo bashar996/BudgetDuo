@@ -77,10 +77,10 @@ private struct MacHomeContent: View {
         let safe: SafeToday? = MacSafe.compute(L, carryRaw: carryRaw)
         ScrollViewReader { proxy in
         VStack(alignment: .leading, spacing: MacScreenMetrics.gap) {
-            if !L.setupDone || !store.partnerJoined {
+            if !L.setupDone || store.awaitingPartner {
                 HStack(alignment: .top, spacing: 20) {
                     if !L.setupDone { startHere.frame(maxWidth: .infinity).rise(0) }
-                    if !store.partnerJoined { invite.frame(maxWidth: L.setupDone ? CGFloat.infinity : 360).rise(0) }
+                    if store.awaitingPartner { invite.frame(maxWidth: L.setupDone ? CGFloat.infinity : 360).rise(0) }
                 }
             }
             MacColumns([.flex(1.3, min: 420), .flex(1, min: 330)], spacing: colGap) {

@@ -96,7 +96,8 @@ struct UsTwoView: View {
                 .rise(5)
             MpGroupHead(title: "Together")
             MpItemCard(icon: "🔗", title: "Invite code",
-                       sub: store.partnerJoined ? "For a new phone or partner" : "Waiting for \(partnerName(L))",
+                       sub: store.partnerJoined ? "For a new phone or partner"
+                           : store.joinClosed ? "Joining is off" : "Waiting for \(partnerName(L))",
                        selected: isOn(.invite)) { pick(.invite) }
                 .rise(5)
         }
@@ -176,10 +177,8 @@ struct UsTwoView: View {
     private func overviewDetail(_ s: SettleUp, _ L: Ledger) -> some View {
         let h = L.household
         let shared: Double = (s.paid[.a] ?? 0) + (s.paid[.b] ?? 0) + (s.paid[.joint] ?? 0)
-        if !store.partnerJoined {
-            waitingCard(L).rise(0)
-            setupCard(L).rise(0)
-        }
+        if store.awaitingPartner { waitingCard(L).rise(0) }
+        if !store.partnerJoined { setupCard(L).rise(0) }
         MpHeadCard(icon: "🤝", title: "Us two",
                    sub: store.partnerJoined ? "\(h.nameA) and \(h.nameB)" + syncText : h.nameA + syncText,
                    bigCap: "Shared this month", big: L.money.f(shared),
@@ -567,6 +566,15 @@ struct UsTwoView: View {
 
     @ViewBuilder
     private func inviteDetail(_ L: Ledger) -> some View {
+        if store.joinClosed {
+            JoinClosedCard { store.openJoining() }.rise(0)
+        } else {
+            inviteCode(L)
+        }
+    }
+
+    @ViewBuilder
+    private func inviteCode(_ L: Ledger) -> some View {
         let h = L.household
         let joined: String = store.partnerJoined ? "\(h.nameA), \(h.nameB)" : L.name(store.me)
         MpHeadCard(icon: "🔗", title: "Invite code", sub: "For a new phone or partner",

@@ -131,13 +131,13 @@ export function SettingsPanel({ L }: { L: Ledger }) {
             <span style={css("flex:1;min-width:0;height:52px;box-sizing:border-box;padding:0 16px;border-radius:16px;background:var(--card);font:500 20px/52px 'Geist',sans-serif;letter-spacing:.06em;overflow:hidden;text-overflow:ellipsis;user-select:all")}>{householdId}</span>
             <button type="button" onClick={copy} style={css(outline)}>{copied ? 'Copied' : 'Copy'}</button>
           </div>
-          <div style={css('font-size:13.5px')}>{joined ? L.B + ' has joined. You’re both in.' : 'Waiting for your partner to join with this code.'}</div>
+          <div style={css('font-size:13.5px')}>{joined ? L.B + ' has joined. You’re both in.' : data.household.joinClosed ? 'Joining is off, because someone left. Turn it on in the iPhone app or Tandem, under Settings.' : 'Waiting for your partner to join with this code.'}</div>
         </Section>
 
         <section style={css('display:flex;flex-wrap:wrap;gap:10px;padding-bottom:8px')}>
           <button type="button" onClick={signOut} style={css(outline)}>Sign out</button>
-          <button type="button" onClick={() => { if (confirm('Leave this budget on this Mac? Your data stays with your partner; you can rejoin with the invite code.')) leave() }}
-            style={sx(outline, { borderColor: 'var(--bad)', color: 'var(--bad)' })}>Leave this budget on this Mac</button>
+          <button type="button" onClick={() => { if (confirm(data.household.members.length > 1 ? 'Leave this budget? Your partner keeps it, and you can’t open it again unless they turn joining back on.' : 'Leave this budget? Nothing is deleted, and the invite code opens it again.')) leave() }}
+            style={sx(outline, { borderColor: 'var(--bad)', color: 'var(--bad)' })}>Leave this budget</button>
         </section>
       </div>
     </PanelFrame>

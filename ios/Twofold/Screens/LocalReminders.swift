@@ -142,6 +142,14 @@ enum LocalReminders {
         replanSoon()
     }
 
+    /// Drops every reminder and pending notification (the budget is gone from this phone). The
+    /// switches stay, and the evening nudge comes back the next time the app starts.
+    static func forgetAll() {
+        ReminderBook(migrated: true).save()
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        replanSoon()
+    }
+
     /// Cancels every reminder (and pending notification) whose id starts with `prefix`.
     static func cancel(prefix: String) {
         var book = ReminderBook.load()

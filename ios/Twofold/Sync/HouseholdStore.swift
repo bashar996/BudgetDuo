@@ -129,6 +129,10 @@ final class HouseholdStore {
 
     var me: Who { Who(rawValue: household?.memberWho[uid] ?? "A") ?? .a }
     var partnerJoined: Bool { (household?.members.count ?? 0) > 1 }
+    /// Someone left, so the invite code is off until `openJoining`.
+    var joinClosed: Bool { !partnerJoined && (household?.joinClosed ?? false) }
+    /// The seat is free and the code works: show the invite.
+    var awaitingPartner: Bool { !partnerJoined && !joinClosed }
 
     func ledger(today: Date = Date()) -> Ledger? {
         guard let household else { return nil }
@@ -456,6 +460,11 @@ final class HouseholdStore {
 
     func updateSettings(nameA: String, nameB: String, currency: String) {
         root.updateData(["nameA": nameA, "nameB": nameB, "currency": currency], completion: report)
+    }
+
+    /// Turns the invite code back on after someone left.
+    func openJoining() {
+        root.updateData(["joinClosed": FieldValue.delete()], completion: report)
     }
 
     /// Shared settings the Mac also writes: budgetStyle, rollover, cushion, coachTips,

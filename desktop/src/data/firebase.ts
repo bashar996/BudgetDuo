@@ -6,8 +6,8 @@ import {
   signInWithEmailAndPassword, signOut, type Auth, type User,
 } from 'firebase/auth'
 import {
-  arrayUnion, collection, deleteField, doc, type DocumentData, type Firestore, increment,
-  initializeFirestore, onSnapshot, persistentLocalCache, persistentSingleTabManager, setDoc,
+  arrayUnion, collection, deleteField, doc, getDocFromServer, type DocumentData, type Firestore, increment,
+  initializeFirestore, onSnapshot, persistentLocalCache, persistentSingleTabManager, runTransaction, setDoc,
   Timestamp, updateDoc, writeBatch, FirestoreError,
 } from 'firebase/firestore'
 import type { Backend, Col, Op } from './backend'
@@ -106,17 +106,39 @@ export async function joinHousehold(uid: string, raw: string) {
   const { db } = fb()
   const code = raw.toUpperCase().replace(/[\s-]/g, '')
   if (code.length < 6) throw new Error('That code looks too short.')
-  try {
-    await updateDoc(doc(db, 'households', code), { members: arrayUnion(uid), ['memberWho.' + uid]: 'B' })
-  } catch (e) {
-    const c = (e as FirestoreError).code
-    if (c === 'permission-denied' || c === 'not-found') throw new Error('No budget found for that code, or it already has two people.')
-    throw e
+  const house = doc(db, 'households', code)
+  const denied = (e: unknown) => ['permission-denied', 'not-found'].includes((e as FirestoreError).code)
+  const join = (who: Who) => updateDoc(house, { members: arrayUnion(uid), ['memberWho.' + uid]: who })
+  // Already one of its people (only they can read it): just open it again, as who they were.
+  const members = (await getDocFromServer(house).catch(() => undefined))?.data()?.members as string[] | undefined
+  if (!members?.includes(uid)) {
+    // You're B, or A when the person who started it has left (the same as the iPhone app).
+    try { await join('B') } catch (e) {
+      if (!denied(e)) throw e
+      try { await join('A') } catch (e2) {
+        if (denied(e2)) throw new Error('No budget found for that code, it already has two people, or joining is off.')
+        throw e2
+      }
+    }
   }
   await setDoc(doc(db, 'users', uid), { householdId: code })
 }
 
-export const leaveHousehold = (uid: string) => setDoc(doc(fb().db, 'users', uid), { householdId: '' })
+/** Back to "start or join a budget" when its budget can't be opened. */
+export const forgetHousehold = (uid: string) => setDoc(doc(fb().db, 'users', uid), { householdId: '' })
+
+/** Leaves the budget, as the iPhone app does (Session.stepOut): a partner keeps it and you lose
+ *  access, with joining off until they turn it on; on your own it stays yours. */
+export function leaveHousehold(uid: string, householdId: string) {
+  const { db } = fb()
+  const house = doc(db, 'households', householdId)
+  return runTransaction(db, async (t) => {
+    const members = ((await t.get(house)).data()?.members ?? []) as string[]
+    const others = members.filter((m) => m !== uid && m !== 'closing')
+    if (others.length) t.update(house, { members: others, ['memberWho.' + uid]: deleteField(), joinClosed: true })
+    t.set(doc(db, 'users', uid), { householdId: '' })
+  })
+}
 
 // MARK: Live data
 

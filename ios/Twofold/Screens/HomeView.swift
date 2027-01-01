@@ -170,7 +170,7 @@ struct TodayView: View {
 
     /// Invite (partner not joined) and Start here, at the top until they're done.
     @ViewBuilder private func setupCards(_ L: Ledger) -> some View {
-        if !store.partnerJoined {
+        if store.awaitingPartner {
             TodayInviteCard(name: L.name(other), code: store.householdId).rise(0)
         }
         if !L.setupDone {

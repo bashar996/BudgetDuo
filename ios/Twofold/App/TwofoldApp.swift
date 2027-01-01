@@ -18,6 +18,8 @@ struct TwofoldApp: App {
         // Reminders follow the ledger (no nudge once something is logged today) and plan the
         // next days again when the app comes back. Never asks for permission.
         LocalReminders.install()
+        // After leaving a budget or deleting the account, no reminder names its bills.
+        Session.budgetGone = { LocalReminders.forgetAll() }
     }
 
     var body: some Scene {
@@ -133,7 +135,7 @@ private struct MissingHousehold: View {
                     Text("We couldn’t open your shared budget.").font(.geist(20, .medium)).multilineTextAlignment(.center)
                     if let e = store.error { Text(e).font(.geist(13)).foregroundStyle(Tok.sub).multilineTextAlignment(.center) }
                     GlowButton("Start or join another", kind: .primary, full: true) {
-                        Task { await session.leaveHousehold(uid: store.uid) }
+                        Task { await session.forgetHousehold(uid: store.uid) }
                     }
                     GlowButton("Sign out", full: true) { session.signOut() }
                 }

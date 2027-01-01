@@ -26,6 +26,7 @@ struct SettingsPanel: View {
     @State private var seeded = false
     @State private var copied = false
     @State private var confirmLeave = false
+    @State private var deleting = false
 
     var body: some View {
         if let L = store.ledger() {
@@ -39,13 +40,28 @@ struct SettingsPanel: View {
                 MacPanelFooter(error: error, saveTitle: "Save settings") { save() }
             }
             .onAppear { seed(L) }
-            .confirmationDialog("Leave this budget on this Mac?", isPresented: $confirmLeave) {
-                Button("Leave", role: .destructive) { Task { await session.leaveHousehold(uid: store.uid) } }
+            .confirmationDialog("Leave this budget?", isPresented: $confirmLeave) {
+                Button("Leave", role: .destructive) {
+                    Task { await session.leaveHousehold(uid: store.uid, householdId: store.householdId) }
+                }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Nothing is deleted: your data stays with your partner, and you can join again with the invite code.")
+                Text(leaveNote)
             }
         }
+    }
+
+    /// The other person in the budget, or nil when it's only you.
+    private var partnerInIt: String? {
+        guard store.partnerJoined, let h = store.household else { return nil }
+        return store.me == .b ? h.nameA : h.nameB
+    }
+
+    private var leaveNote: String {
+        if let p = partnerInIt {
+            return "\(p) keeps it, with everything in it. You can’t open it again unless \(p) turns joining back on."
+        }
+        return "Nothing is deleted. It stays yours, and the code \(store.householdId) opens it again."
     }
 
     // MARK: Sections
@@ -178,7 +194,16 @@ struct SettingsPanel: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    @ViewBuilder
     private func invite(_ L: Ledger) -> some View {
+        if store.joinClosed {
+            JoinClosedCard { store.openJoining() }
+        } else {
+            inviteCode(L)
+        }
+    }
+
+    private func inviteCode(_ L: Ledger) -> some View {
         section("Invite code", note: "Your partner enters this code to join the same budget.") {
             HStack(spacing: 10) {
                 Text(store.householdId).font(.geist(20, .medium)).tracking(em: 0.06, size: 20)
@@ -201,10 +226,23 @@ struct SettingsPanel: View {
     }
 
     private var account: some View {
-        section("This Mac") {
+        section("Your account") {
             HStack(spacing: 10) {
                 GlowButton("Sign out", compact: true) { session.signOut() }
-                GlowButton("Leave this budget on this Mac", kind: .danger, compact: true) { confirmLeave = true }
+                GlowButton("Leave this budget", kind: .danger, compact: true) { confirmLeave = true }
+                    .disabled(session.busy)
+            }
+            Link("Privacy: what Twofold keeps, and who can see it", destination: AppLinks.privacy)
+                .font(.geist(13, .medium)).foregroundStyle(Tok.cap)
+            if deleting {
+                DeleteAccountForm(note: DeleteAccountForm.note(partner: partnerInIt))
+            } else {
+                if let e = session.error {
+                    Text(e).font(.geist(13, .medium)).foregroundStyle(Tok.hot).fixedSize(horizontal: false, vertical: true)
+                }
+                Button("Delete my account") { deleting = true }
+                    .buttonStyle(.plain).font(.geist(13, .medium)).foregroundStyle(Tok.sub)
+                    .frame(minHeight: 32)
             }
         }
     }
