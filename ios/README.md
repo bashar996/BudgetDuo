@@ -76,7 +76,7 @@ count it twice.
    (e.g. `europe-west` or `me-central1`).
 4. Still in Firestore, open **Rules**, replace everything with the contents of
    [`firestore.rules`](../firestore.rules) (at the top of the repository) and **Publish**.
-5. **Project settings → Your apps → iOS (+)**. Bundle ID: `app.tandem.budget` (or your own;
+5. **Project settings → Your apps → iOS (+)**. Bundle ID: `com.contnue.twofold` (or your own;
    change `PRODUCT_BUNDLE_IDENTIFIER` in `project.yml` to match). Download
    **GoogleService-Info.plist** and put it at `ios/Twofold/Resources/GoogleService-Info.plist`.
    It's git-ignored.
@@ -128,7 +128,7 @@ To run it: pick an iPad (or an iPad simulator) as the run destination in Xcode.
 ## Widgets and links
 
 The **TwofoldWidgets** extension (`TwofoldWidgets/`, boards Wid25Home and Wid25Lock) has no
-Firebase: the app writes a small JSON snapshot into the App Group `group.app.tandem.budget`
+Firebase: the app writes a small JSON snapshot into the App Group `group.com.contnue.twofold`
 (`Model/WidgetSnapshot.swift`, worked out by `Model/WidgetNumbers.swift`, written by
 `App/WidgetBridge.swift` after every change) and the widgets read it.
 
@@ -151,8 +151,9 @@ the partner's entries appear after Twofold opens. They follow the phone's Dark /
 Tinted and Clear Home Screens.
 
 Signing: give the **TwofoldWidgets** target the same Team as Twofold, and make sure both
-have the App Groups capability with `group.app.tandem.budget` (the entitlements files already
-list it; with automatic signing Xcode registers the group).
+have the App Groups capability with `group.com.contnue.twofold` (the entitlements files already
+list it). Building from the command line may not register the group with Apple: check that it's
+ticked on both IDs under Certificates, Identifiers & Profiles first.
 
 Links (`App/DeepLinks.swift`): `twofold://log` opens Log spending (`twofold://log?cat=<id>` with
 that jar picked; an id the budget doesn't have is ignored), `twofold://today` (also
@@ -172,7 +173,8 @@ Paper / Match my Mac looks.
 1. `cd ios && xcodegen`, open `Twofold.xcodeproj`, pick the **Tandem** scheme and "My Mac".
 2. Signing & Capabilities → choose your Team (Firebase Auth keeps the sign-in in the keychain,
    which needs a team).
-3. It uses the same `Twofold/Resources/GoogleService-Info.plist` as the phone (same bundle ID).
+3. It uses the same `Twofold/Resources/GoogleService-Info.plist` as the phone. Tandem's bundle ID is
+   still `app.tandem.budget`, so Firebase logs one line saying the IDs differ; sign-in and sync work.
 4. Run. Sign in with the same account as on your phone.
 
 The Electron app in `desktop/` still works against the same data and stays until the native
@@ -317,8 +319,10 @@ for everything ticked) → **Import n entries**, with Undo for 8 s. Activity the
 - Round-ups only show their "Move" card once switched on under Savings → Ways you save (the
   `roundUps` setting the Mac uses).
 - The pot sheet keeps a "Round-ups go to this pot" switch, which isn't in the design.
-- The bundle ID stays `app.tandem.budget` because that's what is registered in Firebase;
-  nobody sees it.
+- Twofold's bundle ID was `app.tandem.budget` until January 2027. It's `com.contnue.twofold` now, so
+  iOS treats it as another app: it sits beside the old one, and the budget comes back when you sign
+  in. Widgets, the Apple Pay and bank text automations, and reminder settings are set up again.
+  Tandem keeps the old ID, so it stays signed in.
 
 ## Other apps
 
