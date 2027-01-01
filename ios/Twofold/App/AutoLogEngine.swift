@@ -119,7 +119,7 @@ final class AutoInbox {
 /// What the two Shortcuts actions do, and what the app does with the queue when it opens.
 @MainActor
 enum AutoLogEngine {
-    static let appGroup = "group.app.tandem.budget"
+    static let appGroup = "group.com.contnue.twofold"
     static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
     private static let uidKey = "auto.uid"
     private static let householdKey = "auto.householdId"

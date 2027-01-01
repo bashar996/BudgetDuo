@@ -12,7 +12,7 @@ import Foundation
 /// asks for Twofold to be opened.
 struct WidgetSnapshot: Codable, Equatable {
     /// The App Group both the app and the widget extension are in (see the entitlements).
-    static let appGroup = "group.app.tandem.budget"
+    static let appGroup = "group.com.contnue.twofold"
     static let fileName = "widget-snapshot.json"
     static let currentVersion = 1
 
