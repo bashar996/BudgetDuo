@@ -564,31 +564,30 @@ private struct MacPlanChartCard: View {
 /// The balance as steps: from today's cash, each day slopes by the everyday spending, then drops (or
 /// jumps) by that day's payments. Closed, it is the faded area under the line.
 private struct MacPlanSteps: Shape {
-    var series: [Double]
-    var cash: Double
-    var daily: Double
-    var x: (Int) -> CGFloat
-    var y: (Double) -> CGFloat
-    var base: CGFloat
-    var closed: Bool
+    /// Worked out when it's made, so the shape keeps no closures (shapes draw off the main actor).
+    private let steps: Path
 
-    func path(in rect: CGRect) -> Path {
+    init(series: [Double], cash: Double, daily: Double, x: (Int) -> CGFloat, y: (Double) -> CGFloat,
+         base: CGFloat, closed: Bool) {
         var p = Path()
-        guard !series.isEmpty else { return p }
-        p.move(to: CGPoint(x: x(0), y: y(cash)))
-        p.addLine(to: CGPoint(x: x(0), y: y(series[0])))
-        for k in 1..<series.count {
-            let before: Double = series[k - 1] - daily
-            p.addLine(to: CGPoint(x: x(k), y: y(before)))
-            p.addLine(to: CGPoint(x: x(k), y: y(series[k])))
+        if !series.isEmpty {
+            p.move(to: CGPoint(x: x(0), y: y(cash)))
+            p.addLine(to: CGPoint(x: x(0), y: y(series[0])))
+            for k in 1..<series.count {
+                let before: Double = series[k - 1] - daily
+                p.addLine(to: CGPoint(x: x(k), y: y(before)))
+                p.addLine(to: CGPoint(x: x(k), y: y(series[k])))
+            }
+            if closed {
+                p.addLine(to: CGPoint(x: x(series.count - 1), y: base))
+                p.addLine(to: CGPoint(x: x(0), y: base))
+                p.closeSubpath()
+            }
         }
-        if closed {
-            p.addLine(to: CGPoint(x: x(series.count - 1), y: base))
-            p.addLine(to: CGPoint(x: x(0), y: base))
-            p.closeSubpath()
-        }
-        return p
+        steps = p
     }
+
+    func path(in rect: CGRect) -> Path { steps }
 }
 
 /// A level across the chart (the cushion).

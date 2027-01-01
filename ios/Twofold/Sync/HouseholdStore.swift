@@ -158,7 +158,7 @@ final class HouseholdStore {
         do { try body() } catch { self.error = error.localizedDescription }
     }
 
-    nonisolated private func report(_ err: Error?) {
+    @Sendable nonisolated private func report(_ err: Error?) {
         if let err { Task { @MainActor in self.error = err.localizedDescription; self.syncFailed = true } }
     }
 

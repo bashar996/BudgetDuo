@@ -158,10 +158,9 @@ enum LocalReminders {
             for id in gone { book.wants[id] = nil }
             book.save()
         }
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { reqs in
+        UNUserNotificationCenter.current().getPendingNotificationRequests { reqs in
             let ids = reqs.map(\.identifier).filter { $0.hasPrefix(prefix) }
-            center.removePendingNotificationRequests(withIdentifiers: ids)
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
         }
         replanSoon()
     }

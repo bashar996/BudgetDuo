@@ -260,8 +260,9 @@ extension View {
     }
 }
 
-/// Lets the swipe-back gesture work although the navigation bar is hidden.
-extension UINavigationController: UIGestureRecognizerDelegate {
+/// Lets the swipe-back gesture work although the navigation bar is hidden. The module names tell
+/// Xcode that conforming UIKit's own type is meant.
+extension UIKit.UINavigationController: UIKit.UIGestureRecognizerDelegate {
     override open func viewDidLoad() {
         super.viewDidLoad()
         interactivePopGestureRecognizer?.delegate = self
