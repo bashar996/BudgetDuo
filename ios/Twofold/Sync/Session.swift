@@ -44,16 +44,32 @@ final class Session {
     private func userChanged(_ user: User?) {
         userListener?.remove()
         guard let user else { phase = .signedOut; return }
-        let uid = user.uid
-        userListener = db.collection("users").document(uid).addSnapshotListener { [weak self] snap, err in
+        watchPerson(uid: user.uid)
+    }
+
+    /// Follows which budget this person is in. `left` is a budget they've just left: this phone's
+    /// own copy can still name it until the server answers, and that mustn't open it again.
+    private func watchPerson(uid: String, left: String? = nil) {
+        userListener?.remove()
+        userListener = db.collection("users").document(uid).addSnapshotListener(includeMetadataChanges: true) { [weak self] snap, err in
             guard let self else { return }
+            // A budget that's only on this phone so far can't be opened: the rules check the server's
+            // copy, so everything in it would be refused. Wait for the save to land.
+            if snap?.metadata.hasPendingWrites == true { return }
+            let fromServer: Bool = snap.map { !$0.metadata.isFromCache } ?? false
             if let hid = snap?.data()?["householdId"] as? String, !hid.isEmpty {
-                self.phase = .ready(uid: uid, householdId: hid)
-            } else if err != nil || (snap.map { !$0.metadata.isFromCache } ?? false) {
+                if hid == left, !fromServer { return }
+                self.move(to: .ready(uid: uid, householdId: hid))
+            } else if err != nil || fromServer {
                 // Only trust "no household" once the server has answered.
-                self.phase = .needsHousehold(uid: uid)
+                self.move(to: .needsHousehold(uid: uid))
             }
         }
+    }
+
+    /// Sets the phase only when it changes, so the screens aren't rebuilt for nothing.
+    private func move(to next: Phase) {
+        if phase != next { phase = next }
     }
 
     // MARK: Account
@@ -139,6 +155,9 @@ final class Session {
         await run {
             _ = try await Session.stepOut(self.db, uid: uid, householdId: householdId, deleting: false)
             Session.budgetGone?()
+            // Moves on by itself: the listener from before doesn't always hear about the change.
+            self.phase = .needsHousehold(uid: uid)
+            self.watchPerson(uid: uid, left: householdId)
         }
     }
 
