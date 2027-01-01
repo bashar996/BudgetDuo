@@ -1,4 +1,5 @@
 import Foundation
+import os
 import WidgetKit
 
 /// Keeps the Home and Lock Screen widgets (TwofoldWidgets) up to date: after the household's
@@ -12,6 +13,8 @@ enum WidgetBridge {
     private static let weekModeKey = "twofold.budget.weekMode"
     private static var pending: Task<Void, Never>?
     private static var last: WidgetSnapshot?
+    /// Only says that a write failed and why, never what was in it.
+    private static let logger = Logger(subsystem: "app.tandem.budget", category: "widgets")
 
     /// Call once at launch.
     static func install() {
@@ -42,6 +45,9 @@ enum WidgetBridge {
         do {
             try snap.write()
         } catch {
+            // Most likely the App Group isn't in the signing, so the widgets stay on "Open Twofold".
+            let e = error as NSError
+            logger.error("The widgets' file wasn't written: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
             return
         }
         last = snap

@@ -11,6 +11,7 @@ struct TwofoldEntry: TimelineEntry {
     /// Today's numbers, or nil when there's no snapshot or its week is over.
     var today: WidgetDay? { snapshot?.numbers(at: date) }
     var bill: WidgetSnapshot.NextBill? { snapshot?.nextBill(at: date) }
+    var quickLog: QuickLogDay { snapshot?.quickLog(at: date) ?? .openApp }
     var currency: String { snapshot?.currency ?? "AED" }
 }
 

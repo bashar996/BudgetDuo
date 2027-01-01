@@ -19,7 +19,8 @@ enum WidgetNumbers {
         let jar = pool(L, weekMode: weekMode)
         return WidgetSnapshot(day: L.todayIso, savedAt: savedAt, currency: L.household.currency, weekly: jar.weekly,
                               spanFrom: jar.from, spanTo: jar.to, spanLimit: jar.limit,
-                              leftAtDayStart: jar.leftAtDayStart, spentToday: jar.spentToday, bill: nextBill(L))
+                              leftAtDayStart: jar.leftAtDayStart, spentToday: jar.spentToday, bill: nextBill(L),
+                              quick: quickJars(L), monthTo: L.period.to)
     }
 
     // MARK: Safe to spend
@@ -55,6 +56,31 @@ enum WidgetNumbers {
         let spentNow: Double = SafeToday.spent(L, ids: ids, on: today)
         return Pool(weekly: false, from: L.period.from, to: L.period.to, limit: SpendingJars.total(L),
                     leftAtDayStart: SpendingJars.left(L) + spentNow, spentToday: spentNow)
+    }
+
+    // MARK: Quick log
+
+    /// Quick log's jars (WidNewLog): the spending jars with a limit, without Subscriptions. The
+    /// four used most in the last 60 days by either of you (the number of entries, today
+    /// included), on a tie the one Budget lists first. They're then shown in Budget's order, so
+    /// they don't move about from day to day.
+    static func quickJars(_ L: Ledger, count: Int = 4) -> [QuickJar] {
+        let today: String = L.todayIso
+        let from: String = Period.addDays(today, -59)
+        var used: [String: Int] = [:]
+        for t in L.tx where t.type == .expense && t.date >= from && t.date <= today {
+            used[t.cat, default: 0] += 1
+        }
+        let jars: [BudgetRow] = SpendingJars.rows(L).filter { $0.limit > 0 && $0.id != subsCat }
+        let ranked: [Int] = jars.indices.sorted { (a: Int, b: Int) -> Bool in
+            let x: Int = used[jars[a].id] ?? 0
+            let y: Int = used[jars[b].id] ?? 0
+            return x == y ? a < b : x > y
+        }
+        return ranked.prefix(count).sorted().map { (i: Int) -> QuickJar in
+            let r: BudgetRow = jars[i]
+            return QuickJar(id: r.id, name: r.name, emoji: Catalog.emoji(r.id), left: r.left, available: r.avail)
+        }
     }
 
     // MARK: Next bill

@@ -13,6 +13,10 @@ struct TwofoldApp: App {
         // Reminders show while the app is open and open their link when tapped; set before
         // launch finishes, so a tap that launches the app arrives too.
         NotificationLinks.install()
+        // The Log spending control runs its intent here, in the app.
+        if #available(iOS 18.0, *) {
+            OpenLogSpendingIntent.open = { (url: URL) in DeepLinks.shared.receive(url) }
+        }
         // The Home and Lock Screen widgets follow the ledger.
         WidgetBridge.install()
         // Reminders follow the ledger (no nudge once something is logged today) and plan the

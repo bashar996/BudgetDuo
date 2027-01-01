@@ -6,16 +6,22 @@ import Foundation
 /// Wid25Lock's "Swap the torch for Log spending").
 ///
 /// Compiled into both the app and the widget extension (project.yml), so the system runs it in
-/// the app, which it opens first.
+/// the app, which it opens first. It hands the link to the app itself: returned as an
+/// `OpenURLIntent` it only opened the app, since that takes universal links only.
 @available(iOS 18.0, *)
 struct OpenLogSpendingIntent: AppIntent {
     static let title: LocalizedStringResource = "Log spending"
     static let openAppWhenRun: Bool = true
 
+    /// What the app does with the link. `DeepLinks` isn't in the extension, so the app sets this
+    /// at launch (`TwofoldApp.init`); in the extension it stays nil.
+    @MainActor static var open: ((URL) -> Void)?
+
     init() {}
 
-    func perform() async throws -> some IntentResult & OpensIntent {
-        let url = URL(string: "twofold://log") ?? URL(fileURLWithPath: "/")
-        return .result(opensIntent: OpenURLIntent(url))
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        if let url = URL(string: "twofold://log") { OpenLogSpendingIntent.open?(url) }
+        return .result()
     }
 }

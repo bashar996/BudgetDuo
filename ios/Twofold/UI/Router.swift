@@ -336,6 +336,9 @@ final class Router {
     var railReserve: CGFloat = 0
     static let isPad = UIDevice.current.userInterfaceIdiom == .pad
     var entry: EntryDraft?
+    /// Quick log: a jar tapped on the widget while the keypad was already open (AddEntryView
+    /// takes it).
+    var jarAsked: String?
     var form: FormSheet?
     /// The entry just deleted, while its Undo toast shows.
     var undo: Tx?

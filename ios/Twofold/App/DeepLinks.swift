@@ -4,7 +4,8 @@ import UserNotifications
 
 /// A twofold:// link: from a widget, the Log spending control, a reminder or anywhere else.
 ///
-/// - twofold://log opens Log spending (the keypad); twofold://log?amount=18&name=coffee opens it
+/// - twofold://log opens Log spending (the keypad); twofold://log?cat=groceries with that jar
+///   picked (Quick log; an id this budget doesn't have is ignored); twofold://log?amount=18&name=coffee opens it
 ///   filled in (fix 26: the evening nudge's Type It, when what was typed can't be saved there)
 /// - twofold://today, budget, plan, savings, more open that tab (at its first page)
 /// - twofold://bills, subs, debts, activity, accounts, reports, us, settings open that page
@@ -16,6 +17,8 @@ import UserNotifications
 /// Anything else just opens the app.
 enum TwofoldLink: Equatable {
     case log
+    /// Log spending with a jar picked (its category id, not checked yet).
+    case logJar(String)
     /// Log spending with the amount and the place filled in.
     case logTyped(amount: Double, name: String)
     case tab(AppTab)
@@ -50,6 +53,8 @@ enum TwofoldLink: Equatable {
             let place: String = (items.first { $0.name == "name" }?.value ?? "").trimmingCharacters(in: .whitespaces)
             if let a = amount, a >= 0.005 {
                 self = .logTyped(amount: a, name: String(place.prefix(48)))
+            } else if let cat = QuickLogLink.category(url) {
+                self = .logJar(cat)
             } else {
                 self = .log
             }
@@ -128,6 +133,29 @@ final class DeepLinks {
                 }
             } else {
                 ShellActions.logSpending(store, router)
+            }
+        case .logJar(let id):
+            // As .log, with the jar picked. The keypad is already open (left there last time): it
+            // takes the jar itself if nothing has been typed yet.
+            if router.entry != nil {
+                router.jarAsked = id
+                return
+            }
+            let pick: @MainActor () -> Void = {
+                guard router.entry == nil, router.form == nil, let L = store.ledger() else { return }
+                let known: String? = QuickLogLink.pick(id, from: L.rows.map(\.id))
+                router.add(store, L) { (d: inout EntryDraft) in
+                    if let known { d.cat = known }
+                }
+            }
+            if router.form != nil {
+                router.form = nil
+                Task {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    pick()
+                }
+            } else {
+                pick()
             }
         case .logTyped(let amount, let name):
             // As .log, filled in; the place brings back its jar if it's known (Log spending).

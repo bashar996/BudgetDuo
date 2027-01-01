@@ -135,8 +135,13 @@ Firebase: the app writes a small JSON snapshot into the App Group `group.app.tan
 - **Safe today** (Home Screen small and medium, Lock Screen rectangular): safe to spend today
   (what the weekly jar held this morning ÷ the days left in its week, minus today's spending)
   and the week's seven jars; the medium one adds the next bill (opens Bills) and **Log**.
-- **Log spending** (Home Screen small, Lock Screen circular): the plus in a ring of today's
-  money left; opens the keypad.
+- **Quick log** (Home Screen small and medium, board WidNewLog; it took over Log spending, so a
+  widget already on a Home Screen becomes this one): four jars, the liquid is what's left. A tap
+  opens the keypad with that jar picked; the medium one adds the amounts and a plus for any other
+  jar. The four are the ones you both logged to most in the last 60 days, in Budget's order; a
+  dashed place opens Budget.
+- **Log spending** (Lock Screen circular, the same widget): the plus in a ring of today's money
+  left; opens the keypad.
 - **Next bill** (Lock Screen inline, above the clock): "3,758 Tue", "Bill Tue" while locked.
 - **Log spending control** (iOS 18): Control Centre, the Lock Screen's bottom buttons, the
   Action button.
@@ -149,7 +154,8 @@ Signing: give the **TwofoldWidgets** target the same Team as Twofold, and make s
 have the App Groups capability with `group.app.tandem.budget` (the entitlements files already
 list it; with automatic signing Xcode registers the group).
 
-Links (`App/DeepLinks.swift`): `twofold://log` opens Log spending, `twofold://today` (also
+Links (`App/DeepLinks.swift`): `twofold://log` opens Log spending (`twofold://log?cat=<id>` with
+that jar picked; an id the budget doesn't have is ignored), `twofold://today` (also
 `budget`, `plan`, `savings`, `more`) opens a tab, and `twofold://bills`, `subs`, `debts`,
 `activity`, `accounts`, `reports`, `us`, `settings`, `pots`, `worth` open those pages. A link
 that arrives while signed out or loading waits until the household is in. Reminders
