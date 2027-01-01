@@ -102,6 +102,7 @@ struct WPalette {
 enum WLink {
     static let log = URL(string: "twofold://log") ?? URL(fileURLWithPath: "/")
     static let today = URL(string: "twofold://today") ?? URL(fileURLWithPath: "/")
+    static let budget = URL(string: "twofold://budget") ?? URL(fileURLWithPath: "/")
     static let bills = URL(string: "twofold://bills") ?? URL(fileURLWithPath: "/")
 }
 

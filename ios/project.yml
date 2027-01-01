@@ -78,8 +78,8 @@ targets:
           - group.app.tandem.budget
 
   # The widget extension (Wid25Home, Wid25Lock): Safe today (small, medium, Lock Screen
-  # rectangular), Log spending (small, Lock Screen circular), Next bill (Lock Screen inline) and,
-  # on iOS 18, the Log spending control. No Firebase: it only reads the snapshot the app writes
+  # rectangular), Quick log (small, medium, and the plus on the Lock Screen), Next bill (Lock Screen
+  # inline) and, on iOS 18, the Log spending control. No Firebase: it only reads the snapshot the app writes
   # into the App Group (Twofold/Model/WidgetSnapshot.swift).
   TwofoldWidgets:
     type: app-extension

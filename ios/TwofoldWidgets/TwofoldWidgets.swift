@@ -2,7 +2,7 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-// Twofold's widget extension (Wid25Home, Wid25Lock). No Firebase: the widgets only read the
+// Twofold's widget extension (Wid25Home, Wid25Lock, WidNewLog). No Firebase: the widgets only read the
 // snapshot the app writes into the App Group (`WidgetSnapshot`, Twofold/Model).
 //
 // The Log spending control is iOS 18 only, so there are two bundles and the entry point picks

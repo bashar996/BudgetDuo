@@ -103,6 +103,7 @@ struct AddEntryView: View {
         .sensoryFeedback(.success, trigger: saves)
         .onAppear { prepare() }
         .onChange(of: d.name) { _, _ in refill() }
+        .onChange(of: router.jarAsked) { _, id in if id != nil { takeAskedJar() } }
         // A new place's jar grid opens once its name is typed (Fix28LogNew).
         .onChange(of: naming) { _, now in if !now { openJarIfNew() } }
         .animation(Motion.pick(reduce, Motion.quick), value: sw)
@@ -636,6 +637,16 @@ struct AddEntryView: View {
         d.picks.insert(.jar)
         d.error = ""
         sw = nil
+    }
+
+    /// A jar tapped on Quick log while the keypad was already open: picked, unless something has
+    /// been typed or an entry is being edited.
+    private func takeAskedJar() {
+        let id: String? = router.jarAsked
+        router.jarAsked = nil
+        guard d.txId.isEmpty, d.type == .expense, d.pot == nil, d.amt.isEmpty, d.name.isEmpty else { return }
+        guard let L = store.ledger(), let known = QuickLogLink.pick(id, from: L.rows.map(\.id)) else { return }
+        pickJar(known)
     }
 
     private func pickWho(_ w: Who) {

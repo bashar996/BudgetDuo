@@ -36,6 +36,11 @@ struct WidgetSnapshot: Codable, Equatable {
     var spentToday: Double
     /// The next bill or debt payment still to pay (nil: nothing due).
     var bill: NextBill?
+    /// Quick log: up to four jars, in Budget's order (empty: no limits set yet; nil: written by a
+    /// version of the app that didn't have them).
+    var quick: [QuickJar]?
+    /// The budget month's last day ("yyyy-MM-dd"): after it, `quick` is out of date.
+    var monthTo: String?
 
     struct NextBill: Codable, Equatable {
         var name: String
@@ -43,6 +48,74 @@ struct WidgetSnapshot: Codable, Equatable {
         var amount: Double
         /// "yyyy-MM-dd"
         var due: String
+    }
+}
+
+/// One jar on Quick log (WidNewLog): a category with a limit, and what's left in it this month.
+struct QuickJar: Codable, Equatable, Identifiable {
+    /// The category's id.
+    var id: String
+    var name: String
+    var emoji: String
+    /// Below zero when it went over.
+    var left: Double
+    /// What it could spend this month: the limit plus anything rolled over.
+    var available: Double
+
+    enum State: Equatable {
+        case fine
+        /// Under 20% left.
+        case low
+        /// Nothing left, or over.
+        case empty
+    }
+
+    /// How full it is (0…1).
+    var level: Double { available > 0 ? WidgetSnapshot.clamp(left / available) : 0 }
+
+    var state: State {
+        // As it's shown: 0.40 left reads "0".
+        if left < 0.5 { return .empty }
+        return level < 0.2 ? .low : .fine
+    }
+}
+
+/// What Quick log shows on a day.
+enum QuickLogDay: Equatable {
+    /// Signed out, or nothing written for it yet.
+    case openApp
+    /// The budget month is over and the app hasn't been opened since.
+    case newMonth
+    case noLimits
+    /// One to four jars.
+    case jars([QuickJar])
+}
+
+/// twofold://log?cat=<category id>: the keypad with that jar picked. The widget writes it and
+/// the app reads it, so both sides are here.
+enum QuickLogLink {
+    static let item = "cat"
+
+    static func url(_ cat: String) -> URL? {
+        var c = URLComponents()
+        c.scheme = "twofold"
+        c.host = "log"
+        c.queryItems = [URLQueryItem(name: item, value: cat)]
+        return c.url
+    }
+
+    /// The category a link names, if it names one.
+    static func category(_ url: URL) -> String? {
+        let items: [URLQueryItem] = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let id: String = (items.first { $0.name == item }?.value ?? "").trimmingCharacters(in: .whitespaces)
+        return id.isEmpty ? nil : id
+    }
+
+    /// The category to pick: nil for one this budget doesn't have (an old widget, a removed
+    /// category), so the keypad opens with no jar picked.
+    static func pick(_ id: String?, from known: [String]) -> String? {
+        guard let id, known.contains(id) else { return nil }
+        return id
     }
 }
 
@@ -125,6 +198,13 @@ extension WidgetSnapshot {
         guard let b = bill else { return nil }
         let now = WidgetSnapshot.iso(date)
         return b.due >= now ? b : nil
+    }
+
+    /// Quick log on the day `date` falls on.
+    func quickLog(at date: Date) -> QuickLogDay {
+        guard let jars = quick, let end = monthTo else { return .openApp }
+        if WidgetSnapshot.iso(date) > end { return .newMonth }
+        return jars.isEmpty ? .noLimits : .jars(Array(jars.prefix(4)))
     }
 
     // MARK: Shared file
@@ -219,14 +299,23 @@ extension WidgetSnapshot {
         return f.string(from: d)
     }
 
-    /// A made-up day for the widget gallery and placeholders (the board's numbers): 60 safe
-    /// today out of a 250 share, a payment of 3,758 in three days.
+    /// A made-up day for the widget gallery and placeholders (the boards' numbers): 60 safe
+    /// today out of a 250 share, a payment of 3,758 in three days, and Quick log's four jars.
     static func sample(_ now: Date = Date()) -> WidgetSnapshot {
         let today = iso(now)
         let end = iso(calendar.date(byAdding: .day, value: 1, to: now) ?? now)
         let due = iso(calendar.date(byAdding: .day, value: 3, to: now) ?? now)
         return WidgetSnapshot(day: today, savedAt: now, currency: "AED", weekly: true, spanFrom: today, spanTo: end,
                               spanLimit: 1180, leftAtDayStart: 500, spentToday: 190,
-                              bill: NextBill(name: "Debt payments", emoji: "💳", amount: 3758, due: due))
+                              bill: NextBill(name: "Debt payments", emoji: "💳", amount: 3758, due: due),
+                              quick: sampleJars, monthTo: end)
     }
+
+    /// WidNewLog's jars.
+    static let sampleJars: [QuickJar] = [
+        QuickJar(id: "groceries", name: "Groceries", emoji: "🛒", left: 140, available: 225),
+        QuickJar(id: "dining", name: "Dining out", emoji: "🍽️", left: 85, available: 250),
+        QuickJar(id: "transport", name: "Transport", emoji: "🚕", left: 120, available: 150),
+        QuickJar(id: "kids", name: "Kids & family", emoji: "🧸", left: 60, available: 125),
+    ]
 }
