@@ -27,12 +27,12 @@ struct ExtraToDebtPage: View {
 }
 
 /// Extra to debt's content (Fix28Extra): "Extra each month", − the amount (58pt) +, in steps of
-/// 250; the race: a track from now to the normal end (🏁), filled to the faster end with the bolt
-/// on it and the years under it, so each + or − moves the bolt (`ExtraRace`); "⚡ Faster" and
+/// 250, or tap the amount and type it; the race: a track from now to the normal end (🏁), filled
+/// to the faster end with the bolt on it and the years under it, so each + or − moves the bolt (`ExtraRace`); "⚡ Faster" and
 /// "🏁 Normal end" under it, from the same plans as Debts; then months sooner, less interest and
 /// what's left in the bill buffer; "See the payoff timeline". Every number comes from the saved
-/// extra, so a step saves it (`store.setExtra`) and they all follow. VoiceOver: the stepper is one
-/// adjustable element (swipe up or down for 250 more or less); each date, each tile and the race
+/// extra, so a step saves it (`store.setExtra`) and they all follow. VoiceOver: the amount
+/// opens to type, and swipes up or down for 250 more or less; each date, each tile and the race
 /// have their own labels. Reduce Motion: the bolt and the numbers jump instead of gliding.
 @MainActor
 struct ExtraToDebtCard: View {
@@ -42,6 +42,7 @@ struct ExtraToDebtCard: View {
     @Environment(HouseholdStore.self) private var store
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @State private var typed = AmountEntry()
 
     static let step: Double = 250
 
@@ -100,41 +101,30 @@ struct ExtraToDebtCard: View {
     }
 
     /// − 500 +: 56pt round glass buttons, the amount 58pt semibold (−0.05em; the board's slot is
-    /// 170, 120 here so it fits a folded phone, shrinking to fit), 18 apart. VoiceOver: one
-    /// adjustable element, "Extra to debt each month, AED 500", up for 250 more, down for less.
+    /// 170, 120 here so it fits a folded phone, shrinking to fit) in its field, 14 apart.
+    /// VoiceOver: "Extra to debt each month, AED 500", up for 250 more, down for less.
     private func stepper(_ extra: Double, _ m: Money) -> some View {
         let step: Double = ExtraToDebtCard.step
-        return HStack(spacing: 18) {
+        return HStack(spacing: 14) {
             RoundButton(icon: "minus", label: "\(m.num(step)) less", size: 56) { less(extra) }
-            Text(m.num(extra)).font(.geist(58, .semibold)).tracking(em: -0.05, size: 58)
-                .foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.5)
-                .contentTransition(.numericText())
-                .animation(Motion.pick(reduce, Motion.quick), value: extra)
-                .frame(minWidth: 120)
+            TypeAmount(value: extra, shown: m.num(extra), label: "Extra to debt each month", spoken: m.f(extra),
+                       entry: typed, size: 58, em: -0.05, minWidth: 120, height: 76,
+                       by: m.num(step), less: { less(extra) }, more: { more(extra) },
+                       set: { store.setExtra($0) })
             RoundButton(icon: "plus", label: "\(m.num(step)) more", size: 56) { more(extra) }
         }
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Extra to debt each month")
-        .accessibilityValue(m.f(extra))
-        .accessibilityHint("Changes by \(m.num(step)). The debt-free dates and the buffer follow.")
-        .accessibilityAdjustableAction { dir in
-            switch dir {
-            case .increment: more(extra)
-            case .decrement: less(extra)
-            @unknown default: break
-            }
-        }
+        .accessibilityElement(children: .contain)
     }
 
     private func more(_ extra: Double) {
-        store.setExtra(extra + ExtraToDebtCard.step)
+        store.setExtra(typed.take(extra) + ExtraToDebtCard.step)
     }
 
     private func less(_ extra: Double) {
-        guard extra > 0 else { return }
-        store.setExtra(max(0, extra - ExtraToDebtCard.step))
+        let now: Double = typed.take(extra)
+        guard now > 0 || extra > 0 else { return }
+        store.setExtra(max(0, now - ExtraToDebtCard.step))
     }
 
     /// A date (".ds"): its label (13, grey) over the month (22/600, 4 under); read out as `aria`.

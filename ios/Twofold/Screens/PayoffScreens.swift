@@ -211,6 +211,8 @@ struct PayoffTimelineView: View {
     @State private var playTask: Task<Void, Never>?
     /// The open Duo has played the plan once since the page opened.
     @State private var played = false
+    /// The extra being tried, while it's typed.
+    @State private var typed = AmountEntry()
 
     private var wide: Bool { router.isWide && !halfPane }
 
@@ -422,26 +424,28 @@ struct PayoffTimelineView: View {
         .background { GlassCardBackground(radius: 34) }
     }
 
-    /// "What if we add, each month": the amount (22pt semibold), "Use this plan" while it
-    /// differs from the saved plan, else "✓ Our plan now"; the slider with − and +; the ticks.
+    /// "What if we add, each month": the amount (22pt semibold, tap it to type it: 0 to 2,000,
+    /// as the slider), "Use this plan" while it differs from the saved plan, else "✓ Our plan now"; the slider with − and +; the ticks.
     private func extraCard(_ tl: PayoffTimeline, _ L: Ledger) -> some View {
         let v = draft(L)
-        let changed: Bool = router.payoffDraft != nil
+        // The amount being typed counts too, so − + and Use this plan go by it.
+        let at: Double = typed.now(v)
+        let changed: Bool = router.payoffDraft != nil || abs(at - v) >= 0.5
         let text: String = v > 0.5 ? "+ " + L.money.f(v) : "Nothing extra"
         let spoken: String = L.money.f(v) + " extra a month, debt-free by " + PayoffLook.when(tl.faster.months, L)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("What if we add, each month").font(.geist(13)).foregroundStyle(Tok.sub2)
-                    Text(text).font(.geist(22, .semibold)).tracking(em: -0.02, size: 22).foregroundStyle(Tok.text)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .contentTransition(.numericText())
+                    TypeAmount(value: v, shown: text, label: "What if we add, each month", entry: typed,
+                               rule: TypedAmount(most: 2000), size: 22, em: -0.02, minWidth: 110,
+                               by: "250", less: { setDraft(v - 250, L) }, more: { setDraft(v + 250, L) },
+                               set: { setDraft($0, L) })
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
                 if changed {
                     GlowButton("Use this plan", kind: .primary, height: 44, fontSize: 14, hPad: 18) {
-                        store.setExtra(v)
+                        store.setExtra(typed.take(v))
                         withAnimation(Motion.pick(reduce, Motion.quick)) { router.payoffDraft = nil }
                     }
                     .accessibilityHint("Saves this extra as our plan. Debt payments in Budget changes too")
@@ -451,7 +455,10 @@ struct PayoffTimelineView: View {
                 }
             }
             .frame(minHeight: 44)
-            PayoffExtraSlider(value: v, spoken: spoken) { setDraft($0, L) }
+            PayoffExtraSlider(value: v, spoken: spoken, at: at, from: { typed.take(v) }) { x in
+                typed.cancel()
+                setDraft(x, L)
+            }
                 .padding(.top, 8)
         }
         .padding(.top, 14).padding(.horizontal, 18).padding(.bottom, 16)
@@ -609,6 +616,9 @@ struct PayoffSegments: View {
 private struct PayoffExtraSlider: View {
     var value: Double
     var spoken: String
+    /// The amount being typed, else `value`; `from` ends the typing and gives it, for − and +.
+    var at: Double
+    var from: () -> Double
     var set: (Double) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduce
 
@@ -618,13 +628,13 @@ private struct PayoffExtraSlider: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                RoundButton(icon: "minus", label: "Add 250 less", size: 44) { set(value - step) }
-                    .disabled(value <= 0)
-                    .opacity(value <= 0 ? 0.42 : 1)
+                RoundButton(icon: "minus", label: "Add 250 less", size: 44) { set(from() - step) }
+                    .disabled(at <= 0)
+                    .opacity(at <= 0 ? 0.42 : 1)
                 track
-                RoundButton(icon: "plus", label: "Add 250 more", size: 44) { set(value + step) }
-                    .disabled(value >= top)
-                    .opacity(value >= top ? 0.42 : 1)
+                RoundButton(icon: "plus", label: "Add 250 more", size: 44) { set(from() + step) }
+                    .disabled(at >= top)
+                    .opacity(at >= top ? 0.42 : 1)
             }
             ticks.padding(.top, -4)
         }

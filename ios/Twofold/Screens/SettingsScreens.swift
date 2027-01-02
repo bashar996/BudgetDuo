@@ -40,6 +40,8 @@ struct SettingsView: View {
     @State private var jump = 0
     /// Moves on each time Settings shows, so the Reminders line reads this phone's switches again.
     @State private var remindersTick = 0
+    /// The cushion, while it's typed.
+    @State private var typed = AmountEntry()
 
     init(showBack: Bool = true, item: String? = nil) {
         self.showBack = showBack
@@ -397,15 +399,13 @@ struct SettingsView: View {
         MpHeadCard(icon: "🛟", title: "Cash cushion", sub: "Plan ahead warns below this", bigCap: "Now", big: money.f(cushion))
             .rise(0)
         VStack(alignment: .leading, spacing: 0) {
-            MpStepper(label: "Cushion", value: money.num(cushion), less: "Less", more: "More",
-                      canLess: cushion > 0, canMore: true,
-                      onLess: { setCushion(cushion - 500) }, onMore: { setCushion(cushion + 500) })
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Cash cushion")
-                .accessibilityValue(money.f(cushion))
-                .accessibilityAdjustableAction { dir in
-                    if dir == .increment { setCushion(cushion + 500) } else if dir == .decrement { setCushion(cushion - 500) }
-                }
+            MpStepper(label: "Cushion", value: money.num(cushion), less: "500 less", more: "500 more",
+                      canLess: typed.now(cushion) > 0, canMore: true,
+                      onLess: { setCushion(typed.take(cushion) - 500) }, onMore: { setCushion(typed.take(cushion) + 500) },
+                      amount: TypeAmount(value: cushion, shown: money.num(cushion), label: "Cash cushion",
+                                         spoken: money.f(cushion), entry: typed, by: "500",
+                                         less: { setCushion(cushion - 500) }, more: { setCushion(cushion + 500) },
+                                         set: { setCushion($0) }))
             Text("Plan ahead shows a warning when the next 30 days would take your money below this.")
                 .font(.geist(12)).foregroundStyle(Tok.sub).padding(.top, 8)
                 .fixedSize(horizontal: false, vertical: true)

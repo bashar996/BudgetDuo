@@ -3682,9 +3682,9 @@ private struct TabPillStyle: ButtonStyle {
 
 // MARK: - Limit card
 
-/// The picked category's limit: steps of 50 with round − and +, Save limit, the 3-month
-/// average (tap it to use it), rename or regroup (its sheet) and delete. Pocket money can't be
-/// renamed or deleted.
+/// The picked category's limit: steps of 50 with round − and +, or typed (tap the amount), Save
+/// limit, the 3-month average (tap it to use it), rename or regroup (its sheet) and delete. Pocket
+/// money can't be renamed or deleted.
 @MainActor
 private struct BlendLimitCard: View {
     var L: Ledger
@@ -3694,6 +3694,7 @@ private struct BlendLimitCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     /// nil: unchanged (shows the saved limit).
     @State private var limit: Double?
+    @State private var typed = AmountEntry()
     @State private var saved = false
     @State private var deleting = false
     @State private var burst = 0
@@ -3737,16 +3738,17 @@ private struct BlendLimitCard: View {
     private var stepper: some View {
         HStack(spacing: 10) {
             RoundButton(icon: "minus", label: "Lower by \(L.money.f(50))") { step(-50) }
-            Text(L.money.f(value)).font(.geist(24, .medium)).foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.6)
-                .contentTransition(.numericText())
+            TypeAmount(value: value, shown: L.money.f(value), label: "Limit", entry: typed, key: row.id,
+                       size: 24, weight: .medium, maxWidth: .infinity, height: 52, well: false,
+                       by: L.money.num(50), less: { step(-50) }, more: { step(50) },
+                       set: { limit = $0; saved = false })
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 52, maxHeight: 52)
                 .background {
                     Capsule().fill(LinearGradient(colors: [BlendLimitCard.pillTop, BlendLimitCard.pillBottom], startPoint: .top, endPoint: .bottom))
-                        .overlay(Capsule().strokeBorder(BlendLimitCard.pillBorder, lineWidth: 1))
+                        .overlay(Capsule().strokeBorder(typed.typing ? Tok.cap : BlendLimitCard.pillBorder,
+                                                        lineWidth: typed.typing ? 1.5 : 1))
                 }
-                .accessibilityLabel("Limit \(L.money.f(value))")
             RoundButton(icon: "plus", label: "Raise by \(L.money.f(50))") { step(50) }
         }
     }
@@ -3768,6 +3770,7 @@ private struct BlendLimitCard: View {
     private var averageLine: some View {
         let avg = L.jarAverage(of: row.id)
         return Button {
+            typed.cancel()
             withAnimation(Motion.quick) { limit = avg }
             saved = false
         } label: {
@@ -3784,12 +3787,15 @@ private struct BlendLimitCard: View {
     }
 
     private func step(_ d: Double) {
-        withAnimation(Motion.quick) { limit = max(0, value + d) }
+        let now: Double = typed.take(value, key: row.id)
+        withAnimation(Motion.quick) { limit = max(0, now + d) }
         saved = false
     }
 
     private func save() {
-        if dirty { store.setBudget(row.id, value) }
+        // Save limit pressed with the amount still being typed.
+        let v: Double = typed.take(value, key: row.id)
+        if v != current { store.setBudget(row.id, v) }
         withAnimation(Motion.quick) {
             limit = nil
             saved = true

@@ -13,7 +13,7 @@ settings:
   base:
     SWIFT_VERSION: "5.9"
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "2"
 targets:
   Twofold:
     type: application
@@ -107,6 +107,8 @@ targets:
       path: TwofoldWidgets/Info.plist
       properties:
         CFBundleDisplayName: Twofold
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
         UIAppFonts:
@@ -135,6 +137,7 @@ targets:
       - path: Twofold/UI/Motion.swift
       - path: Twofold/UI/Coins.swift
       - path: Twofold/UI/AccountParts.swift
+      - path: Twofold/UI/TypeAmount.swift
       # Geist, copied flat into Contents/Resources (ATSApplicationFontsPath ".").
       - path: Twofold/Resources/Fonts/Geist-Regular.ttf
         buildPhase: resources
@@ -173,6 +176,8 @@ targets:
       path: Tandem/Info.plist
       properties:
         CFBundleDisplayName: Tandem
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSApplicationCategoryType: public.app-category.finance
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         # Geist sits at the top of Contents/Resources.

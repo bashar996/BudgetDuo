@@ -56,6 +56,8 @@ private struct MacBuyoutBoard: View {
     @State private var flat = true
     @State private var rate: Double = 4.5
     @State private var term = 48
+    @State private var typedLoan = AmountEntry()
+    @State private var typedRate = AmountEntry()
 
     private var chosen: Set<String> {
         let debts = L.allDebts
@@ -109,6 +111,7 @@ private struct MacBuyoutBoard: View {
         let name: String = MKDebtLook.name(d.id, L)
         let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         return Button {
+            typedLoan.cancel()
             change {
                 var p = chosen
                 if p.contains(d.id) { p.remove(d.id) } else { p.insert(d.id) }
@@ -157,19 +160,26 @@ private struct MacBuyoutBoard: View {
         else if more > 0.5 { sub = L.money.num(more) + " left over in cash" }
         else if b.fees > 0.5 { sub = "with " + L.money.num(b.fees) + " to close early" }
         else { sub = "covers what you picked" }
+        // What clearing the picked debts needs, before any cash on top.
+        let base: Double = b.amount - more
+        let cash: Double = typedLoan.now(b.amount) - base
+        let rateNow: Double = typedRate.now(rate)
         return VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("🆕 One new loan").font(.geist(17, .semibold))
                     .accessibilityAddTraits(.isHeader)
                 HStack(alignment: .center, spacing: 10) {
-                    Text(L.money.num(b.amount)).font(.geist(narrow ? 40 : 46, .semibold)).tracking(em: -0.04, size: 46)
-                        .lineLimit(1).minimumScaleFactor(0.5)
-                        .contentTransition(.numericText())
+                    // Click to type it: from what the picked debts need to 50,000 more.
+                    TypeAmount(value: b.amount, shown: L.money.num(b.amount), label: "New loan",
+                               spoken: L.money.f(b.amount) + ", " + sub, entry: typedLoan,
+                               rule: TypedAmount(least: base, most: base + 50_000), size: narrow ? 40 : 46, em: -0.04,
+                               minWidth: 120, height: 60, less: { setMore(more - 1000) },
+                               more: { if b.any { setMore(more + 1000) } }, set: { setMore($0 - base) })
+                        .disabled(!b.any)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityLabel("New loan " + L.money.f(b.amount) + ", " + sub)
-                    MKStepper(less: "1,000 less", more: "1,000 more", canLess: more > 0.5, canMore: b.any && more < 50_000,
-                              onLess: { change { more = max(0, more - 1000) } },
-                              onMore: { change { more = min(50_000, more + 1000) } })
+                    MKStepper(less: "1,000 less", more: "1,000 more", canLess: cash > 0.5, canMore: b.any && cash < 50_000,
+                              onLess: { setMore(typedLoan.take(b.amount) - base - 1000) },
+                              onMore: { setMore(typedLoan.take(b.amount) - base + 1000) })
                 }
                 .padding(.top, 14)
                 Text(sub).font(.geist(13)).foregroundStyle(Tok.sub)
@@ -183,13 +193,13 @@ private struct MacBuyoutBoard: View {
                         change { flat = i == 0 }
                     }
                     Spacer(minLength: 4)
-                    MKStepper(less: "Lower rate", more: "Higher rate", canLess: rate > 0.001, canMore: rate < 30,
-                              onLess: { change { rate = max(0, rate - 0.25) } },
-                              onMore: { change { rate = min(30, rate + 0.25) } }) {
-                        Text(m2Pct(rate) + "%").font(.geist(17, .semibold))
-                            .monospacedDigit()
-                            .frame(minWidth: 52)
-                            .accessibilityLabel("Rate \(m2Pct(rate)) percent")
+                    MKStepper(less: "Lower rate", more: "Higher rate", canLess: rateNow > 0.001, canMore: rateNow < 30,
+                              onLess: { setRate(typedRate.take(rate) - 0.25) },
+                              onMore: { setRate(typedRate.take(rate) + 0.25) }) {
+                        TypeAmount(value: rate, shown: m2Pct(rate) + "%", label: "Rate", spoken: m2Pct(rate) + " percent",
+                                   entry: typedRate, rule: TypedAmount(most: 30, decimals: 2), size: 17, minWidth: 66,
+                                   height: 34, less: { setRate(rate - 0.25) }, more: { setRate(rate + 0.25) },
+                                   set: { setRate($0) })
                     }
                 }
                 rates(b)
@@ -206,6 +216,12 @@ private struct MacBuyoutBoard: View {
         .mkCard(vertical: 20, horizontal: 20)
         .mkRing(Color(hex: 0xE58CC4), width: 1)
     }
+
+    /// Cash on top of what the picked debts need: 0 to 50,000.
+    private func setMore(_ v: Double) { change { more = min(50_000, max(0, v)) } }
+
+    /// The rate: 0 to 30%.
+    private func setRate(_ v: Double) { change { rate = min(30, max(0, v)) } }
 
     /// The picked debts stacked by size (smallest on top), the cash under them.
     private func stack(_ b: BuyoutTest) -> some View {

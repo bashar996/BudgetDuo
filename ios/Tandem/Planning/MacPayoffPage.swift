@@ -60,6 +60,8 @@ private struct MacPayoffBoard: View {
     @Environment(MacRouter.self) private var router
     @Environment(\.macNarrow) private var narrow
     @Environment(\.accessibilityReduceMotion) private var reduce
+    /// The extra, while it's typed.
+    @State private var typed = AmountEntry()
 
     /// The extra being tried, else the saved one.
     private var draft: Double { router.payoffDraft ?? L.extraPayment }
@@ -134,31 +136,35 @@ private struct MacPayoffBoard: View {
 
     private func extraCard(_ tl: PayoffTimeline) -> some View {
         let v: Double = draft
-        let changed: Bool = router.payoffDraft != nil
+        // The amount being typed counts too, so − + and Use this go by it.
+        let at: Double = typed.now(v)
+        let changed: Bool = router.payoffDraft != nil || abs(at - v) >= 0.5
         let top: Double = max(2000, L.extraPayment)
         let shown: String = v > 0.5 ? "+" + L.money.num(v) : "0"
         let spoken: String = L.money.f(v) + " extra a month, debt-free by " + MKDebtLook.when(tl.faster.months, L)
         return HStack(spacing: narrow ? 12 : 20) {
             VStack(alignment: .leading, spacing: 9) {
                 Cap("Extra a month")
-                Text(shown).font(.geist(32, .semibold)).tracking(em: -0.03, size: 32)
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                    .contentTransition(.numericText())
+                // Click to type it: 0 to the slider's end.
+                TypeAmount(value: v, shown: shown, label: "Extra a month", spoken: spoken, entry: typed,
+                           rule: TypedAmount(most: top), size: 32, em: -0.03, minWidth: narrow ? 96 : 118, height: 48,
+                           less: { setDraft(v - 250) }, more: { setDraft(v + 250) }, set: { setDraft($0) })
             }
-            .frame(minWidth: narrow ? 96 : 118, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spoken)
-            RoundButton(icon: "minus", label: "250 less", size: 38) { setDraft(v - 250) }
-                .disabled(v <= 0).opacity(v <= 0 ? 0.4 : 1)
+            RoundButton(icon: "minus", label: "250 less", size: 38) { setDraft(typed.take(v) - 250) }
+                .disabled(at <= 0).opacity(at <= 0 ? 0.4 : 1)
                 .help("250 less a month")
-            MKSlider(value: v, top: top, step: 250, label: "Extra each month", spoken: spoken) { setDraft($0) }
-            RoundButton(icon: "plus", label: "250 more", size: 38) { setDraft(v + 250) }
-                .disabled(v >= top).opacity(v >= top ? 0.4 : 1)
+            MKSlider(value: v, top: top, step: 250, label: "Extra each month", spoken: spoken) { x in
+                typed.cancel()
+                setDraft(x)
+            }
+            RoundButton(icon: "plus", label: "250 more", size: 38) { setDraft(typed.take(v) + 250) }
+                .disabled(at >= top).opacity(at >= top ? 0.4 : 1)
                 .help("250 more a month")
             GlowButton(changed ? "Use this" : "✓ Our plan", kind: .primary, compact: true, height: 38, fontSize: 14, hPad: 18) {
-                store.setExtra(v)
+                let use: Double = typed.take(v)
+                store.setExtra(use)
                 MacMotion.run(reduce, Motion.quick) { router.payoffDraft = nil }
-                AccessibilityNotification.Announcement("Saved: " + L.money.f(v) + " extra a month").post()
+                AccessibilityNotification.Announcement("Saved: " + L.money.f(use) + " extra a month").post()
             }
             .disabled(!changed)
             .opacity(changed ? 1 : 0.4)

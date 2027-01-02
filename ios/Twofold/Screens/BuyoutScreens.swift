@@ -3,8 +3,9 @@ import SwiftUI
 // Payoff timeline › Buyout test (Buyout10Duo / Buyout10Fold / Buyout10Up, Buyout10ReducingDuo).
 //
 // Pick debts; one new loan covers clearing them, early-closing fees included (rounded up to the
-// next 100, with − and + for 1,000 more or less in cash). Flat or reducing rate, always showing
-// both (a flat rate as the reducing rate it really is, and the other way round); 1 to 5 years.
+// next 100, with − and + for 1,000 more or less in cash, or the whole amount typed). Flat or
+// reducing rate, always showing both (a flat rate as the reducing rate it really is, and the
+// other way round); 1 to 5 years.
 // Before and after: each month, the normal end and the interest and fees, green when better,
 // amber when worse, and the faster end. It's a test: nothing here changes the real debts.
 //
@@ -28,6 +29,8 @@ struct BuyoutView: View {
     @State private var flat = true
     @State private var rate: Double = 4.5
     @State private var term = 48
+    @State private var typedLoan = AmountEntry()
+    @State private var typedRate = AmountEntry()
 
     private var wide: Bool { router.isWide && !halfPane }
 
@@ -59,6 +62,7 @@ struct BuyoutView: View {
     }
 
     private func toggle(_ id: String, _ L: Ledger) {
+        typedLoan.cancel()
         var p = chosen(L)
         if p.contains(id) { p.remove(id) } else { p.insert(id) }
         withAnimation(Motion.pick(reduce, Motion.quick)) {
@@ -128,6 +132,7 @@ struct BuyoutView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.hidden)
+        .scrollDismissesKeyboard(.interactively)
         .pageBackground()
         .foregroundStyle(Tok.text)
         .toolbar(.hidden, for: .navigationBar)
@@ -213,7 +218,8 @@ struct BuyoutView: View {
 
     /// "🆕 One new loan" over the amount (26pt semibold) with − and + (1,000 a step); what it
     /// covers; Flat / Reducing and the rate (− 4.5% +, a quarter a step); both rates as bars;
-    /// 1 to 5 years. Ringed in the new loan's pink.
+    /// 1 to 5 years. Tap the amount or the rate to type it: the amount from what the picked debts
+    /// need to 50,000 more, as with − and +. Ringed in the new loan's pink.
     private func loanCard(_ b: BuyoutTest, _ L: Ledger) -> some View {
         let note: String
         if !b.any {
@@ -225,25 +231,30 @@ struct BuyoutView: View {
         } else {
             note = "Covers them"
         }
+        // What clearing the picked debts needs, before any cash on top.
+        let base: Double = b.amount - more
+        let canLess: Bool = typedLoan.now(b.amount) > base
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 10) {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
                     Text("🆕 One new loan").font(.geist(13)).foregroundStyle(Tok.sub2)
-                    Text(L.money.f(b.amount)).font(.geist(26, .semibold)).tracking(em: -0.02, size: 26)
-                        .foregroundStyle(Tok.text).lineLimit(1).minimumScaleFactor(0.6)
-                        .contentTransition(.numericText())
+                    TypeAmount(value: b.amount, shown: L.money.f(b.amount), label: "One new loan", entry: typedLoan,
+                               rule: TypedAmount(least: base, most: base + 50_000), size: 26, em: -0.02, minWidth: 120,
+                               by: "1,000", less: { setMore(more - 1000) },
+                               more: { if b.any { setMore(more + 1000) } },
+                               set: { setMore($0 - base) })
+                        .disabled(!b.any)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
                 HStack(spacing: 6) {
                     RoundButton(icon: "minus", label: "Borrow 1,000 less", size: 44) {
-                        withAnimation(Motion.pick(reduce, Motion.quick)) { more = Swift.max(0, more - 1000) }
+                        setMore(typedLoan.take(b.amount) - base - 1000)
                     }
-                    .disabled(more <= 0)
-                    .opacity(more <= 0 ? 0.42 : 1)
+                    .disabled(!canLess)
+                    .opacity(canLess ? 1 : 0.42)
                     RoundButton(icon: "plus", label: "Borrow 1,000 more", size: 44) {
                         guard b.any else { return }
-                        withAnimation(Motion.pick(reduce, Motion.quick)) { more = Swift.min(50_000, more + 1000) }
+                        setMore(typedLoan.take(b.amount) - base + 1000)
                     }
                     .disabled(!b.any)
                     .opacity(b.any ? 1 : 0.42)
@@ -259,15 +270,15 @@ struct BuyoutView: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 6) {
                     RoundButton(icon: "minus", label: "Rate down a quarter", size: 44) {
-                        withAnimation(Motion.pick(reduce, Motion.quick)) { rate = Swift.max(0, rate - 0.25) }
+                        setRate(typedRate.take(rate) - 0.25)
                     }
-                    Text(pctText(rate) + "%").font(.geist(17, .semibold)).foregroundStyle(Tok.text)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .frame(minWidth: 56)
-                        .contentTransition(.numericText())
-                        .accessibilityLabel("Rate \(pctText(rate)) percent")
+                    TypeAmount(value: rate, shown: pctText(rate) + "%", label: "Rate",
+                               spoken: pctText(rate) + " percent", entry: typedRate,
+                               rule: TypedAmount(most: 30, decimals: 2), size: 17, minWidth: 68,
+                               by: "a quarter", less: { setRate(rate - 0.25) }, more: { setRate(rate + 0.25) },
+                               set: { setRate($0) })
                     RoundButton(icon: "plus", label: "Rate up a quarter", size: 44) {
-                        withAnimation(Motion.pick(reduce, Motion.quick)) { rate = Swift.min(30, rate + 0.25) }
+                        setRate(typedRate.take(rate) + 0.25)
                     }
                 }
             }
@@ -283,6 +294,16 @@ struct BuyoutView: View {
             GlassCardBackground(radius: 34)
                 .overlay(RoundedRectangle(cornerRadius: 34, style: .circular).strokeBorder(PayoffLook.newLoan, lineWidth: 1))
         }
+    }
+
+    /// Cash on top of what the picked debts need: 0 to 50,000.
+    private func setMore(_ v: Double) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) { more = Swift.min(50_000, Swift.max(0, v)) }
+    }
+
+    /// The rate: 0 to 30%.
+    private func setRate(_ v: Double) {
+        withAnimation(Motion.pick(reduce, Motion.quick)) { rate = Swift.min(30, Swift.max(0, v)) }
     }
 
     /// Both rates, always (".eq"): flat: "Flat 4.5%" and "Really 8.4% reducing"; reducing:
