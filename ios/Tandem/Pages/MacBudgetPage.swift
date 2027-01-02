@@ -41,6 +41,8 @@ struct MacBudgetPage: View {
     @State private var showStyle: Bool?
     @State private var kept: [MacBudKept] = []
     @State private var moveNote: String?
+    /// The details' amount being typed: a bill's this month, or the extra to debt.
+    @State private var typed = AmountEntry()
     /// The jar a dragged jar is over.
     @State private var dropOn: String?
     @FocusState private var gridFocus: Bool
@@ -1669,6 +1671,9 @@ struct MacBudgetPage: View {
                        onConfirm: { toggle(L, b) }, onUndo: { toggle(L, b) })
                 .padding(.top, 14)
                 .accessibilityHint(paid ? "Deletes this month's payment, with Undo" : "Logs the payment from your main account")
+                // It pays the saved amount, so it waits while another one is typed below.
+                .disabled(typed.typing)
+                .opacity(typed.typing ? 0.5 : 1)
         }
         .rise(0)
         if b.varies {
@@ -1697,7 +1702,7 @@ struct MacBudgetPage: View {
         }
     }
 
-    /// A bill that changes each month: this month's amount in steps of 50.
+    /// A bill that changes each month: this month's amount in steps of 50, or typed.
     private func varyCard(_ L: Ledger, _ r: BillRow) -> some View {
         let m = L.money
         let amt = MacBlend.billAmount(L, r)
@@ -1713,13 +1718,15 @@ struct MacBudgetPage: View {
         let capText: String = "\(name) \(r.isPaid ? "came in" : "is due") · changes each month"
         return card {
             Cap(capText)
-            stepRow("This month", value: m.f(amt), less: "\(name) \(m.f(50)) less", more: "\(name) \(m.f(50)) more",
-                    minus: { setBillAmount(L, r, max(0, amt - 50)) }, plus: { setBillAmount(L, r, amt + 50) })
+            stepRow("This month", key: r.bill.id + "-" + r.paidKey, value: amt, m, rule: TypedAmount(decimals: 2), step: 50,
+                    less: "\(name) \(m.f(50)) less", more: "\(name) \(m.f(50)) more") { setBillAmount(L, r, $0) }
             soft(note, top: 8)
         }
     }
 
     private func setBillAmount(_ L: Ledger, _ r: BillRow, _ v: Double) {
+        // Deleted while its amount was being typed: don't bring it back.
+        guard store.bills.contains(where: { $0.id == r.bill.id }) else { return }
         if r.isPaid, var t = MacBlend.payment(L, r) {
             t.amt = v
             store.save(t)
@@ -1730,18 +1737,17 @@ struct MacBudgetPage: View {
         }
     }
 
-    private func stepRow(_ label: String, value: String, less: String, more: String,
-                         minus: @escaping () -> Void, plus: @escaping () -> Void) -> some View {
+    /// A label, − the amount + (`step` at a time, never under 0); click the amount to type it.
+    private func stepRow(_ label: String, key: String, value: Double, _ m: Money, rule: TypedAmount = TypedAmount(),
+                         step: Double, less: String, more: String, set: @escaping (Double) -> Void) -> some View {
         HStack(spacing: 10) {
             Text(label).font(.geist(15)).foregroundStyle(Tok.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            RoundButton(icon: "minus", label: less, size: 40, action: minus)
+            RoundButton(icon: "minus", label: less, size: 40) { set(max(0, typed.take(value, key: key) - step)) }
                 .help(less)
-            Text(value).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .contentTransition(.numericText())
-                .frame(minWidth: 80)
-            RoundButton(icon: "plus", label: more, size: 40, action: plus)
+            TypeAmount(value: value, shown: TypedAmount.label(value, m), label: label, entry: typed, key: key, rule: rule,
+                       minWidth: 92, height: 40, less: { set(max(0, value - step)) }, more: { set(value + step) }, set: set)
+            RoundButton(icon: "plus", label: more, size: 40) { set(typed.take(value, key: key) + step) }
                 .help(more)
         }
         .padding(.top, 14)
@@ -1852,8 +1858,8 @@ struct MacBudgetPage: View {
         let extra = L.extraPayment
         return card {
             Cap("Extra to debt · paid with the bills")
-            stepRow("Each month", value: m.f(extra), less: "Pay \(m.num(250)) less", more: "Pay \(m.num(250)) more",
-                    minus: { store.setExtra(max(0, extra - 250)) }, plus: { store.setExtra(extra + 250) })
+            stepRow("Each month", key: "extra", value: extra, m, step: 250,
+                    less: "Pay \(m.num(250)) less", more: "Pay \(m.num(250)) more") { store.setExtra($0) }
             HStack(alignment: .top, spacing: 10) {
                 stat("Debt-free by", L.debtFreeLabel, color: Tok.text)
                 stat("Bill buffer after this", m.f(B.buffer), color: B.buffer < 0 ? Tok.hot : Tok.text)

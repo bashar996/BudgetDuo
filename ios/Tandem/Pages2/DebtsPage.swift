@@ -54,6 +54,8 @@ struct MacDebtsPage: View {
     @State private var sel: String = MacDebtsPage.payoff
     /// The picked loan's Pay extra once.
     @State private var extraOpen = false
+    /// The extra each month, while it's typed.
+    @State private var typed = AmountEntry()
 
     static let payoff = "payoff"
 
@@ -579,7 +581,7 @@ struct MacDebtsPage: View {
         return "The extra clears it all \(n) month" + (n == 1 ? "" : "s") + " sooner and saves \(L.money.f(kept)) interest."
     }
 
-    /// "Extra each month" with the round − and + (250 a step) around the amount.
+    /// "Extra each month" with the round − and + (250 a step) around the amount; click it to type it.
     private func extraStepper(_ L: Ledger) -> some View {
         let extra = L.extraPayment
         return HStack(spacing: 10) {
@@ -587,17 +589,14 @@ struct MacDebtsPage: View {
                 .lineLimit(1).minimumScaleFactor(0.8)
                 .frame(maxWidth: .infinity, alignment: .leading)
             RoundButton(icon: "minus", label: "Pay \(L.money.num(250)) less", size: 40) {
-                store.setExtra(max(0, extra - 250))
+                store.setExtra(max(0, typed.take(extra) - 250))
             }
-            .disabled(extra <= 0)
+            .disabled(typed.now(extra) <= 0)
             .help("\(L.money.f(250)) less each month")
-            Text(L.money.f(extra)).font(.geist(16, .semibold)).foregroundStyle(Tok.text)
-                .lineLimit(1).fixedSize()
-                .frame(minWidth: 76)
-                .contentTransition(.numericText())
-                .animation(Motion.pick(reduce), value: extra)
-                .accessibilityLabel("Extra each month, \(L.money.f(extra))")
-            RoundButton(icon: "plus", label: "Pay \(L.money.num(250)) more", size: 40) { store.setExtra(extra + 250) }
+            TypeAmount(value: extra, shown: L.money.f(extra), label: "Extra each month", entry: typed,
+                       minWidth: 88, height: 40, less: { store.setExtra(max(0, extra - 250)) },
+                       more: { store.setExtra(extra + 250) }, set: { store.setExtra($0) })
+            RoundButton(icon: "plus", label: "Pay \(L.money.num(250)) more", size: 40) { store.setExtra(typed.take(extra) + 250) }
                 .help("\(L.money.f(250)) more each month")
         }
         .frame(minHeight: 40)

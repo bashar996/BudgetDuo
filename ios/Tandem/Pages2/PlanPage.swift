@@ -337,6 +337,8 @@ private struct MacPlanChartCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @Environment(\.macNarrow) private var narrow
     @State private var drawn = false
+    /// The cushion, while it's typed.
+    @State private var typed = AmountEntry()
 
     var body: some View {
         let pay: AheadPayment? = pays.first { $0.id == shown }
@@ -402,23 +404,19 @@ private struct MacPlanChartCard: View {
         }
     }
 
-    /// "Cushion − 3,000 +": the cushion the forecast warns about, shared with the phones.
+    /// "Cushion − 3,000 +": the cushion the forecast warns about, shared with the phones. Click
+    /// the amount to type it.
     private var cushion: some View {
         let m = L.money
         let value: Double = L.cushion
         return HStack(spacing: 10) {
             Text("Cushion").font(.geist(12)).foregroundStyle(Tok.sub)
-            RoundButton(icon: "minus", label: "Lower the cushion", size: 30) { setCushion(value - 500) }
-                .disabled(value <= 0)
-            Text(m.num(value)).font(.geist(15, .semibold)).monospacedDigit().foregroundStyle(Tok.text)
-                .frame(minWidth: 48)
-                .contentTransition(.numericText())
-                .accessibilityLabel("Cushion, \(m.f(value))")
-                .accessibilityAdjustableAction { dir in
-                    if dir == .increment { setCushion(value + 500) }
-                    if dir == .decrement { setCushion(value - 500) }
-                }
-            RoundButton(icon: "plus", label: "Raise the cushion", size: 30) { setCushion(value + 500) }
+            RoundButton(icon: "minus", label: "Lower the cushion", size: 30) { setCushion(typed.take(value) - 500) }
+                .disabled(typed.now(value) <= 0)
+            TypeAmount(value: value, shown: m.num(value), label: "Cushion", spoken: m.f(value), entry: typed,
+                       size: 15, minWidth: 64, height: 30, less: { setCushion(value - 500) },
+                       more: { setCushion(value + 500) }, set: { setCushion($0) })
+            RoundButton(icon: "plus", label: "Raise the cushion", size: 30) { setCushion(typed.take(value) + 500) }
         }
         .help("The balance you'd rather not go under. 500 a step")
     }

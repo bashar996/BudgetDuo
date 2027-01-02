@@ -67,6 +67,7 @@ private struct MacGoalsBoard: View {
     @State private var selected: String?
     /// The amount "Hold to add" puts in (nil: the goal's own, `GoalArt.holdAmount`).
     @State private var amount: Double?
+    @State private var typed = AmountEntry()
     @State private var deleteId: String?
     @State private var removePhotoId: String?
     @State private var choosing = false
@@ -290,6 +291,7 @@ private struct MacGoalsBoard: View {
 
     /// − the amount + and "Hold to add" (never past the goal), or a note once it's reached. A goal
     /// with no target (0) has no "past": its monthly amount (or 500) goes in, as much as you like.
+    /// Click the amount to type any other (from 1); the button follows what's typed.
     @ViewBuilder
     private func hold(_ L: Ledger, _ g: Goal, saved: Double) -> some View {
         let m = L.money
@@ -297,28 +299,29 @@ private struct MacGoalsBoard: View {
         let cap: Double = open ? (g.monthly > 0 ? g.monthly : GoalArt.defaultStep) : GoalArt.holdAmount(g, saved: saved)
         let left: Double = open ? Double.greatestFiniteMagnitude : max(0, g.target - saved)
         let value: Double = min(amount ?? cap, left)
+        let rule = TypedAmount(least: min(1, left), most: min(left, TypedAmount.ceiling), decimals: 2)
+        // What Hold to add puts in: the amount being typed, or the one shown.
+        let adding: Double = typed.now(value, key: g.id)
         if cap > 0 && value > 0 {
             HStack(spacing: 10) {
                 RoundButton(icon: "minus", label: "\(m.f(100)) less", size: 32) {
-                    amount = max(min(100, left), value - 100)
+                    let x: Double = typed.take(value, key: g.id)
+                    amount = x > 100 ? max(min(100, left), x - 100) : x
                 }
-                .disabled(value <= 100)
-                Text(m.num(value)).font(.geist(15, .semibold)).monospacedDigit().foregroundStyle(Tok.text)
-                    .frame(minWidth: 52)
-                    .contentTransition(.numericText())
-                    .accessibilityLabel("Amount to add, \(m.f(value))")
-                    .accessibilityAdjustableAction { dir in
-                        if dir == .increment { amount = min(left, value + 100) }
-                        if dir == .decrement { amount = max(min(100, left), value - 100) }
-                    }
+                .disabled(adding <= 100)
+                TypeAmount(value: value, shown: TypedAmount.number(value), label: "Amount to add",
+                           spoken: TypedAmount.label(value, m), entry: typed, key: g.id, savesOnLeaving: false, rule: rule,
+                           size: 15, minWidth: 68, height: 32,
+                           less: { if value > 100 { amount = max(min(100, left), value - 100) } },
+                           more: { amount = min(left, value + 100) }, set: { amount = $0 })
                 RoundButton(icon: "plus", label: "\(m.f(100)) more", size: 32) {
-                    amount = min(left, value + 100)
+                    amount = min(left, typed.take(value, key: g.id) + 100)
                 }
-                .disabled(value >= left)
-                HoldButton("Hold to add \(m.num(value))", doneTitle: "Added \(m.num(value))", done: false,
+                .disabled(adding >= left)
+                HoldButton("Hold to add \(TypedAmount.number(adding))", doneTitle: "Added \(TypedAmount.number(adding))", done: false,
                            holdingTitle: "Keep holding", kind: .primary, full: true,
-                           voiceLabel: "Add \(m.f(value)) to \(g.name)", height: 48, fontSize: 15) {
-                    add(g, value, L)
+                           voiceLabel: "Add \(TypedAmount.label(adding, m)) to \(g.name)", height: 48, fontSize: 15) {
+                    add(g, typed.take(value, key: g.id), L)
                 }
                 .help("Hold, or press Return")
             }
@@ -338,7 +341,7 @@ private struct MacGoalsBoard: View {
         }
         guard let t = store.depositToGoal(g, amount: value, from: from, today: L.todayIso) else { return }
         amount = nil
-        let money: String = L.money.f(value)
+        let money: String = TypedAmount.label(value, L.money)
         let s = store
         undo = MacPlanUndo(text: "\(money) added to \(g.name)", hint: "Takes the \(money) back out of \(g.name)") {
             s.deleteEntry(t)

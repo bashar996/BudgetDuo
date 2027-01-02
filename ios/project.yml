@@ -135,6 +135,7 @@ targets:
       - path: Twofold/UI/Motion.swift
       - path: Twofold/UI/Coins.swift
       - path: Twofold/UI/AccountParts.swift
+      - path: Twofold/UI/TypeAmount.swift
       # Geist, copied flat into Contents/Resources (ATSApplicationFontsPath ".").
       - path: Twofold/Resources/Fonts/Geist-Regular.ttf
         buildPhase: resources

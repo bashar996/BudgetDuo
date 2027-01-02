@@ -607,6 +607,8 @@ struct MacSubsPage: View {
     @State private var picked: String?
     @State private var editing: MacSubEdit?
     @State private var deleting: Bill?
+    /// The next charge's price, while it's typed.
+    @State private var typed = AmountEntry()
 
     init() {}
 
@@ -916,7 +918,8 @@ struct MacSubsPage: View {
 
     // MARK: Details
 
-    /// "NEXT CHARGE" with its date; the price of the next charge between − and +.
+    /// "NEXT CHARGE" with its date; the price of the next charge between − and +, or typed (click
+    /// it).
     private func nextCard(_ L: Ledger, _ r: MacSubRow) -> some View {
         let m = L.money
         let b: Bill = r.bill
@@ -925,6 +928,8 @@ struct MacSubsPage: View {
         let changed: Bool = abs(nextPrice - b.amt) >= 0.005
         let note: String = nextPrice > b.amt ? "▲ " + m.f(nextPrice - b.amt) : "▼ " + m.f(b.amt - nextPrice)
         let late: Bool = r.next.map { $0 < L.todayIso } ?? false
+        let price: String = TypedAmount.label(nextPrice, m)
+        let spoken: String = changed ? price + ", " + note + " from now" : price
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 8) {
                 Cap("Next charge")
@@ -936,23 +941,23 @@ struct MacSubsPage: View {
             }
             HStack(alignment: .center, spacing: 8) {
                 RoundButton(icon: "minus", label: "Lower the next price by \(m.num(step))", size: 44) {
-                    setNextPrice(b, max(0, nextPrice - step))
+                    setNextPrice(b, max(0, typed.take(nextPrice, key: b.id) - step))
                 }
                 .help("Lower the next price by \(m.num(step))")
-                VStack(spacing: 2) {
-                    Text(m.f(nextPrice)).font(.geist(24, .semibold)).foregroundStyle(Tok.text)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                        .contentTransition(.numericText())
+                VStack(spacing: 4) {
+                    TypeAmount(value: nextPrice, shown: price, label: "Next charge", spoken: spoken, entry: typed,
+                               key: b.id, rule: TypedAmount(decimals: 2), size: 24, minWidth: 120,
+                               less: { setNextPrice(b, max(0, nextPrice - step)) },
+                               more: { setNextPrice(b, nextPrice + step) }, set: { setNextPrice(b, $0) })
                     if changed {
                         Text(note + " from next charge").font(.geist(12, .semibold)).foregroundStyle(MacSubTok.amber)
                             .lineLimit(1).minimumScaleFactor(0.8)
+                            .accessibilityHidden(true)
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Next charge " + m.f(nextPrice) + (changed ? ", " + note + " from now" : ""))
                 RoundButton(icon: "plus", label: "Raise the next price by \(m.num(step))", size: 44) {
-                    setNextPrice(b, nextPrice + step)
+                    setNextPrice(b, typed.take(nextPrice, key: b.id) + step)
                 }
                 .help("Raise the next price by \(m.num(step))")
             }
@@ -982,6 +987,9 @@ struct MacSubsPage: View {
                        onConfirm: { if let d = due { MacSubPlan.pay(b, on: d, L, store) } },
                        onUndo: { if let d = last { MacSubPlan.unpay(b, on: d, L, store, router) } })
                 .help(due == nil ? "Click to undo the payment" : "Press and hold to log the charge from your main account")
+                // It pays the saved price, so it waits while another one is typed above.
+                .disabled(typed.typing)
+                .opacity(typed.typing ? 0.5 : 1)
         }
     }
 
@@ -1102,6 +1110,8 @@ struct MacSubsPage: View {
     }
 
     private func setNextPrice(_ b: Bill, _ v: Double) {
+        // Deleted while its price was being typed: don't bring it back.
+        guard store.bills.contains(where: { $0.id == b.id }) else { return }
         var nb = b
         nb.nextAmt = abs(v - b.amt) < 0.005 ? nil : v
         store.save(nb)

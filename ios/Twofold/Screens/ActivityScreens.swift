@@ -1382,6 +1382,7 @@ struct MpChipFace: View {
 
 /// The details' stepper row (".card" with "Payday  −  1st  +"): the 15pt label, then 40pt
 /// round glass buttons with − and + (16pt 600) 10pt from the value (600, at least 80pt wide).
+/// With `amount`, the value is one you can type too (the cash cushion).
 struct MpStepper: View {
     var label: String
     var value: String
@@ -1391,6 +1392,7 @@ struct MpStepper: View {
     var canMore = true
     var onLess: () -> Void
     var onMore: () -> Void
+    var amount: TypeAmount? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -1398,10 +1400,14 @@ struct MpStepper: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 10) {
                 dot("−", less, canLess, onLess)
-                Text(value).font(.geist(16, .semibold)).foregroundStyle(Tok.text).monospacedDigit()
-                    .lineLimit(1).fixedSize().frame(minWidth: 80)
-                    .contentTransition(.numericText())
-                    .accessibilityHidden(true)
+                if let amount {
+                    amount
+                } else {
+                    Text(value).font(.geist(16, .semibold)).foregroundStyle(Tok.text).monospacedDigit()
+                        .lineLimit(1).fixedSize().frame(minWidth: 80)
+                        .contentTransition(.numericText())
+                        .accessibilityHidden(true)
+                }
                 dot("+", more, canMore, onMore)
             }
         }
