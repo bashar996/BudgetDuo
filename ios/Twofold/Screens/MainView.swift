@@ -153,8 +153,12 @@ struct MainView: View {
                     .padding(.top, clear)
                     .padding(.bottom, 14)
                     .frame(width: max(strip, railWidth))
-                    .frame(maxHeight: .infinity)
+                    // minHeight 0: taller than the page over a keyboard, it would sit too low.
+                    .frame(minHeight: 0, maxHeight: .infinity)
                     .ignoresSafeArea(.container, edges: .trailing)
+                    // The keyboard slides over the rail's foot, as folded: squeezed, the rail pushed
+                    // Back up under the status icons.
+                    .ignoresSafeArea(.keyboard, edges: .bottom)
             }
     }
 
@@ -183,12 +187,14 @@ struct MainView: View {
             .onPreferenceChange(ShellBarsHeight.self) { h in barsHeight = h }
             .safeAreaPadding(.trailing, extra)
             .overlay(alignment: .trailing) {
+                // The camera pushes the clock and status icons lower here than on the open screen:
+                // they end about 157pt down, and a tap on them opens Control Center, not Back.
                 ShellRail(offline: offlineShown, folded: true)
-                    .padding(.top, strip > 0 ? 104 : 14)
+                    .padding(.top, strip > 0 ? 160 : 14)
                     .padding(.bottom, homeIndicator ? 2 : 14)
                     .padding(.trailing, strip > 0 ? 0 : ShellRail.foldedReserve - 64)
                     .frame(width: strip > 0 ? max(strip, ShellRail.foldedReserve) : nil)
-                    .frame(maxHeight: .infinity)
+                    .frame(minHeight: 0, maxHeight: .infinity)
                     .ignoresSafeArea(.container, edges: .trailing)
                     // The keyboard (a search field, a name) slides over the rail's foot rather
                     // than squeezing it.

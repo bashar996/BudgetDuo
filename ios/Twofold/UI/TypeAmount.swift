@@ -253,8 +253,12 @@ private struct KeyboardClearance: UIViewRepresentable {
     func updateUIView(_ view: Probe, context: Context) { view.active = active }
 
     final class Probe: UIView {
-        /// Left between the field and the keyboard (and its Done bar, which is part of it).
-        private static let gap: CGFloat = 16
+        /// Left between the field and the keyboard (and its Done bar, which is part of it): room
+        /// for the row under the field too (Save limit, the buyout's rate). The bar's clear middle
+        /// takes the taps, so a button showing through it does nothing.
+        private static let gap: CGFloat = 104
+        /// The least left under the field, and above it when the page moves up for the row.
+        private static let least: CGFloat = 16, above: CGFloat = 72
         /// Where the keyboard is, on the screen; nil before it's first up.
         private var keyboard: CGRect?
         var active = false {
@@ -290,7 +294,9 @@ private struct KeyboardClearance: UIViewRepresentable {
             // Docked only: an iPad's floating keyboard can be moved out of the way.
             guard keys.height > 0, keys.maxY >= window.bounds.maxY - 1 else { return }
             let me: CGRect = convert(bounds, to: window)
-            let hidden: CGFloat = me.maxY + Probe.gap - keys.minY
+            // The row under it as far as the field stays well on the page; the field always.
+            let row: CGFloat = min(me.maxY + Probe.gap - keys.minY, me.minY - window.safeAreaInsets.top - Probe.above)
+            let hidden: CGFloat = max(me.maxY + Probe.least - keys.minY, row)
             guard hidden > 0, let scroll = scrollView else { return }
             let to = CGPoint(x: scroll.contentOffset.x, y: scroll.contentOffset.y + hidden)
             scroll.setContentOffset(to, animated: !UIAccessibility.isReduceMotionEnabled)
