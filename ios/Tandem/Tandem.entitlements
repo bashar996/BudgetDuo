@@ -10,7 +10,7 @@
 	<true/>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)app.tandem.budget</string>
+		<string>$(AppIdentifierPrefix)com.contnue.twofold</string>
 	</array>
 </dict>
 </plist>

@@ -173,8 +173,8 @@ Paper / Match my Mac looks.
 1. `cd ios && xcodegen`, open `Twofold.xcodeproj`, pick the **Tandem** scheme and "My Mac".
 2. Signing & Capabilities → choose your Team (Firebase Auth keeps the sign-in in the keychain,
    which needs a team).
-3. It uses the same `Twofold/Resources/GoogleService-Info.plist` as the phone. Tandem's bundle ID is
-   still `app.tandem.budget`, so Firebase logs one line saying the IDs differ; sign-in and sync work.
+3. It uses the same `Twofold/Resources/GoogleService-Info.plist` and the same bundle ID as the phone
+   (`com.contnue.twofold`): one App Store Connect entry, with macOS added as a platform.
 4. Run. Sign in with the same account as on your phone.
 
 The Electron app in `desktop/` still works against the same data and stays until the native
@@ -322,7 +322,8 @@ for everything ticked) → **Import n entries**, with Undo for 8 s. Activity the
 - Twofold's bundle ID was `app.tandem.budget` until January 2027. It's `com.contnue.twofold` now, so
   iOS treats it as another app: it sits beside the old one, and the budget comes back when you sign
   in. Widgets, the Apple Pay and bank text automations, and reminder settings are set up again.
-  Tandem keeps the old ID, so it stays signed in.
+  Tandem moved to the same ID too: it sits beside the older Mac copy, and you sign in once. Look,
+  weekly view, renewal snoozes and remembered import columns on that Mac start fresh.
 
 ## Other apps
 
