@@ -147,8 +147,9 @@ targets:
         buildPhase: resources
       - path: Twofold/Resources/Fonts/GeistMono-Medium.ttf
         buildPhase: resources
-      # The iPhone's Firebase config, for the same project. Tandem keeps its own bundle ID, so
-      # Firebase writes one line about that in the log and carries on. Git-ignored, so optional.
+      # The iPhone's Firebase config, for the same project. If it was downloaded for the old ID
+      # (app.tandem.budget), Firebase writes one line about that in the log and carries on.
+      # Git-ignored, so optional.
       - path: Twofold/Resources/GoogleService-Info.plist
         buildPhase: resources
         optional: true
@@ -161,8 +162,9 @@ targets:
         product: FirebaseFirestore
     settings:
       base:
-        # Not the iPhone's ID on purpose: changing it would sign Tandem out on your Mac.
-        PRODUCT_BUNDLE_IDENTIFIER: app.tandem.budget
+        # The iPhone app's ID on purpose: the Mac app is the macOS side of the same App Store
+        # Connect entry, and Apple wants one ID for both.
+        PRODUCT_BUNDLE_IDENTIFIER: com.contnue.twofold
         PRODUCT_NAME: Tandem
         ENABLE_HARDENED_RUNTIME: YES
         # Icon B, Together (Tandem/Assets.xcassets).
@@ -179,7 +181,6 @@ targets:
         # Geist sits at the top of Contents/Resources.
         ATSApplicationFontsPath: .
         NSHumanReadableCopyright: One budget, two of you.
-        ITSAppUsesNonExemptEncryption: false
     entitlements:
       path: Tandem/Tandem.entitlements
       properties:
@@ -190,7 +191,7 @@ targets:
         com.apple.security.files.user-selected.read-write: true
         # Firebase Auth stores the signed-in user in the keychain.
         keychain-access-groups:
-          - $(AppIdentifierPrefix)app.tandem.budget
+          - $(AppIdentifierPrefix)com.contnue.twofold
 
   # Unit tests for the shared money maths (Twofold/Model, Foundation only): no app host and no
   # Firebase, so it runs on the Mac with Cmd-U in the TwofoldModelTests scheme.
